@@ -1,6 +1,8 @@
 import { scopeThreadRef, scopedThreadKey } from "@zerocode/client-runtime/environment";
+import { threadRuntimeIsActive } from "@zerocode/client-runtime/state/shell";
 import type { ScopedThreadRef } from "@zerocode/contracts";
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useBlocker } from "@tanstack/react-router";
+import { useGT } from "gt-react";
 import { useEffect, useRef } from "react";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
@@ -8,8 +10,14 @@ import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIn
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { requestConfirmDialog } from "../confirmDialog";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
-import { deleteSessionEphemeralThreadOnLeave } from "../lib/ephemeralThreads";
+import { shouldBlockLeavingEphemeralThread } from "../lib/ephemeralLeaveGuard";
+import {
+  deleteSessionEphemeralThreadOnLeave,
+  isActiveSessionEphemeralThread,
+} from "../lib/ephemeralThreads";
+import { readThreadShell } from "../state/entities";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
@@ -35,6 +43,7 @@ function handleLeaveChatRouteEntry(entry: ActiveChatRouteEntry): void {
 }
 
 function ChatRouteLayout() {
+  const gt = useGT();
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   const shownDraftId = shownTarget?.kind === "draft" ? shownTarget.draftId : null;
@@ -59,6 +68,63 @@ function ChatRouteLayout() {
     activeEnvironmentId !== null && activeThreadId !== null
       ? scopedThreadKey({ environmentId: activeEnvironmentId, threadId: activeThreadId })
       : null;
+  const isEphemeralServerThread =
+    activeThreadRef !== null &&
+    (shownTarget?.kind === "server" ||
+      shownDraftSession?.promotedTo != null ||
+      shownDraftRedirect != null) &&
+    isActiveSessionEphemeralThread(activeThreadRef);
+  const leavePromptInFlightRef = useRef(false);
+
+  useBlocker({
+    shouldBlockFn: async ({ current, next }) => {
+      if (
+        !shouldBlockLeavingEphemeralThread({
+          activeThreadRef,
+          isEphemeralServerThread:
+            activeThreadRef !== null &&
+            isEphemeralServerThread &&
+            isActiveSessionEphemeralThread(activeThreadRef),
+          currentPathname: current.pathname,
+          nextPathname: next.pathname,
+        })
+      ) {
+        return false;
+      }
+      if (leavePromptInFlightRef.current) return true;
+      leavePromptInFlightRef.current = true;
+      try {
+        const shell = activeThreadRef ? readThreadShell(activeThreadRef) : null;
+        const isRunning = shell !== null && threadRuntimeIsActive(shell.runtime);
+        const message = isRunning
+          ? [
+              gt("Leave this ephemeral chat?"),
+              gt(
+                "If you leave now, this chat's history will be lost and its current progress will be stopped. Use Keep in the header first if you'd like to save it.",
+              ),
+            ].join("\n")
+          : [
+              gt("Leave this ephemeral chat?"),
+              gt(
+                "If you leave now, this chat's history will be lost. Use Keep in the header first if you'd like to save it.",
+              ),
+            ].join("\n");
+        const confirmed = await (requestConfirmDialog(message, {
+          variant: "destructive",
+          cancelLabel: gt("Stay"),
+          confirmLabel: gt("Leave chat"),
+        }) ?? Promise.resolve(true));
+        return !confirmed;
+      } finally {
+        leavePromptInFlightRef.current = false;
+      }
+    },
+    enableBeforeUnload: () =>
+      activeThreadRef !== null &&
+      isEphemeralServerThread &&
+      isActiveSessionEphemeralThread(activeThreadRef),
+  });
+
   const previousActiveEntryRef = useRef<ActiveChatRouteEntry | null>(null);
 
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- deletes an active ephemeral chat when leaving the chat layout completely

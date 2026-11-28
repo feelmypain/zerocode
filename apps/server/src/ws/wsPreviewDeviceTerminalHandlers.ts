@@ -65,6 +65,7 @@ import { mutateProjectWithClone } from "../project/ProjectMutation.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ScratchThreadPromotion from "../project/ScratchThreadPromotion.ts";
+import * as ThreadProjectMove from "../project/ThreadProjectMove.ts";
 import { threadWorkspaceRoot } from "../project/threadWorkspaceRoot.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -291,6 +292,7 @@ export const makePreviewDeviceTerminalHandlers = Effect.fn("ws.handlers.previewD
     const projectService = yield* ProjectService.ProjectService;
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
+    const threadProjectMove = yield* ThreadProjectMove.ThreadProjectMove;
     const deviceService = yield* DeviceService.DeviceService;
     const random = yield* SecureRandom.SecureRandom;
     // RPC client ids are only unique within one socket; terminals share viewers across sockets.
@@ -375,6 +377,14 @@ export const makePreviewDeviceTerminalHandlers = Effect.fn("ws.handlers.previewD
       [WS_METHODS.projectsCreateFromThread]: (input) =>
         scratchThreadPromotion
           .promote(input)
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+            ),
+          ),
+      [WS_METHODS.projectsMoveThread]: (input) =>
+        threadProjectMove
+          .move(input)
           .pipe(
             Effect.mapError(
               (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),

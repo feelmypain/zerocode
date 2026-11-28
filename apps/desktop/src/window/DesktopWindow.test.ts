@@ -18,6 +18,9 @@ import { vi } from "vite-plus/test";
 
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
+  dialog: {
+    showMessageBoxSync: vi.fn(() => 0),
+  },
   session: {
     fromPartition: vi.fn(() => ({
       getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 zerocode/1.2.3"),
@@ -1847,6 +1850,41 @@ describe("DesktopWindow", () => {
         assert.equal(yield* Ref.get(createCount), 1);
         assert.equal(fakeWindow.send.mock.calls.length, 0);
         assert.equal(onReveal.mock.calls.length, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("prompts on will-prevent-unload and allows leaving only when Leave is chosen", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const showMessageBoxSync = vi.mocked(Electron.dialog.showMessageBoxSync);
+      showMessageBoxSync.mockReset();
+      const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const willPreventUnload = fakeWindow.webContentsListeners.get("will-prevent-unload");
+        if (!willPreventUnload) {
+          return yield* Effect.die("will-prevent-unload listener was not registered");
+        }
+
+        showMessageBoxSync.mockReturnValueOnce(0);
+        let prevented = false;
+        willPreventUnload({ preventDefault: () => (prevented = true) });
+        assert.isFalse(prevented);
+        const call = showMessageBoxSync.mock.calls[0] as unknown as [
+          Electron.BrowserWindow,
+          Electron.MessageBoxSyncOptions,
+        ];
+        assert.deepEqual(call[1].buttons, ["Stay", "Leave"]);
+
+        showMessageBoxSync.mockReturnValueOnce(1);
+        willPreventUnload({ preventDefault: () => (prevented = true) });
+        assert.isTrue(prevented);
       }).pipe(Effect.provide(layer));
     }),
   );

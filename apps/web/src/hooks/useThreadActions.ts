@@ -13,10 +13,12 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  ProjectId,
   type ScopedThreadRef,
   ThreadId,
   sessionGrantsScope,
 } from "@zerocode/contracts";
+import type { EnvironmentProject } from "@zerocode/client-runtime/state/shell";
 import { resolveWorktreeCleanup } from "@zerocode/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -25,6 +27,7 @@ import { msg } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
+import type { ThreadMoveToProjectTarget } from "../components/threadActionMenu.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -293,6 +296,77 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
 }
 
+function shortWorkspaceTail(workspaceRoot: string): string {
+  const parts = workspaceRoot.split(/[\\/]+/).filter(Boolean);
+  return parts.length <= 2 ? workspaceRoot : parts.slice(-2).join("/");
+}
+
+/** Eligible projects on the same environment that this top-level thread can move into. */
+export function getMoveToProjectTargets(
+  threadRef: ScopedThreadRef,
+  projects: ReadonlyArray<EnvironmentProject>,
+): ReadonlyArray<ThreadMoveToProjectTarget> {
+  const thread = readThreadShell(threadRef);
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
+  if (
+    thread === null ||
+    thread.lineage.parentThreadId !== null ||
+    config?.environment.capabilities.threadMoveProject !== true
+  ) {
+    return [];
+  }
+  const eligible = projects.filter(
+    (candidate) =>
+      candidate.environmentId === threadRef.environmentId &&
+      candidate.id !== thread.projectId &&
+      candidate.archivedAt == null,
+  );
+  if (eligible.length === 0) {
+    return [];
+  }
+  const regular: Array<EnvironmentProject> = [];
+  let scratch: EnvironmentProject | null = null;
+  for (const candidate of eligible) {
+    if (isScratchProject(candidate, config.scratchWorkspaceRoot)) {
+      scratch = candidate;
+    } else {
+      regular.push(candidate);
+    }
+  }
+  regular.sort((left, right) =>
+    left.title.localeCompare(right.title, undefined, { sensitivity: "base" }),
+  );
+  const ordered = scratch === null ? regular : [...regular, scratch];
+  const titleCounts = new Map<string, number>();
+  for (const candidate of ordered) {
+    const normalized = candidate.title.trim().toLowerCase();
+    titleCounts.set(normalized, (titleCounts.get(normalized) ?? 0) + 1);
+  }
+  const noProjectLabel = m(msg("No project"));
+  return ordered.map((candidate) => {
+    const isScratch = scratch !== null && candidate.id === scratch.id;
+    const hasTitleCollision = (titleCounts.get(candidate.title.trim().toLowerCase()) ?? 0) > 1;
+    const detail = isScratch
+      ? candidate.title.trim().toLowerCase() === noProjectLabel.trim().toLowerCase()
+        ? hasTitleCollision
+          ? shortWorkspaceTail(candidate.workspaceRoot)
+          : undefined
+        : hasTitleCollision
+          ? `${noProjectLabel} · ${shortWorkspaceTail(candidate.workspaceRoot)}`
+          : noProjectLabel
+      : hasTitleCollision
+        ? shortWorkspaceTail(candidate.workspaceRoot)
+        : undefined;
+    return {
+      projectId: candidate.id,
+      label: candidate.title,
+      ...(detail !== undefined ? { detail } : {}),
+      icon: isScratch ? "message-square-dashed" : "folder",
+      ...(isScratch && regular.length > 0 ? { separatorBefore: true } : {}),
+    };
+  });
+}
+
 function threadOperationFailure(target: ScopedThreadRef) {
   return readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)
     ? null
@@ -356,6 +430,9 @@ export function useThreadActions() {
   );
   const markThreadUnread = useMarkThreadUnread();
   const createProjectFromThread = useAtomCommand(projectEnvironment.createFromThread, {
+    reportFailure: false,
+  });
+  const moveThreadCommand = useAtomCommand(projectEnvironment.moveThread, {
     reportFailure: false,
   });
   const stopThreadSession = useOrchestrationCommand(threadEnvironment.stopSession);
@@ -1086,6 +1163,19 @@ export function useThreadActions() {
     return result;
   };
 
+  const moveThreadToProject = async (target: ScopedThreadRef, projectId: ProjectId) => {
+    const permissionFailure = threadOperationFailure(target);
+    if (permissionFailure) return permissionFailure;
+    const result = await moveThreadCommand({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, projectId },
+    });
+    if (result._tag === "Success") {
+      clearTerminalUiState(target);
+    }
+    return result;
+  };
+
   return {
     archiveThread,
     unarchiveThread,
@@ -1108,5 +1198,6 @@ export function useThreadActions() {
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
       }),
+    moveThreadToProject,
   };
 }

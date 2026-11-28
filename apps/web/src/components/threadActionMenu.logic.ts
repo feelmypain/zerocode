@@ -10,6 +10,8 @@ export type ThreadActionMenuId =
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
+  | "move-to-project"
+  | `move-to-project:${string}`
   | "project-settings"
   | "pin"
   | "unpin"
@@ -94,6 +96,14 @@ export function buildDraftActionMenuItems(
   ];
 }
 
+export interface ThreadMoveToProjectTarget {
+  readonly projectId: string;
+  readonly label: string;
+  readonly detail?: string;
+  readonly icon?: string;
+  readonly separatorBefore?: boolean;
+}
+
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
@@ -129,6 +139,8 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Other projects on the same environment this thread can move into. */
+  readonly moveToProjectTargets?: ReadonlyArray<ThreadMoveToProjectTarget>;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -268,6 +280,24 @@ export function buildThreadActionMenuItems(
             label: resolve(msg("Turn into project")),
             icon: "folder-plus",
             disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.moveToProjectTargets && state.moveToProjectTargets.length > 0
+      ? [
+          {
+            id: "move-to-project" as const,
+            label: resolve(msg("Move to project")),
+            icon: "folder-input",
+            disabled: state.isRunning,
+            children: state.moveToProjectTargets.map((target) => ({
+              id: `move-to-project:${target.projectId}` as const,
+              label: target.label,
+              ...(target.detail !== undefined ? { detail: target.detail } : {}),
+              ...(target.icon !== undefined ? { icon: target.icon } : {}),
+              ...(target.separatorBefore ? { separatorBefore: true } : {}),
+              disabled: state.isRunning,
+            })),
           },
         ]
       : []),

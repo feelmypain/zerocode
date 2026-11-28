@@ -737,6 +737,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.project.adopt-folder":
         yield* threadCommands.dispatchThreadProjectAdoptFolder(command, events);
         break;
+      case "thread.project.move":
+        yield* threadCommands.dispatchThreadProjectMove(command, events, effects);
+        break;
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
         const guestSend =

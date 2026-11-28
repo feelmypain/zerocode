@@ -2,6 +2,8 @@ import { createRef } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
+
 import { requestConfirmDialog, resetConfirmDialogForTests } from "~/confirmDialog";
 import { act, render } from "../../../test/render";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
@@ -104,5 +106,37 @@ describe("dialog initial focus", () => {
     });
 
     await expect.element(page.getByRole("dialog")).toHaveFocus();
+  });
+
+  it("renders custom confirmLabel and cancelLabel on ConfirmDialogHost and resolves clicks", async () => {
+    resetConfirmDialogForTests();
+    await using _screen = await render(<ConfirmDialogHost />);
+
+    let first: Promise<boolean> | undefined;
+    await act(() => {
+      first = requestConfirmDialog("Leave this ephemeral chat?\nHistory will be lost.", {
+        variant: "destructive",
+        cancelLabel: "Stay",
+        confirmLabel: "Leave chat",
+      });
+    });
+
+    const stayButton = page.getByRole("button", { name: "Stay", exact: true });
+    const leaveButton = page.getByRole("button", { name: "Leave chat", exact: true });
+    await expect.element(stayButton).toBeVisible();
+    await expect.element(leaveButton).toBeVisible();
+    await stayButton.click();
+    await expect(first).resolves.toBe(false);
+
+    let second: Promise<boolean> | undefined;
+    await act(() => {
+      second = requestConfirmDialog("Leave this ephemeral chat?", {
+        variant: "destructive",
+        cancelLabel: "Stay",
+        confirmLabel: "Leave chat",
+      });
+    });
+    await page.getByRole("button", { name: "Leave chat", exact: true }).click();
+    await expect(second).resolves.toBe(true);
   });
 });

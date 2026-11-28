@@ -88,4 +88,54 @@ describe("buildThreadActionMenuItems", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
   });
+
+  it("includes move-to-project submenu when targets are provided and omits it when empty", () => {
+    const omitted = buildThreadActionMenuItems({ ...baseState, moveToProjectTargets: [] });
+    expect(omitted.some((item) => item.id === "move-to-project")).toBe(false);
+
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      moveToProjectTargets: [
+        { projectId: "project-b", label: "Beta", icon: "folder" },
+        {
+          projectId: "scratch",
+          label: "No project",
+          detail: "scratch",
+          icon: "message-square-dashed",
+          separatorBefore: true,
+        },
+      ],
+    });
+    const moveMenu = items.find((item) => item.id === "move-to-project");
+    expect(moveMenu?.disabled).toBe(false);
+    expect(moveMenu?.children).toEqual([
+      { id: "move-to-project:project-b", label: "Beta", icon: "folder", disabled: false },
+      {
+        id: "move-to-project:scratch",
+        label: "No project",
+        detail: "scratch",
+        icon: "message-square-dashed",
+        separatorBefore: true,
+        disabled: false,
+      },
+    ]);
+
+    const running = buildThreadActionMenuItems({
+      ...baseState,
+      isRunning: true,
+      moveToProjectTargets: [{ projectId: "project-b", label: "Beta", icon: "folder" }],
+    });
+    const runningMoveMenu = running.find((item) => item.id === "move-to-project");
+    expect(runningMoveMenu?.disabled).toBe(true);
+    expect(runningMoveMenu?.children?.every((child) => child.disabled)).toBe(true);
+
+    const readOnly = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      moveToProjectTargets: [{ projectId: "project-b", label: "Beta", icon: "folder" }],
+    });
+    const readOnlyMoveMenu = readOnly.find((item) => item.id === "move-to-project");
+    expect(readOnlyMoveMenu?.disabled).toBe(true);
+    expect(readOnlyMoveMenu?.children?.every((child) => child.disabled)).toBe(true);
+  });
 });

@@ -52,6 +52,16 @@ export function unmarkSessionEphemeralThreadKept(threadRef: ScopedThreadRef): vo
   keptEphemeralThreadKeys.delete(scopedThreadKey(threadRef));
 }
 
+function isSessionEphemeralThreadKept(threadRef: ScopedThreadRef): boolean {
+  return keptEphemeralThreadKeys.has(scopedThreadKey(threadRef));
+}
+
+export function isActiveSessionEphemeralThread(threadRef: ScopedThreadRef): boolean {
+  if (isSessionEphemeralThreadKept(threadRef)) return false;
+  const shell = readThreadShell(threadRef);
+  return shell !== null ? shell.ephemeral === true : isTrackedSessionEphemeralThread(threadRef);
+}
+
 export function listTrackedSessionEphemeralThreads(): ReadonlyArray<ScopedThreadRef> {
   const refs: Array<ScopedThreadRef> = [];
   for (const [environmentId, ids] of trackedEphemeralThreads) {

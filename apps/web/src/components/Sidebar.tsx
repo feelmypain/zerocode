@@ -130,6 +130,7 @@ import {
 } from "../threadSelectionStore";
 import {
   canTurnThreadIntoProject,
+  getMoveToProjectTargets,
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
@@ -955,6 +956,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     confirmAndUnpinThread,
     setThreadAutoSettle,
     turnThreadIntoProject,
+    moveThreadToProject,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,
@@ -2744,6 +2746,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              moveToProjectTargets: getMoveToProjectTargets(threadRef, projects),
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -2764,6 +2767,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
         )
           return;
+        if (clicked.value?.startsWith("move-to-project:")) {
+          const targetProjectId = ProjectId.make(clicked.value.slice("move-to-project:".length));
+          const targetProject = projects.find(
+            (candidate) =>
+              candidate.environmentId === threadRef.environmentId &&
+              candidate.id === targetProjectId,
+          );
+          const result = await moveThreadToProject(threadRef, targetProjectId);
+          if (result._tag === "Success") {
+            toastManager.add({
+              type: "success",
+              title: gt("Moved to {project}", { project: targetProject?.title ?? "" }),
+              ...(result.value.movedFilesCount > 0
+                ? {
+                    description: gt(
+                      "{count, plural, one {Moved {count} file to the project folder.} other {Moved {count} files to the project folder.}}",
+                      { count: result.value.movedFilesCount },
+                    ),
+                  }
+                : {}),
+            });
+          } else if (!isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt("Could not move thread"),
+                description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+              }),
+            );
+          }
+          return;
+        }
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"

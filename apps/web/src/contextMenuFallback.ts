@@ -137,6 +137,39 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
       },
     },
   ],
+  "folder-input": [
+    {
+      tag: "path",
+      attrs: {
+        d: "M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1",
+      },
+    },
+    { tag: "path", attrs: { d: "M2 13h10" } },
+    { tag: "path", attrs: { d: "m9 16 3-3-3-3" } },
+  ],
+  "message-square-dashed": [
+    {
+      tag: "path",
+      attrs: {
+        d: "M12 19h.01",
+      },
+    },
+    { tag: "path", attrs: { d: "M12 3h.01" } },
+    { tag: "path", attrs: { d: "M16 19h.01" } },
+    { tag: "path", attrs: { d: "M16 3h.01" } },
+    { tag: "path", attrs: { d: "M2 13h.01" } },
+    {
+      tag: "path",
+      attrs: { d: "M2 17v4.286a.71.71 0 0 0 1.212.502l2.202-2.202A2 2 0 0 1 6.828 19H8" },
+    },
+    { tag: "path", attrs: { d: "M2 5a2 2 0 0 1 2-2" } },
+    { tag: "path", attrs: { d: "M2 9h.01" } },
+    { tag: "path", attrs: { d: "M20 3a2 2 0 0 1 2 2" } },
+    { tag: "path", attrs: { d: "M22 13h.01" } },
+    { tag: "path", attrs: { d: "M22 17a2 2 0 0 1-2 2" } },
+    { tag: "path", attrs: { d: "M22 9h.01" } },
+    { tag: "path", attrs: { d: "M8 3h.01" } },
+  ],
   "folder-tree": [
     {
       tag: "path",

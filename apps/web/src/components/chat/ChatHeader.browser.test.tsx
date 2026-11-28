@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId } from "@zerocode/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@zerocode/contracts";
+import type { EnvironmentProject } from "@zerocode/client-runtime/state/models";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -122,4 +123,61 @@ it("spaces the ephemeral badge away from the thread title", async () => {
   const badge = screen.getByTestId("chat-header-ephemeral-badge");
   await expect.element(badge).toBeInTheDocument();
   expect(badge.element().closest('[aria-current="page"]')).toHaveClass("gap-2");
+});
+
+it("updates project title and icon when the thread moves to another project", async () => {
+  const environmentId = EnvironmentId.make("environment");
+  const scratchProject: EnvironmentProject = {
+    id: ProjectId.make("scratch"),
+    environmentId,
+    title: "Scratch",
+    workspaceRoot: "/scratch",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+    isScratch: true,
+    projectIcon: { kind: "emoji", emoji: "📝" },
+  };
+  const targetProject: EnvironmentProject = {
+    id: ProjectId.make("zerocode"),
+    environmentId,
+    title: "ZeroCode",
+    workspaceRoot: "/ZeroCode",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+    projectIcon: { kind: "emoji", emoji: "⚡" },
+  };
+
+  const renderFor = (project: EnvironmentProject) => (
+    <ChatHeader
+      activeThreadEnvironmentId={environmentId}
+      activeThreadId={ThreadId.make("thread")}
+      activeThreadTitle="Thread"
+      isServerThread
+      activeProject={project}
+      parentThreadLink={null}
+      onOpenThread={() => {}}
+      rightPanelOpen={false}
+      onNewThreadInProject={() => {}}
+    />
+  );
+
+  await using screen = await render(renderFor(scratchProject));
+  await expect
+    .element(screen.getByRole("button", { name: "New thread in No project" }))
+    .toBeVisible();
+  await expect.element(screen.getByText("No project")).toBeVisible();
+  await expect.element(screen.getByText("📝")).toBeVisible();
+
+  await screen.rerender(renderFor(targetProject));
+  await expect
+    .element(screen.getByRole("button", { name: "New thread in ZeroCode" }))
+    .toBeVisible();
+  await expect.element(screen.getByText("ZeroCode")).toBeVisible();
+  await expect.element(screen.getByText("⚡")).toBeVisible();
 });

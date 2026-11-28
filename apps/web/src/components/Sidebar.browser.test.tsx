@@ -6,6 +6,7 @@ import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/works
 import type { EnvironmentThreadShell } from "@zerocode/client-runtime/state/shell";
 import {
   DEFAULT_CLIENT_SETTINGS,
+  type ContextMenuItem,
   EnvironmentId,
   type LocalApi,
   ProjectId,
@@ -13,6 +14,7 @@ import {
   type ScopedThreadRef,
 } from "@zerocode/contracts";
 import { isMacPlatform } from "@zerocode/shared/keybindings";
+import type { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -24,9 +26,18 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import {
+  readThreadShell,
+  useProjects,
+  useServerConfigs,
+  useQuietThreadShells,
+} from "../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
+import { projectEnvironment } from "../state/projects";
+import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { readLocalApi } from "../localApi";
@@ -48,6 +59,7 @@ vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
+vi.mock("../state/use-atom-command", { spy: true });
 vi.mock("../localApi", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -58,7 +70,13 @@ vi.mock(import("../state/server"), async (original) => {
     { key: "mod+2", command: "thread.jump.2" },
     { key: "mod+shift+[", command: "thread.previous" },
   ]);
-  return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
+  return {
+    ...(await original()),
+    primaryServerKeybindingsAtom: Atom.make(keybindings),
+    environmentServerConfigsAtom: Atom.make<ReadonlyMap<EnvironmentId, EnvironmentServerConfig>>(
+      new Map(),
+    ).pipe(Atom.keepAlive) as never,
+  };
 });
 vi.mock("../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
@@ -506,6 +524,141 @@ describe("sidebar thread menu", () => {
     await userEvent.click(row, { button: "right" });
     await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
     expect(show.mock.lastCall?.[2]).toBe("mouse");
+  });
+
+  it("offers eligible target projects in Move to project and dispatches the selected move", async () => {
+    using stack = new DisposableStack();
+    const environmentId = EnvironmentId.make("local");
+    const alpha: Project = {
+      ...project("alpha"),
+      title: "Alpha",
+      workspaceRoot: "/work/alpha",
+    };
+    const beta: Project = {
+      ...project("beta"),
+      title: "Shared",
+      workspaceRoot: "/work/repo-one/Shared",
+    };
+    const betaDup: Project = {
+      ...project("beta-dup"),
+      title: "Shared",
+      workspaceRoot: "/work/repo-two/Shared",
+    };
+    const archived: Project = {
+      ...project("archived"),
+      title: "Archived",
+      archivedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const scratch: Project = {
+      ...project("scratch"),
+      title: "ZeroCode",
+      workspaceRoot: "/scratch",
+    };
+    const thread = threadShell(alpha.id, 0);
+    const threadRef = { environmentId, threadId: thread.id };
+
+    const previousReadShell = vi.mocked(readThreadShell).getMockImplementation();
+    const previousReadScope = vi.mocked(readEnvironmentScope).getMockImplementation();
+    const previousUseScope = vi.mocked(useEnvironmentScope).getMockImplementation();
+    const writableServerConfigsAtom = environmentServerConfigsAtom as unknown as Atom.Writable<
+      ReadonlyMap<EnvironmentId, EnvironmentServerConfig>
+    >;
+    const previousConfigs = appAtomRegistry.get(writableServerConfigsAtom);
+    const serverConfigs = new Map([
+      [
+        environmentId,
+        {
+          environment: { capabilities: { threadMoveProject: true } },
+          scratchWorkspaceRoot: "/scratch",
+          shellThreadFamilies: false,
+        } as unknown as EnvironmentServerConfig,
+      ],
+    ]);
+    const actualUseAtomCommand = await vi.importActual<typeof import("../state/use-atom-command")>(
+      "../state/use-atom-command",
+    );
+    const moveThreadSpy = vi.fn().mockResolvedValue({
+      _tag: "Success",
+      value: { projectId: beta.id, movedFilesCount: 2 },
+    });
+
+    vi.mocked(useProjects).mockReturnValue([alpha, beta, betaDup, archived, scratch]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+    vi.mocked(readThreadShell).mockReturnValue(thread);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useServerConfigs).mockReturnValue(serverConfigs);
+    appAtomRegistry.set(writableServerConfigsAtom, serverConfigs);
+    vi.mocked(useAtomCommand).mockImplementation(((command: unknown, options?: unknown) => {
+      if (command === projectEnvironment.moveThread) {
+        return moveThreadSpy as never;
+      }
+      return actualUseAtomCommand.useAtomCommand(command as never, options as never) as never;
+    }) as never);
+    stack.defer(() => {
+      vi.mocked(useAtomCommand).mockImplementation(actualUseAtomCommand.useAtomCommand);
+      appAtomRegistry.set(writableServerConfigsAtom, previousConfigs);
+      if (previousReadShell) vi.mocked(readThreadShell).mockImplementation(previousReadShell);
+      if (previousReadScope) vi.mocked(readEnvironmentScope).mockImplementation(previousReadScope);
+      if (previousUseScope) vi.mocked(useEnvironmentScope).mockImplementation(previousUseScope);
+    });
+
+    const show = vi.fn().mockResolvedValueOnce(`move-to-project:${beta.id}`);
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const row = screen.getByText("Thread 0").first();
+    await expect.element(row).toBeInTheDocument();
+    await userEvent.click(row, { button: "right" });
+
+    await vi.waitFor(() => expect(moveThreadSpy).toHaveBeenCalledTimes(1));
+    const items = show.mock.calls[0]?.[0] as ReadonlyArray<ContextMenuItem<string>>;
+    const moveMenu = items.find((item) => item.id === "move-to-project");
+    expect(
+      moveMenu?.children?.map((child) => ({
+        id: child.id,
+        detail: child.detail,
+        icon: child.icon,
+        separatorBefore: child.separatorBefore,
+      })),
+    ).toEqual([
+      {
+        id: `move-to-project:${beta.id}`,
+        detail: "repo-one/Shared",
+        icon: "folder",
+        separatorBefore: undefined,
+      },
+      {
+        id: `move-to-project:${betaDup.id}`,
+        detail: "repo-two/Shared",
+        icon: "folder",
+        separatorBefore: undefined,
+      },
+      {
+        id: `move-to-project:${scratch.id}`,
+        detail: "No project",
+        icon: "message-square-dashed",
+        separatorBefore: true,
+      },
+    ]);
+    expect(moveThreadSpy).toHaveBeenCalledWith({
+      environmentId,
+      input: { threadId: thread.id, projectId: beta.id },
+    });
   });
 });
 

@@ -59,10 +59,10 @@
   "8fc0b116123fb50b": "{origin} wants to see text and images copied to the clipboard",
   "b6e5b31255e011c5": "OK",
   "a353b8bfa2a38f47": "Allow ZeroCode in System Settings › Privacy & Security, then restart ZeroCode.",
-  "c0f756221736393f": "Preview · {title}",
-  "6994444f4fec4070": "Browser preview",
   "49de6209699eb616": "Unnamed passkey",
   "b4a5bb1075d95154": "Choose a passkey",
+  "c0f756221736393f": "Preview · {title}",
+  "6994444f4fec4070": "Browser preview",
   "61aa0109862ff7ca": "Nightly",
   "f3430cac09a505a0": "Stable",
   "1f12213f4d809e89": "You're up to date!",
@@ -129,6 +129,10 @@
   "202e13f15a3dcd30": "Copy Link",
   "8af79268f2349f4c": "Copy Email Address",
   "a9f9254d458e49fe": "Copy Image",
+  "b38bb4e5ab64783b": "Stay",
+  "b1569a00e4c40cef": "Leave",
+  "174cfbcefc587482": "Leave this page?",
+  "e3af22b95a4c3686": "Leaving will discard any active ephemeral chat or unsaved changes and stop its current progress.",
   "9c1b20fbc881de5d": "Desktop config",
   "1b14230874f19eb9": "Images"
 }

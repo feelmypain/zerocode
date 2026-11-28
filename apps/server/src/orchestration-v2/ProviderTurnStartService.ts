@@ -1051,9 +1051,17 @@ export const layer: Layer.Layer<
         checkpointScope,
       });
       const brokenNativeThread = providerThread.status === "error";
-      // Opened without the broken native id, a session that was not live starts fresh.
+      const workspaceRelocated = providerThread.nativeMetadata?.workspaceRelocated === true;
+      const stripWorkspaceRelocated = (
+        metadata: OrchestrationV2ProviderThread["nativeMetadata"],
+      ): OrchestrationV2ProviderThread["nativeMetadata"] => {
+        if (metadata == null || metadata.workspaceRelocated === undefined) return metadata;
+        const { workspaceRelocated: _relocated, ...rest } = metadata;
+        return Object.keys(rest).length === 0 ? null : rest;
+      };
+      // Opened without the broken or relocated native id, a session that was not live starts fresh.
       const opensFreshSession =
-        brokenNativeThread &&
+        (brokenNativeThread || workspaceRelocated) &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
       const sessionResult = yield* Effect.result(
@@ -1065,7 +1073,9 @@ export const layer: Layer.Layer<
           ...(existingSessionProjection === undefined
             ? {}
             : { resumeFromSession: existingSessionProjection }),
-          ...(providerThread.nativeThreadRef?.nativeId == null || brokenNativeThread
+          ...(providerThread.nativeThreadRef?.nativeId == null ||
+          brokenNativeThread ||
+          workspaceRelocated
             ? {}
             : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
           ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
@@ -1826,7 +1836,7 @@ export const layer: Layer.Layer<
               handoff.strategy === "manual_context",
           );
         const resumed = yield* Effect.result(
-          uncertainDelivery || nativeSessionLacksKeptTurns || rejectedHistory
+          uncertainDelivery || nativeSessionLacksKeptTurns || rejectedHistory || workspaceRelocated
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
                   driver: session.driver,
@@ -1837,7 +1847,9 @@ export const layer: Layer.Layer<
                     ? "Uncertain native history injection"
                     : nativeSessionLacksKeptTurns
                       ? "Native session holds none of the kept conversation"
-                      : "Rejected native history",
+                      : workspaceRelocated
+                        ? "Workspace relocated to another project"
+                        : "Rejected native history",
                 }),
               )
             : session.resumeThread({
@@ -1904,9 +1916,11 @@ export const layer: Layer.Layer<
               ? "native_session_lacks_kept_turns"
               : rejectedHistory
                 ? "rejected_native_history"
-                : resumed._tag === "Success"
-                  ? "handoff_budget_exhausted"
-                  : "resume_failed",
+                : workspaceRelocated
+                  ? "workspace_relocated"
+                  : resumed._tag === "Success"
+                    ? "handoff_budget_exhausted"
+                    : "resume_failed",
           errorTag: resumed._tag === "Failure" ? resumed.failure._tag : "ContextHandoffBudgetError",
         });
         const replacement = yield* loadFromProvider(
@@ -1917,7 +1931,11 @@ export const layer: Layer.Layer<
             runtimePolicy: resolvedRuntimePolicy,
             providerSessionId,
             // Clear the native ref to force a fresh session while preserving row identity.
-            existingProviderThread: { ...providerThread, nativeThreadRef: null },
+            existingProviderThread: {
+              ...providerThread,
+              nativeThreadRef: null,
+              nativeMetadata: stripWorkspaceRelocated(providerThread.nativeMetadata),
+            },
             // A fresh session that never loaded the broken history needs no replacement.
             ...(opensFreshSession && resumed._tag === "Failure"
               ? {}
@@ -2086,6 +2104,9 @@ export const layer: Layer.Layer<
       }
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
+        ...(loadedProviderThread.nativeMetadata?.workspaceRelocated !== undefined
+          ? { nativeMetadata: stripWorkspaceRelocated(loadedProviderThread.nativeMetadata) }
+          : {}),
         contextUsage: handoffUsage,
         id: providerThread.id,
         driver: session.driver,

@@ -11,6 +11,7 @@ import {
 import { canSnooze, effectiveSnoozed } from "@zerocode/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
+  ProjectId,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -52,7 +53,11 @@ import { threadRuntimeCanArchive } from "@zerocode/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
-import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import {
+  canTurnThreadIntoProject,
+  getMoveToProjectTargets,
+  useThreadActions,
+} from "./useThreadActions";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -95,6 +100,7 @@ export function useThreadActionMenu(input: {
     keepEphemeralThread,
     markThreadUnread,
     turnThreadIntoProject,
+    moveThreadToProject,
   } = useThreadActions();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
@@ -154,6 +160,7 @@ export function useThreadActionMenu(input: {
       snoozePresets,
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      moveToProjectTargets: getMoveToProjectTargets(threadRef, projects),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -168,6 +175,33 @@ export function useThreadActionMenu(input: {
           m(msg("Thread action unavailable")),
           new Error(m(msg("This connection cannot change threads."))),
         );
+        return;
+      }
+      if (action.startsWith("move-to-project:")) {
+        const targetProjectId = ProjectId.make(action.slice("move-to-project:".length));
+        const targetProject = projects.find(
+          (candidate) =>
+            candidate.environmentId === threadRef.environmentId && candidate.id === targetProjectId,
+        );
+        const result = await moveThreadToProject(threadRef, targetProjectId);
+        if (result._tag === "Success") {
+          toastManager.add({
+            type: "success",
+            title: m(msg("Moved to {project}", { project: targetProject?.title ?? "" })),
+            ...(result.value.movedFilesCount > 0
+              ? {
+                  description: m(
+                    msg(
+                      "{count, plural, one {Moved {count} file to the project folder.} other {Moved {count} files to the project folder.}}",
+                      { count: result.value.movedFilesCount },
+                    ),
+                  ),
+                }
+              : {}),
+          });
+        } else if (!isAtomCommandInterrupted(result)) {
+          failureToast(m(msg("Could not move thread")), squashAtomCommandFailure(result));
+        }
         return;
       }
       if (action.startsWith("snooze:")) {

@@ -181,7 +181,9 @@ function startWithMissingWorktree(
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
         IdAllocator.layer,
-        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
+        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
+          allocate: () => Effect.succeed(1),
+        }),
         Layer.succeed(FileSystem.FileSystem, {
           exists: () => Effect.succeed(worktreeExists),
           realPath: (target: string) =>
@@ -509,6 +511,7 @@ function makeLocalCommandHarness(input: {
   readonly writeFailure?: unknown;
   readonly failReadsAfterRunning?: boolean;
   readonly missingProviderSession?: boolean;
+  readonly workspaceRelocated?: boolean;
   readonly recoveryReadFailure?: string;
   readonly previousTurn?: {
     readonly runStatus: "failed" | "completed" | "interrupted";
@@ -984,6 +987,64 @@ function makeLocalCommandHarness(input: {
       ),
     };
   }
+  if (input.workspaceRelocated === true) {
+    const previousRunId = RunId.make("previous-moved-run");
+    const previousAttemptId = RunAttemptId.make("previous-moved-attempt");
+    projection = {
+      ...projection,
+      runs: [
+        {
+          ...run,
+          id: previousRunId,
+          ordinal: 1,
+          status: "completed",
+          rootNodeId: NodeId.make("previous-moved-root"),
+          activeAttemptId: previousAttemptId,
+          completedAt: now,
+        },
+        run,
+      ],
+      attempts: [
+        {
+          id: previousAttemptId,
+          runId: previousRunId,
+          attemptOrdinal: 1,
+          rootNodeId: NodeId.make("previous-moved-root"),
+          providerInstanceId: newInstanceId,
+          providerThreadId,
+          providerTurnId: null,
+          reason: "initial",
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        },
+        ...projection.attempts,
+      ],
+      messages: [
+        {
+          ...message,
+          id: MessageId.make("previous-moved-user"),
+          runId: previousRunId,
+          nodeId: NodeId.make("previous-moved-root"),
+          text: "Previous work in scratch",
+        },
+        ...projection.messages,
+      ],
+      providerThreads: projection.providerThreads.map((candidate) =>
+        candidate.id === providerThreadId
+          ? {
+              ...candidate,
+              nativeThreadRef: {
+                driver: candidate.driver,
+                nativeId: "native-before-move",
+                strength: "strong",
+              },
+              nativeMetadata: { workspaceRelocated: true },
+            }
+          : candidate,
+      ),
+    };
+  }
   const previousTurnId = ProviderTurnId.make("previous-provider-turn");
   if (input.previousTurn !== undefined) {
     const previousRunId = RunId.make("previous-failed-run");
@@ -1222,14 +1283,30 @@ function makeLocalCommandHarness(input: {
                     ),
                   ),
                 )
-              : input.failReadsAfterRunning === true || input.previousTurn !== undefined
+              : input.workspaceRelocated === true
                 ? Effect.succeed({
                     driver: providerThread.driver,
                     providerSession,
-                    ensureThread: () => Effect.succeed(providerThread),
-                    resumeThread: () => Effect.succeed(projection.providerThreads[0]),
+                    ensureThread: () =>
+                      Effect.succeed({
+                        ...providerThread,
+                        nativeThreadRef: {
+                          driver: providerThread.driver,
+                          nativeId: "native-after-move",
+                          strength: "strong" as const,
+                        },
+                        nativeMetadata: { workspaceRelocated: true },
+                      }),
+                    resumeThread: () => Effect.die("must not resume relocated native session"),
                   } as never)
-                : Effect.die("A local command must not open a native session."),
+                : input.failReadsAfterRunning === true || input.previousTurn !== undefined
+                  ? Effect.succeed({
+                      driver: providerThread.driver,
+                      providerSession,
+                      ensureThread: () => Effect.succeed(providerThread),
+                      resumeThread: () => Effect.succeed(projection.providerThreads[0]),
+                    } as never)
+                  : Effect.die("A local command must not open a native session."),
   );
   const startRootRun = vi.fn<
     (
@@ -1244,7 +1321,9 @@ function makeLocalCommandHarness(input: {
             } as never)
           : runInput.session.startTurn(runInput as never)
         ).pipe(Effect.orDie)
-      : input.failReadsAfterRunning === true || input.previousTurn !== undefined
+      : input.workspaceRelocated === true ||
+          input.failReadsAfterRunning === true ||
+          input.previousTurn !== undefined
         ? Effect.suspend(() =>
             providerBusy ? Effect.die("The previous provider turn is still running.") : Effect.void,
           )
@@ -1310,9 +1389,8 @@ function makeLocalCommandHarness(input: {
   const prepareProviderHandoff = vi.fn<
     ContextHandoffService.ContextHandoffServiceV2["Service"]["prepareProviderHandoff"]
   >((handoff) =>
-    input.sideChat?.nativeForkFrom === undefined
-      ? Effect.die("history read must fail first")
-      : Effect.succeed({
+    input.sideChat?.nativeForkFrom !== undefined || input.workspaceRelocated === true
+      ? Effect.succeed({
           ...handoff,
           id: ContextHandoffId.make("side-chat-fork-context"),
           createdByProviderInstanceId: handoff.toProviderInstanceId,
@@ -1320,7 +1398,8 @@ function makeLocalCommandHarness(input: {
           summaryMessageId: null,
           summaryText: "PARENT_HISTORY",
           updatedAt: handoff.createdAt,
-        }),
+        })
+      : Effect.die("history read must fail first"),
   );
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
@@ -1376,7 +1455,9 @@ function makeLocalCommandHarness(input: {
             }),
         }),
         IdAllocator.layer,
-        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
+        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
+          allocate: () => Effect.succeed(1),
+        }),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: input.runSetup ?? (() => Effect.succeed({ status: "no-script" })),
         }),
@@ -1418,7 +1499,9 @@ function makeLocalCommandHarness(input: {
           getRuntimeRecoveryProjection,
           getRun,
           getTurnStartHistory: () =>
-            input.sideChat !== undefined || input.previousTurn !== undefined
+            input.sideChat !== undefined ||
+            input.previousTurn !== undefined ||
+            input.workspaceRelocated === true
               ? Effect.succeed([])
               : Effect.fail(
                   new ProjectionStore.ProjectionStoreReadError({
@@ -1429,6 +1512,7 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,
+          isLive: () => Effect.succeed(false),
           get: () =>
             Effect.succeed(
               input.previousTurn?.liveSession === false
@@ -1812,7 +1896,9 @@ effectIt.effect("preserves a replacement committed before exhausted start settle
           McpAppModelContext.layerEmpty,
           PreviewAgentActivity.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
-          Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
+          Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
+            allocate: () => Effect.succeed(1),
+          }),
           Layer.mock(EventSink.EventSinkV2)({
             consumeProviderEvents: (source, process, after) =>
               source.pipe(
@@ -3594,4 +3680,34 @@ effectIt.effect("rejects citation expansion before opening a provider session", 
     ]);
     expect(harness.projection().messages[0]?.text).toBe(text);
   }),
+);
+
+effectIt.effect(
+  "opens a fresh native session with handoff and clears workspaceRelocated after moving projects",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue in the new project",
+        workspaceRelocated: true,
+      });
+
+      yield* harness.start;
+
+      expect(harness.open).toHaveBeenCalled();
+      const openCalls = harness.open.mock.calls as unknown as ReadonlyArray<
+        [{ readonly initialNativeThreadId?: string }]
+      >;
+      for (const [openCall] of openCalls) {
+        expect(openCall.initialNativeThreadId).toBeUndefined();
+      }
+      expect(harness.prepareProviderHandoff).toHaveBeenCalledOnce();
+      expect(harness.startRootRun).toHaveBeenCalledOnce();
+      expect(harness.startRootRun.mock.calls[0]?.[0].providerThread).toMatchObject({
+        nativeThreadRef: { nativeId: "native-after-move" },
+        nativeMetadata: null,
+      });
+      const updatedProviderThread = harness.projection().providerThreads.at(-1);
+      expect(updatedProviderThread?.nativeThreadRef?.nativeId).toBe("native-after-move");
+      expect(updatedProviderThread?.nativeMetadata).toBeNull();
+    }),
 );

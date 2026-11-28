@@ -2114,6 +2114,129 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
     });
   });
 
+  const dispatchThreadProjectMove = Effect.fn("orchestrationV2.dispatch.threadProjectMove")(
+    function* (
+      command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.project.move" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    ) {
+      const reject = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} ${cause}`,
+        });
+      const projection = yield* projectionStore
+        .getThreadRecords(
+          command.threadId,
+          ["runs", "runtimeRequests", "providerSessions", "providerThreads"],
+          { turnItemTypes: [] },
+        )
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+          ),
+        );
+      const thread = projection.thread;
+      if (thread.deletedAt !== null) return yield* reject("is deleted.");
+      if (threadHasUnfinishedWork(projection)) {
+        return yield* reject("still has work in progress. Finish or stop it first.");
+      }
+      if (thread.projectId === command.projectId) {
+        return yield* reject(`is already in project ${command.projectId}.`);
+      }
+      const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
+      if (Option.isNone(target) || target.value.deletedAt !== null) {
+        return yield* reject(`cannot move to missing project ${command.projectId}.`);
+      }
+      const liveSessions = projection.providerSessions.filter(
+        (session) => session.status !== "stopped" && session.status !== "error",
+      );
+      if (command.workspaceChanged && liveSessions.length > 0) {
+        for (const session of liveSessions) {
+          if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause:
+                "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.",
+            });
+          }
+        }
+      }
+      const now = yield* DateTime.now;
+      const emitEvent = emit(events, command);
+      if (command.workspaceChanged) {
+        for (const providerThread of projection.providerThreads) {
+          if (providerThread.nativeThreadRef === null || providerThread.ownerNodeId !== null) {
+            continue;
+          }
+          yield* emitEvent({
+            type: "provider-thread.updated",
+            threadId: command.threadId,
+            driver: providerThread.driver,
+            providerInstanceId: providerThread.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...providerThread,
+              nativeMetadata: { ...providerThread.nativeMetadata, workspaceRelocated: true },
+              updatedAt: now,
+            },
+          });
+        }
+      }
+      yield* emitEvent({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...thread,
+          projectId: command.projectId,
+          worktreePath: command.worktreePath,
+          branch: command.branch,
+          updatedAt: now,
+        },
+      });
+      if (command.workspaceChanged) {
+        for (const session of liveSessions) {
+          yield* emitEvent({
+            type: "provider-session.detached",
+            threadId: command.threadId,
+            driver: session.driver,
+            providerInstanceId: session.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              providerSessionId: session.id,
+              detachedAt: now,
+              reason: "Thread moved to another project.",
+            },
+          });
+          const detachEffect = {
+            id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
+            commandId: command.commandId,
+            threadId: command.threadId,
+            request: {
+              type: "provider-session.detach",
+              providerSessionId: session.id,
+              detail: "Thread moved to another project.",
+            },
+          } satisfies PendingOrchestrationEffectV2;
+          yield* Ref.update(effects, (existing) => [...existing, detachEffect]);
+        }
+        yield* Ref.update(effects, (existing) => [
+          ...existing,
+          {
+            id: `effect:${command.commandId}:terminal.cleanup`,
+            commandId: command.commandId,
+            threadId: command.threadId,
+            request: { type: "terminal.cleanup" },
+          } satisfies PendingOrchestrationEffectV2,
+        ]);
+      }
+    },
+  );
+
   return {
     dispatchThreadCreate,
     dispatchThreadVisit,
@@ -2123,5 +2246,6 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
     dispatchThreadMutation,
     dispatchProviderSessionDetach,
     dispatchThreadProjectAdoptFolder,
+    dispatchThreadProjectMove,
   };
 }

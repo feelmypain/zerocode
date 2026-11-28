@@ -818,6 +818,24 @@ export const make = Effect.gen(function* () {
         void runPromise(electronShell.openExternal(url));
       }
     });
+    window.webContents.on("will-prevent-unload", (event) => {
+      const choice = Electron.dialog.showMessageBoxSync(window, {
+        type: "warning",
+        buttons: [m(msg("Stay")), m(msg("Leave"))],
+        defaultId: 0,
+        cancelId: 0,
+        title: m(msg("Leave this page?")),
+        message: m(msg("Leave this page?")),
+        detail: m(
+          msg(
+            "Leaving will discard any active ephemeral chat or unsaved changes and stop its current progress.",
+          ),
+        ),
+      });
+      if (choice === 1) {
+        event.preventDefault();
+      }
+    });
 
     const quitShortcutHandler = makeQuitShortcutHandler({
       platform: environment.platform,
