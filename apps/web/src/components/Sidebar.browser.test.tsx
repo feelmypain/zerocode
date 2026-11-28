@@ -132,6 +132,35 @@ describe("sidebar header new thread", () => {
       expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
     }
   });
+
+  it("navigates to home when clicking New Conversation", async () => {
+    const activeProject = project("active");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/local/thread-0" },
+    );
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+
+    const button = screen.getByRole("button", { name: "New Conversation", exact: true });
+    await userEvent.click(button);
+
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: "/" });
+  });
 });
 
 // regression: #41549 a grouped project's folder New thread went to the primary copy

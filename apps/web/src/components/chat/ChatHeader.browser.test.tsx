@@ -103,3 +103,23 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   expect(persisted.title).toBe("New thread");
   expect(windowEscapes).toEqual([true]);
 });
+
+it("spaces the ephemeral badge away from the thread title", async () => {
+  await using screen = await render(
+    <ChatHeader
+      activeThreadEnvironmentId={EnvironmentId.make("environment")}
+      activeThreadId={ThreadId.make("thread")}
+      activeThreadTitle="New thread"
+      activeThreadEphemeral
+      isServerThread={false}
+      activeProject={null}
+      parentThreadLink={null}
+      onOpenThread={() => {}}
+      rightPanelOpen={false}
+      onNewThreadInProject={() => {}}
+    />,
+  );
+  const badge = screen.getByTestId("chat-header-ephemeral-badge");
+  await expect.element(badge).toBeInTheDocument();
+  expect(badge.element().closest('[aria-current="page"]')).toHaveClass("gap-2");
+});
