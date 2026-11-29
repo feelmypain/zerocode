@@ -478,6 +478,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         conversationId: sibling,
         role: "Line Counter",
         prompt: "Count lines in README.md",
+        model: null,
         steps: null,
         truncated: false,
       });
@@ -900,6 +901,97 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
   );
 
   it.effect(
+    "populates thinking, createdAt, and model in readAntigravityChildWork from transcript lines",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-agy-child-meta-" });
+        const file = path.join(
+          profile,
+          "antigravity-acp",
+          "brain",
+          CHILD,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        );
+        const subagentFile = path.join(
+          profile,
+          "antigravity-acp",
+          "brain",
+          ROOT,
+          ".system_generated",
+          "subagents",
+          `${CHILD}.json`,
+        );
+        const msgFile = path.join(
+          profile,
+          "antigravity-acp",
+          "brain",
+          CHILD,
+          ".system_generated",
+          "messages",
+          "launch.json",
+        );
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(subagentFile), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(msgFile), { recursive: true });
+        yield* fs.writeFileString(
+          subagentFile,
+          JSON.stringify({
+            conversationId: CHILD,
+            subagentDescriptor: { role: LAUNCH.role },
+            state: "SUBAGENT_STATE_COMPLETED",
+          }),
+        );
+        yield* fs.writeFileString(
+          msgFile,
+          JSON.stringify({
+            sender: ROOT,
+            content: LAUNCH.prompt,
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: "call_meta", name: "invoke_subagent" },
+              },
+            },
+          }),
+        );
+        yield* fs.writeFileString(
+          file,
+          [
+            {
+              step_index: 0,
+              type: "SYSTEM_MESSAGE",
+              status: "DONE",
+              content: LAUNCH.prompt,
+              created_at: "2026-11-29T00:59:59Z",
+            },
+            {
+              step_index: 1,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              thinking: `Thought ${"z".repeat(4_100)}`,
+              model: "gemini-3-pro",
+              created_at: "2026-11-29T01:00:00Z",
+              content: "Done.",
+            },
+          ]
+            .map((line) => JSON.stringify(line))
+            .join("\n") + "\n",
+        );
+
+        const [child] = yield* read(profile, "call_meta");
+        expect(child?.model).toBe("gemini-3-pro");
+        expect(child?.steps).toHaveLength(1);
+        expect(child?.steps?.[0]?.createdAt).toBe("2026-11-29T01:00:00Z");
+        expect(child?.steps?.[0]?.thinking?.length).toBe(4_001);
+        expect(child?.steps?.[0]?.thinking?.endsWith("…")).toBe(true);
+      }),
+  );
+
+  it.effect(
     "classifies settled detached subagent outcomes and leaves unseen launches unclassified",
     () =>
       Effect.gen(function* () {
@@ -952,6 +1044,8 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         const childKilled = "10000000-0000-4000-8000-000000000005";
         const childSwarmDone = "10000000-0000-4000-8000-000000000006";
         const childSwarmFailed = "10000000-0000-4000-8000-000000000007";
+        const childSwarmWaiting = "10000000-0000-4000-8000-000000000008";
+        const childTranscriptDone = "10000000-0000-4000-8000-000000000009";
 
         yield* writeDetached(childRunning, "call_running", "SUBAGENT_STATE_ALIVE");
         yield* writeDetached(childReported, "call_reported", "SUBAGENT_STATE_ALIVE");
@@ -969,12 +1063,20 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         yield* writeDetached(childKilled, "call_killed", "SUBAGENT_STATE_KILLED");
         yield* writeDetached(childSwarmDone, "call_swarm_done", "SUBAGENT_STATE_ALIVE");
         yield* writeDetached(childSwarmFailed, "call_swarm_failed", "SUBAGENT_STATE_ALIVE");
+        yield* writeDetached(childSwarmWaiting, "call_swarm_waiting", "SUBAGENT_STATE_ALIVE");
+        yield* writeDetached(childTranscriptDone, "call_transcript_done", "SUBAGENT_STATE_ALIVE", {
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content: "Transcript finished",
+        });
         yield* writeFile(
           [ROOT, ".system_generated", "swarm", "members.json"],
           JSON.stringify({
             members: {
               finisher: { conversation_id: childSwarmDone, role: "worker", phase: "DONE" },
               crasher: { conversation_id: childSwarmFailed, role: "worker", phase: "FAILED" },
+              waiter: { conversation_id: childSwarmWaiting, role: "worker", phase: "WAITING" },
             },
           }),
         );
@@ -990,17 +1092,21 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             "call_killed",
             "call_swarm_done",
             "call_swarm_failed",
+            "call_swarm_waiting",
+            "call_transcript_done",
             "call_unflushed",
           ],
         });
         expect(statuses.running).toEqual(["call_running"]);
         expect(Object.fromEntries(statuses.settled)).toEqual({
-          call_reported: "idle",
+          call_reported: "completed",
           call_completed: "completed",
           call_failed: "failed",
           call_killed: "cancelled",
           call_swarm_done: "completed",
           call_swarm_failed: "failed",
+          call_swarm_waiting: "idle",
+          call_transcript_done: "completed",
         });
         expect(statuses.settled.has("call_unflushed")).toBe(false);
 
@@ -1009,13 +1115,252 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         const fallback = yield* readAntigravityDetachedSubagentStatuses({
           profileDirectory: profile,
           rootSessionId: ROOT,
-          toolCallIds: ["call_running", "call_failed", "call_killed"],
+          toolCallIds: ["call_running", "call_failed", "call_killed", "call_transcript_done"],
         });
         expect(fallback.running).toEqual(["call_running"]);
         expect(Object.fromEntries(fallback.settled)).toEqual({
           call_failed: "failed",
           call_killed: "cancelled",
+          call_transcript_done: "completed",
         });
+      }),
+  );
+
+  it.effect(
+    "builds detached subagent snapshots with reasoning, paired tool outputs, assistant text, model, and result",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-agy-snapshots-" });
+        const writeFile = (segments: ReadonlyArray<string>, content: string) => {
+          const target = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(target), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(target, content)));
+        };
+        const childId = "10000000-0000-4000-8000-000000000010";
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${childId}.json`],
+          JSON.stringify({ conversationId: childId, state: "SUBAGENT_STATE_ALIVE" }),
+        );
+        yield* writeFile(
+          [childId, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            content: "Audit README",
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: "call_snap", name: "invoke_subagent" },
+              },
+            },
+          }),
+        );
+
+        // While running: 2 tool calls, only 1 GENERIC result written so far.
+        yield* writeFile(
+          [childId, ".system_generated", "logs", "transcript.jsonl"],
+          [
+            {
+              step_index: 0,
+              type: "SYSTEM_MESSAGE",
+              status: "DONE",
+              content: "<SYSTEM_MESSAGE>Audit README</SYSTEM_MESSAGE>",
+            },
+            {
+              step_index: 1,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              thinking: "Check README and run lint",
+              model: "gemini-3-flash",
+              created_at: "2026-11-29T01:00:00Z",
+              tool_calls: [
+                { name: "read_file", args: { Path: '"/repo/README.md"' } },
+                { name: "run_command", args: { CommandLine: '"pnpm lint"' } },
+              ],
+            },
+            {
+              step_index: 2,
+              type: "GENERIC",
+              status: "DONE",
+              content: "README contents",
+              created_at: "2026-11-29T01:00:01Z",
+            },
+          ]
+            .map((line) => JSON.stringify(line))
+            .join("\n") + "\n",
+        );
+
+        const midRun = yield* readAntigravityDetachedSubagentStatuses({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_snap"],
+        });
+        expect(midRun.running).toEqual(["call_snap"]);
+        expect(midRun.settled.size).toBe(0);
+        const midSnap = midRun.snapshots.get("call_snap");
+        expect(midSnap).toEqual({
+          model: "gemini-3-flash",
+          result: null,
+          items: [
+            {
+              kind: "reasoning",
+              key: `${childId}:step:1:thinking`,
+              text: "Check README and run lint",
+              status: "completed",
+              createdAt: "2026-11-29T01:00:00Z",
+            },
+            {
+              kind: "tool",
+              key: `${childId}:step:1:tool:0`,
+              toolName: "read_file",
+              title: "read_file",
+              input: { Path: "/repo/README.md" },
+              output: "README contents",
+              status: "completed",
+              createdAt: "2026-11-29T01:00:01Z",
+            },
+            {
+              kind: "tool",
+              key: `${childId}:step:1:tool:1`,
+              toolName: "run_command",
+              title: "run_command",
+              input: { CommandLine: "pnpm lint" },
+              output: null,
+              status: "running",
+              createdAt: "2026-11-29T01:00:00Z",
+            },
+          ],
+        });
+
+        // Second tool fails, plus an unpaired GENERIC step and final PLANNER_RESPONSE DONE.
+        yield* writeFile(
+          [childId, ".system_generated", "logs", "transcript.jsonl"],
+          [
+            {
+              step_index: 0,
+              type: "SYSTEM_MESSAGE",
+              status: "DONE",
+              content: "<SYSTEM_MESSAGE>Audit README</SYSTEM_MESSAGE>",
+            },
+            {
+              step_index: 1,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              thinking: "Check README and run lint",
+              model: "gemini-3-flash",
+              created_at: "2026-11-29T01:00:00Z",
+              tool_calls: [
+                { name: "read_file", args: { Path: '"/repo/README.md"' } },
+                { name: "run_command", args: { CommandLine: '"pnpm lint"' } },
+              ],
+            },
+            {
+              step_index: 2,
+              type: "GENERIC",
+              status: "DONE",
+              content: "README contents",
+              created_at: "2026-11-29T01:00:01Z",
+            },
+            {
+              step_index: 3,
+              type: "GENERIC",
+              status: "ERROR",
+              error: "lint failed",
+              created_at: "2026-11-29T01:00:02Z",
+            },
+            {
+              step_index: 4,
+              type: "GENERIC",
+              status: "DONE",
+              content: "stray generic output",
+              created_at: "2026-11-29T01:00:03Z",
+            },
+            {
+              step_index: 5,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              model: "gemini-3-pro",
+              content: "Audit complete with lint failure.",
+              created_at: "2026-11-29T01:00:04Z",
+            },
+          ]
+            .map((line) => JSON.stringify(line))
+            .join("\n") + "\n",
+        );
+
+        const withoutReport = yield* readAntigravityDetachedSubagentStatuses({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_snap"],
+        });
+        expect(withoutReport.running).toEqual([]);
+        expect(withoutReport.settled.get("call_snap")).toBe("completed");
+        expect(withoutReport.snapshots.get("call_snap")).toEqual({
+          model: "gemini-3-pro",
+          result: "Audit complete with lint failure.",
+          items: [
+            {
+              kind: "reasoning",
+              key: `${childId}:step:1:thinking`,
+              text: "Check README and run lint",
+              status: "completed",
+              createdAt: "2026-11-29T01:00:00Z",
+            },
+            {
+              kind: "tool",
+              key: `${childId}:step:1:tool:0`,
+              toolName: "read_file",
+              title: "read_file",
+              input: { Path: "/repo/README.md" },
+              output: "README contents",
+              status: "completed",
+              createdAt: "2026-11-29T01:00:01Z",
+            },
+            {
+              kind: "tool",
+              key: `${childId}:step:1:tool:1`,
+              toolName: "run_command",
+              title: "run_command",
+              input: { CommandLine: "pnpm lint" },
+              output: "lint failed",
+              status: "failed",
+              createdAt: "2026-11-29T01:00:02Z",
+            },
+            {
+              kind: "assistant",
+              key: `${childId}:step:4:generic`,
+              text: "stray generic output",
+              status: "completed",
+              createdAt: "2026-11-29T01:00:03Z",
+            },
+            {
+              kind: "assistant",
+              key: `${childId}:step:5:assistant`,
+              text: "Audit complete with lint failure.",
+              status: "completed",
+              createdAt: "2026-11-29T01:00:04Z",
+            },
+          ],
+        });
+
+        // Parent inbox report overrides PLANNER_RESPONSE content for result.
+        yield* writeFile(
+          [ROOT, ".system_generated", "messages", "report.json"],
+          JSON.stringify({
+            sender: childId,
+            content: "Final inbox report: README audited, lint failed.",
+          }),
+        );
+        const withReport = yield* readAntigravityDetachedSubagentStatuses({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_snap"],
+        });
+        expect(withReport.snapshots.get("call_snap")?.result).toBe(
+          "Final inbox report: README audited, lint failed.",
+        );
       }),
   );
 });

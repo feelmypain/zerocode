@@ -90,7 +90,14 @@ async function setup() {
   await using stack = new AsyncDisposableStack();
   const _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
   stack.use(_platform);
-  const _storage = { [Symbol.dispose]: () => window.localStorage.clear() };
+  const _storage = {
+    [Symbol.dispose]: () => {
+      window.localStorage.clear();
+      for (const region of document.querySelectorAll('body > [aria-live="polite"]')) {
+        region.textContent = "";
+      }
+    },
+  };
   stack.use(_storage);
   // The app registers this command at startup (appInit).
   const _openFavorite = { [Symbol.dispose]: registerOpenFavoriteEditorCommand() };
@@ -126,9 +133,34 @@ async function setup() {
 
   const primaryButton = () => byLabel("Open file in preferred editor");
   const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const regions = () => [...document.querySelectorAll('body > [aria-live="polite"]')];
 
   async function click(element: HTMLElement) {
     await act(async () => element.click());
+  }
+
+  async function openMenuItem(label: string) {
+    await click(byLabel("Choose editor"));
+    let item: HTMLElement | undefined;
+    await vi.waitFor(() => {
+      item = menuItems().find(
+        (candidate) =>
+          candidate.querySelector('[data-slot="menu-item-label"]')?.textContent === label,
+      );
+      expect(item).toBeDefined();
+    });
+    return item!;
+  }
+
+  async function spoken() {
+    await act(async () => vi.advanceTimersByTime(250));
+    return regions()
+      .map((region) => region.textContent)
+      .join("");
+  }
+
+  function clearRegions() {
+    for (const region of regions()) region.textContent = "";
   }
 
   async function pressOpenFavorite(mac = false) {
@@ -162,6 +194,9 @@ async function setup() {
     primaryButton,
     menuItems,
     click,
+    openMenuItem,
+    spoken,
+    clearRegions,
     pressOpenFavorite,
     FavoriteEditorFallback,
     [Symbol.asyncDispose]: () => environment.disposeAsync(),
@@ -255,17 +290,17 @@ describe("remote editor links", () => {
 describe("open in editor announcement", () => {
   it("speaks only after the shortcut opened the editor, from the picker or the fallback", async () => {
     await using fixture = await setup();
-    const { screen, renderPicker, pressOpenFavorite, FavoriteEditorFallback } = fixture;
+    const {
+      screen,
+      renderPicker,
+      spoken,
+      clearRegions,
+      pressOpenFavorite,
+      FavoriteEditorFallback,
+    } = fixture;
     state.allowed.add(selected);
     await renderPicker();
     using _timers = fakeTimers();
-    const regions = () => [...document.querySelectorAll('body > [aria-live="polite"]')];
-    const spoken = async () => {
-      await act(async () => vi.advanceTimersByTime(250));
-      return regions()
-        .map((region) => region.textContent)
-        .join("");
-    };
     const refuse = () =>
       state.run.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("No editor"))));
 
@@ -275,12 +310,115 @@ describe("open in editor announcement", () => {
     await pressOpenFavorite();
     expect(await spoken()).toBe("Opened in VS Code");
 
-    for (const region of regions()) region.textContent = "";
+    clearRegions();
     await act(async () => screen.rerender(<FavoriteEditorFallback />));
     refuse();
     await pressOpenFavorite();
     expect(await spoken()).toBe("");
     await pressOpenFavorite();
     expect(await spoken()).toBe("Opened in VS Code");
+  });
+});
+
+describe("panel editor picker", () => {
+  const panelEditors: readonly EditorId[] = ["file-manager", "vscode"];
+  const lastEditorKey = "zerocode:last-editor";
+
+  async function expectSpokenAndCleared(spoken: () => Promise<string>, expected: string) {
+    expect(await spoken()).toBe(expected);
+    await act(async () => vi.advanceTimersByTime(7_000));
+  }
+
+  async function expectDropdownChoice(
+    fixture: Awaited<ReturnType<typeof setup>>,
+    {
+      itemLabel,
+      editor,
+      primaryLabel,
+      announcement,
+    }: {
+      itemLabel: string;
+      editor: EditorId;
+      primaryLabel: string;
+      announcement: string;
+    },
+  ) {
+    const { renderPicker, byLabel, click, openMenuItem, spoken } = fixture;
+    state.allowed.add(selected);
+    window.localStorage.setItem(lastEditorKey, JSON.stringify("file-manager"));
+    await renderPicker(panelEditors, true);
+    expect(byLabel("Open in Files")).toBeTruthy();
+
+    const item = await openMenuItem(itemLabel);
+    using _timers = fakeTimers();
+    await click(item);
+
+    expect(state.run.mock.calls).toEqual([
+      [
+        {
+          environmentId: selected,
+          input: { cwd: "/work/project", editor },
+        },
+      ],
+    ]);
+    expect(state.setPreferred).toHaveBeenCalledWith(editor);
+    expect(window.localStorage.getItem(lastEditorKey)).toBe(JSON.stringify(editor));
+    expect(byLabel(primaryLabel)).toBeTruthy();
+    await expectSpokenAndCleared(spoken, announcement);
+  }
+
+  it("opens Files and announces when clicking the primary Open in Files button", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, click, spoken } = fixture;
+    state.allowed.add(selected);
+    window.localStorage.setItem(lastEditorKey, JSON.stringify("file-manager"));
+    await renderPicker(panelEditors, true);
+
+    using _timers = fakeTimers();
+    await click(byLabel("Open in Files"));
+
+    expect(state.run.mock.calls).toEqual([
+      [
+        {
+          environmentId: selected,
+          input: { cwd: "/work/project", editor: "file-manager" },
+        },
+      ],
+    ]);
+    await expectSpokenAndCleared(spoken, "Opened in Files");
+  });
+
+  it("opens Files and keeps it preferred when clicking Files in Choose editor", async () => {
+    await using fixture = await setup();
+    await expectDropdownChoice(fixture, {
+      itemLabel: "Files",
+      editor: "file-manager",
+      primaryLabel: "Open in Files",
+      announcement: "Opened in Files",
+    });
+  });
+
+  it("opens VS Code and updates preferred editor when clicking VS Code in Choose editor", async () => {
+    await using fixture = await setup();
+    await expectDropdownChoice(fixture, {
+      itemLabel: "VS Code",
+      editor: "vscode",
+      primaryLabel: "Open in VS Code",
+      announcement: "Opened in VS Code",
+    });
+  });
+
+  it("disables the Files menu item when fileManagerAction is unavailable", async () => {
+    await using fixture = await setup();
+    const { renderPicker, click, openMenuItem } = fixture;
+    state.allowed.add(selected);
+    await renderPicker(panelEditors, true, { fileManagerAction: "unavailable" });
+
+    const filesItem = await openMenuItem("Files");
+    expect(filesItem.getAttribute("aria-disabled")).toBe("true");
+    await click(filesItem);
+
+    expect(state.run).not.toHaveBeenCalled();
+    expect(state.setPreferred).not.toHaveBeenCalled();
   });
 });

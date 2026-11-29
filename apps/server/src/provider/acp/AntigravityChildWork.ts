@@ -361,10 +361,14 @@ const TranscriptLine = Schema.Struct({
   status: Schema.optional(Schema.String),
   content: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
+  thinking: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+  created_at: Schema.optional(Schema.String),
   tool_calls: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, args: Schema.optional(Schema.Unknown) })),
   ),
 });
+type ParsedTranscriptLine = Schema.Schema.Type<typeof TranscriptLine>;
 const decodeTranscriptLine = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptLine));
 
 // The runtime records each tool argument value as JSON text.
@@ -382,38 +386,135 @@ const toolArguments = (args: unknown) =>
 const capText = (value: string, limit: number) =>
   value.length <= limit ? value : `${value.slice(0, limit)}…`;
 
+const nonEmptyTrimmed = (value: string | undefined): string | undefined =>
+  value !== undefined && value.trim().length > 0 ? value : undefined;
+
 /** Skips the runtime's opening envelope around the launch prompt the view already shows. */
 function transcriptSteps(
-  contents: string,
+  lines: ReadonlyArray<ParsedTranscriptLine>,
   prompt: string,
 ): ReadonlyArray<OrchestrationV2NativeChildStep> {
   const launchPrompt = prompt.trim();
-  return contents.split("\n").flatMap((line) =>
-    Option.match(decodeTranscriptLine(line), {
-      onNone: () => [],
-      onSome: (step) =>
-        step.step_index === 0 &&
-        step.type === "SYSTEM_MESSAGE" &&
-        launchPrompt !== "" &&
-        step.content?.includes(launchPrompt) === true
-          ? []
-          : [
-              {
-                index: step.step_index,
-                type: step.type,
-                status: step.status ?? null,
-                text:
-                  step.content !== undefined || step.error !== undefined
-                    ? capText(step.content ?? step.error ?? "", STEP_TEXT_CAP)
-                    : null,
-                toolCalls: (step.tool_calls ?? []).map((call) => ({
-                  name: call.name,
-                  input: capText(JSON.stringify(toolArguments(call.args)), TOOL_INPUT_CAP),
-                })),
-              },
-            ],
-    }),
+  return lines.flatMap((step) =>
+    step.step_index === 0 &&
+    step.type === "SYSTEM_MESSAGE" &&
+    launchPrompt !== "" &&
+    step.content?.includes(launchPrompt) === true
+      ? []
+      : [
+          {
+            index: step.step_index,
+            type: step.type,
+            status: step.status ?? null,
+            text:
+              step.content !== undefined || step.error !== undefined
+                ? capText(step.content ?? step.error ?? "", STEP_TEXT_CAP)
+                : null,
+            thinking:
+              nonEmptyTrimmed(step.thinking) !== undefined
+                ? capText(step.thinking!, STEP_TEXT_CAP)
+                : null,
+            createdAt: step.created_at ?? null,
+            toolCalls: (step.tool_calls ?? []).map((call) => ({
+              name: call.name,
+              input: capText(JSON.stringify(toolArguments(call.args)), TOOL_INPUT_CAP),
+            })),
+          },
+        ],
   );
+}
+
+async function openManagedTranscript(profileRoot: string, conversationId: string, logUri?: string) {
+  const expected = (
+    await antigravityManagedPath(
+      profileRoot,
+      ["antigravity-acp", "brain", conversationId, ".system_generated", "logs", "transcript.jsonl"],
+      "file",
+    )
+  )?.path;
+  if (expected === undefined) return undefined;
+  if (logUri !== undefined) {
+    let named: string;
+    try {
+      named = NodeURL.fileURLToPath(logUri);
+    } catch {
+      return undefined;
+    }
+    if ((await NodeFSP.realpath(named).catch(() => undefined)) !== expected) return undefined;
+  }
+  try {
+    const handle = await NodeFSP.open(
+      expected,
+      NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+    );
+    const stat = await handle.stat();
+    if (!stat.isFile()) {
+      await handle.close();
+      return undefined;
+    }
+    return { handle, size: stat.size };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads and decodes the bounded tail of a child's unlinked transcript file. */
+async function readChildTranscriptTail(
+  profileRoot: string,
+  conversationId: string,
+  byteCap: number,
+  logUri?: string,
+): Promise<
+  | {
+      readonly lines: ReadonlyArray<ParsedTranscriptLine>;
+      readonly lastStep: ParsedTranscriptLine | undefined;
+      readonly truncated: boolean;
+      readonly model: string | null;
+    }
+  | undefined
+> {
+  const opened = await openManagedTranscript(profileRoot, conversationId, logUri);
+  if (opened === undefined) return undefined;
+  try {
+    const tailStart = Math.max(0, opened.size - byteCap);
+    // One extra byte tells whether the retained tail starts on a line boundary.
+    const readStart = Math.max(0, tailStart - 1);
+    const buffer = Buffer.alloc(opened.size - readStart);
+    const { bytesRead } = await opened.handle.read(buffer, 0, buffer.length, readStart);
+    const bytes = buffer.subarray(0, bytesRead);
+    let lineStart = 0;
+    if (tailStart > 0) {
+      const newline = bytes.indexOf(0x0a);
+      if (newline === -1) {
+        return { lines: [], lastStep: undefined, truncated: true, model: null };
+      }
+      lineStart = newline + 1;
+    }
+    const contents = bytes.toString("utf8", lineStart);
+    const trimmedEnd = contents.replace(/(?:\r?\n)+$/u, "");
+    if (trimmedEnd.length === 0) {
+      return { lines: [], lastStep: undefined, truncated: tailStart > 0, model: null };
+    }
+    const rawLines = trimmedEnd.split(/\r?\n/u);
+    const lines: Array<ParsedTranscriptLine> = [];
+    let model: string | null = null;
+    let lastStep: ParsedTranscriptLine | undefined;
+    for (let index = 0; index < rawLines.length; index += 1) {
+      const parsed = Option.getOrUndefined(decodeTranscriptLine(rawLines[index]!));
+      if (index === rawLines.length - 1) {
+        lastStep = parsed;
+      }
+      if (parsed === undefined) continue;
+      lines.push(parsed);
+      const trimmedModel = parsed.model?.trim();
+      if (trimmedModel !== undefined && trimmedModel.length > 0) {
+        model = trimmedModel;
+      }
+    }
+    return { lines, lastStep, truncated: tailStart > 0, model };
+  } finally {
+    await opened.handle.close();
+  }
 }
 
 /** Reads the tail of the transcript at the named child's own unlinked profile path. */
@@ -423,54 +524,18 @@ async function readChildTranscript(
   prompt: string,
   byteCap: number,
 ) {
-  const expected = (
-    await antigravityManagedPath(
-      profileRoot,
-      [
-        "antigravity-acp",
-        "brain",
-        child.conversationId,
-        ".system_generated",
-        "logs",
-        "transcript.jsonl",
-      ],
-      "file",
-    )
-  )?.path;
-  if (expected === undefined) return undefined;
-  if (child.logUri !== undefined) {
-    let named: string;
-    try {
-      named = NodeURL.fileURLToPath(child.logUri);
-    } catch {
-      return undefined;
-    }
-    if ((await NodeFSP.realpath(named).catch(() => undefined)) !== expected) return undefined;
-  }
-  const handle = await NodeFSP.open(
-    expected,
-    NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  const tail = await readChildTranscriptTail(
+    profileRoot,
+    child.conversationId,
+    byteCap,
+    child.logUri,
   );
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile()) return undefined;
-    const tailStart = Math.max(0, stat.size - byteCap);
-    // One extra byte tells whether the retained tail starts on a line boundary.
-    const readStart = Math.max(0, tailStart - 1);
-    const buffer = Buffer.alloc(stat.size - readStart);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, readStart);
-    const bytes = buffer.subarray(0, bytesRead);
-    let lineStart = 0;
-    if (tailStart > 0) {
-      const newline = bytes.indexOf(0x0a);
-      if (newline === -1) return { steps: [], truncated: true };
-      lineStart = newline + 1;
-    }
-    const contents = bytes.toString("utf8", lineStart);
-    return { steps: transcriptSteps(contents, prompt), truncated: tailStart > 0 };
-  } finally {
-    await handle.close();
-  }
+  if (tail === undefined) return undefined;
+  return {
+    steps: transcriptSteps(tail.lines, prompt),
+    truncated: tail.truncated,
+    model: tail.model,
+  };
 }
 
 class AntigravityChildWorkReadError extends Schema.TaggedError<AntigravityChildWorkReadError>()(
@@ -536,6 +601,7 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
             conversationId: child.conversationId,
             role: launches[index]?.role ?? "",
             prompt: launches[index]?.prompt ?? "",
+            model: transcript?.model ?? null,
             steps: transcript?.steps ?? null,
             truncated: transcript?.truncated ?? false,
           };
@@ -665,9 +731,42 @@ export type AntigravityDetachedSubagentSettledStatus =
   | "failed"
   | "cancelled";
 
+export type AntigravityDetachedSubagentHistoryItem =
+  | {
+      readonly kind: "reasoning";
+      readonly key: string;
+      readonly text: string;
+      readonly status: "running" | "completed" | "failed";
+      readonly createdAt: string | null;
+    }
+  | {
+      readonly kind: "tool";
+      readonly key: string;
+      readonly toolName: string;
+      readonly title: string;
+      readonly input: unknown;
+      readonly output: unknown;
+      readonly status: "running" | "completed" | "failed";
+      readonly createdAt: string | null;
+    }
+  | {
+      readonly kind: "assistant";
+      readonly key: string;
+      readonly text: string;
+      readonly status: "running" | "completed" | "failed";
+      readonly createdAt: string | null;
+    };
+
+export interface AntigravityDetachedSubagentSnapshot {
+  readonly model: string | null;
+  readonly result: string | null;
+  readonly items: ReadonlyArray<AntigravityDetachedSubagentHistoryItem>;
+}
+
 export interface AntigravityDetachedSubagentStatuses {
   readonly running: ReadonlyArray<string>;
   readonly settled: ReadonlyMap<string, AntigravityDetachedSubagentSettledStatus>;
+  readonly snapshots: ReadonlyMap<string, AntigravityDetachedSubagentSnapshot>;
 }
 
 interface DiskSwarmMember {
@@ -877,24 +976,15 @@ async function hasUnreadWakingInboxMessage(
 async function readLastTranscriptLine(
   profileRoot: string,
   sessionId: string,
-): Promise<Schema.Schema.Type<typeof TranscriptLine> | undefined> {
-  const transcript = await antigravityManagedPath(
-    profileRoot,
-    ["antigravity-acp", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl"],
-    "file",
-  );
-  if (transcript === undefined) return undefined;
-  const handle = await NodeFSP.open(
-    transcript.path,
-    NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
-  );
+): Promise<ParsedTranscriptLine | undefined> {
+  const opened = await openManagedTranscript(profileRoot, sessionId);
+  if (opened === undefined) return undefined;
   try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.size === 0) return undefined;
+    if (opened.size === 0) return undefined;
     for (const byteCap of [PENDING_REPLY_TAIL_BYTES, TRANSCRIPT_BYTE_CAP]) {
-      const start = Math.max(0, stat.size - byteCap);
-      const buffer = Buffer.alloc(stat.size - start);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+      const start = Math.max(0, opened.size - byteCap);
+      const buffer = Buffer.alloc(opened.size - start);
+      const { bytesRead } = await opened.handle.read(buffer, 0, buffer.length, start);
       let end = bytesRead;
       while (end > 0 && (buffer[end - 1] === 0x0a || buffer[end - 1] === 0x0d)) {
         end -= 1;
@@ -911,7 +1001,7 @@ async function readLastTranscriptLine(
     }
     return undefined;
   } finally {
-    await handle.close();
+    await opened.handle.close();
   }
 }
 
@@ -949,8 +1039,8 @@ const TERMINAL_CANCELLED_PLANNER_STATUSES = new Set(["CANCELLED", "INTERRUPTED",
 async function detachedChildTranscriptOutcome(
   profileRoot: string,
   childId: string,
+  lastStep: ParsedTranscriptLine | undefined,
 ): Promise<AntigravityDetachedSubagentSettledStatus | undefined> {
-  const lastStep = await readLastTranscriptLine(profileRoot, childId);
   if (
     lastStep === undefined ||
     lastStep.type !== "PLANNER_RESPONSE" ||
@@ -966,10 +1056,135 @@ async function detachedChildTranscriptOutcome(
       : TERMINAL_CANCELLED_PLANNER_STATUSES.has(status)
         ? "cancelled"
         : TERMINAL_DONE_PLANNER_STATUSES.has(status)
-          ? "idle"
+          ? "completed"
           : undefined;
   if (settled === undefined) return undefined;
   return (await hasUnreadWakingInboxMessage(profileRoot, childId)) ? undefined : settled;
+}
+
+const isTranscriptStepErrorStatus = (status: string | undefined): boolean => {
+  const normalized = status?.trim().toUpperCase();
+  return normalized === "ERROR" || normalized === "FAILED";
+};
+
+function snapshotStepStatus(
+  status: string | undefined,
+  hasError: boolean,
+  outcome: AntigravityDetachedSubagentSettledStatus | undefined,
+): "running" | "completed" | "failed" {
+  if (hasError || isTranscriptStepErrorStatus(status)) return "failed";
+  const normalized = status?.trim().toUpperCase();
+  if (normalized === "DONE" || normalized === "COMPLETED" || normalized === "FINISHED") {
+    return "completed";
+  }
+  if (outcome === "failed") return "failed";
+  if (outcome !== undefined) return "completed";
+  return "running";
+}
+
+function buildDetachedSubagentSnapshot(input: {
+  readonly childId: string;
+  readonly lines: ReadonlyArray<ParsedTranscriptLine>;
+  readonly model: string | null;
+  readonly reportContent: string | undefined;
+  readonly outcome: AntigravityDetachedSubagentSettledStatus | undefined;
+}): AntigravityDetachedSubagentSnapshot {
+  const { childId, lines, model, reportContent, outcome } = input;
+  const items: Array<AntigravityDetachedSubagentHistoryItem> = [];
+  const consumedIndices = new Set<number>();
+  let lastPlannerContent: string | undefined;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const step = lines[index]!;
+    if (step.step_index === 0 && step.type === "SYSTEM_MESSAGE") continue;
+    if (step.type === "PLANNER_RESPONSE") {
+      const createdAt = step.created_at ?? null;
+      const stepHasError =
+        nonEmptyTrimmed(step.error) !== undefined || isTranscriptStepErrorStatus(step.status);
+      const stepStatus = snapshotStepStatus(step.status, stepHasError, outcome);
+      if (nonEmptyTrimmed(step.thinking) !== undefined) {
+        items.push({
+          kind: "reasoning",
+          key: `${childId}:step:${step.step_index}:thinking`,
+          text: capText(step.thinking!, STEP_TEXT_CAP),
+          status: stepStatus,
+          createdAt,
+        });
+      }
+      const calls = step.tool_calls ?? [];
+      const nextGeneric: Array<ParsedTranscriptLine> = [];
+      for (
+        let scan = index + 1;
+        scan < lines.length && nextGeneric.length < calls.length;
+        scan += 1
+      ) {
+        const candidate = lines[scan]!;
+        if (candidate.type !== "GENERIC") break;
+        nextGeneric.push(candidate);
+        consumedIndices.add(scan);
+      }
+      for (let callIndex = 0; callIndex < calls.length; callIndex += 1) {
+        const call = calls[callIndex]!;
+        const gen = nextGeneric[callIndex];
+        const genHasError =
+          nonEmptyTrimmed(gen?.error) !== undefined || isTranscriptStepErrorStatus(gen?.status);
+        const toolStatus: "running" | "completed" | "failed" =
+          genHasError || isTranscriptStepErrorStatus(step.status)
+            ? "failed"
+            : gen !== undefined || outcome !== undefined
+              ? "completed"
+              : "running";
+        const rawOutput = nonEmptyTrimmed(gen?.error) ?? gen?.content ?? null;
+        const output =
+          typeof rawOutput === "string" ? capText(rawOutput, STEP_TEXT_CAP) : rawOutput;
+        items.push({
+          kind: "tool",
+          key: `${childId}:step:${step.step_index}:tool:${callIndex}`,
+          toolName: call.name,
+          title: call.name,
+          input: toolArguments(call.args),
+          output,
+          status: toolStatus,
+          createdAt: gen?.created_at ?? createdAt,
+        });
+      }
+      if (nonEmptyTrimmed(step.content) !== undefined) {
+        lastPlannerContent = step.content!;
+      }
+      const assistantText = nonEmptyTrimmed(step.content) ?? nonEmptyTrimmed(step.error);
+      if (assistantText !== undefined) {
+        items.push({
+          kind: "assistant",
+          key: `${childId}:step:${step.step_index}:assistant`,
+          text: capText(assistantText, STEP_TEXT_CAP),
+          status: stepStatus,
+          createdAt,
+        });
+      }
+      continue;
+    }
+    if (step.type === "GENERIC" && !consumedIndices.has(index)) {
+      const genericText = nonEmptyTrimmed(step.content) ?? nonEmptyTrimmed(step.error);
+      if (genericText !== undefined) {
+        const hasError =
+          nonEmptyTrimmed(step.error) !== undefined || isTranscriptStepErrorStatus(step.status);
+        items.push({
+          kind: "assistant",
+          key: `${childId}:step:${step.step_index}:generic`,
+          text: capText(genericText, STEP_TEXT_CAP),
+          status: snapshotStepStatus(step.status, hasError, outcome),
+          createdAt: step.created_at ?? null,
+        });
+      }
+    }
+  }
+
+  const rawResult = reportContent ?? lastPlannerContent;
+  return {
+    model,
+    result: rawResult !== undefined ? capText(rawResult, STEP_TEXT_CAP) : null,
+    items,
+  };
 }
 
 function detachedSubagentStateOutcome(
@@ -1018,6 +1233,7 @@ function mergeSettledStatus(
 const EMPTY_DETACHED_STATUSES: AntigravityDetachedSubagentStatuses = {
   running: [],
   settled: new Map(),
+  snapshots: new Map(),
 };
 
 /**
@@ -1043,17 +1259,28 @@ export const readAntigravityDetachedSubagentStatuses = Effect.fn(
         ? undefined
         : await listDetachedChildIds(profileRoot, input.rootSessionId);
     if (profileRoot === undefined || childIds === undefined) return EMPTY_DETACHED_STATUSES;
-    const reported = new Set(
-      (await readInbox(profileRoot, input.rootSessionId).catch(() => [])).map(
-        (message) => message.sender,
-      ),
-    );
+    const parentInbox = await readInbox(profileRoot, input.rootSessionId).catch(() => []);
+    const reported = new Set<string>();
+    const reportContentByChildId = new Map<string, string>();
+    for (const message of parentInbox) {
+      reported.add(message.sender);
+      if (nonEmptyTrimmed(message.content) !== undefined) {
+        const existing = reportContentByChildId.get(message.sender);
+        if (existing === undefined || message.content!.length >= existing.length) {
+          reportContentByChildId.set(message.sender, message.content!);
+        }
+      }
+    }
     const swarmMembers = await readDiskSwarmMembersByConversationId(
       profileRoot,
       input.rootSessionId,
     );
     const atWork = new Set<string>();
     const settled = new Map<string, AntigravityDetachedSubagentSettledStatus>();
+    const snapshotsByTask = new Map<
+      string,
+      Array<{ readonly childId: string; readonly snapshot: AntigravityDetachedSubagentSnapshot }>
+    >();
     for (const childId of childIds) {
       const matchedTaskIds: Array<string> = [];
       const directTaskId = `swarm:${childId}`;
@@ -1077,19 +1304,45 @@ export const readAntigravityDetachedSubagentStatuses = Effect.fn(
         const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
         outcome = detachedSubagentStateOutcome(subagent?.state);
       }
+      const transcriptTail = await readChildTranscriptTail(
+        profileRoot,
+        childId,
+        TRANSCRIPT_BYTE_CAP,
+      ).catch(() => undefined);
       if (outcome === undefined && reported.has(childId)) {
         if (!(await hasUnreadWakingInboxMessage(profileRoot, childId))) {
-          const transcriptOutcome = await detachedChildTranscriptOutcome(profileRoot, childId);
+          const transcriptOutcome = await detachedChildTranscriptOutcome(
+            profileRoot,
+            childId,
+            transcriptTail?.lastStep,
+          );
           outcome =
             transcriptOutcome === "failed" || transcriptOutcome === "cancelled"
               ? transcriptOutcome
-              : "idle";
+              : swarmMember === undefined
+                ? "completed"
+                : "idle";
         }
       } else if (outcome === undefined && swarmMember?.working !== true) {
-        outcome = await detachedChildTranscriptOutcome(profileRoot, childId);
+        outcome = await detachedChildTranscriptOutcome(
+          profileRoot,
+          childId,
+          transcriptTail?.lastStep,
+        );
       }
 
+      const snapshot = buildDetachedSubagentSnapshot({
+        childId,
+        lines: transcriptTail?.lines ?? [],
+        model: transcriptTail?.model ?? null,
+        reportContent: reportContentByChildId.get(childId),
+        outcome,
+      });
+
       for (const taskId of matchedTaskIds) {
+        const taskSnapshots = snapshotsByTask.get(taskId) ?? [];
+        taskSnapshots.push({ childId, snapshot });
+        snapshotsByTask.set(taskId, taskSnapshots);
         if (outcome === undefined) {
           atWork.add(taskId);
           settled.delete(taskId);
@@ -1102,7 +1355,26 @@ export const readAntigravityDetachedSubagentStatuses = Effect.fn(
         }
       }
     }
-    return { running: [...atWork], settled };
+    const snapshots = new Map<string, AntigravityDetachedSubagentSnapshot>();
+    for (const [taskId, entries] of snapshotsByTask) {
+      if (entries.length === 1) {
+        snapshots.set(taskId, entries[0]!.snapshot);
+        continue;
+      }
+      const sorted = [...entries].sort((left, right) => left.childId.localeCompare(right.childId));
+      const models = new Set(
+        sorted.flatMap((entry) => (entry.snapshot.model === null ? [] : [entry.snapshot.model])),
+      );
+      const results = sorted.flatMap((entry) =>
+        entry.snapshot.result === null ? [] : [entry.snapshot.result],
+      );
+      snapshots.set(taskId, {
+        model: models.size === 1 ? [...models][0]! : null,
+        result: results.length > 0 ? capText(results.join("\n\n"), STEP_TEXT_CAP) : null,
+        items: sorted.flatMap((entry) => entry.snapshot.items),
+      });
+    }
+    return { running: [...atWork], settled, snapshots };
   };
   return yield* Effect.tryPromise({
     try: read,

@@ -4378,6 +4378,8 @@ export const OrchestrationV2NativeChildStep = Schema.Struct({
   type: Schema.String,
   status: Schema.NullOr(Schema.String),
   text: Schema.NullOr(Schema.String),
+  thinking: Schema.optional(Schema.NullOr(Schema.String)),
+  createdAt: Schema.optional(Schema.NullOr(Schema.String)),
   toolCalls: Schema.Array(Schema.Struct({ name: Schema.String, input: Schema.String })),
 });
 export type OrchestrationV2NativeChildStep = typeof OrchestrationV2NativeChildStep.Type;
@@ -4387,6 +4389,7 @@ export const OrchestrationV2NativeChildWork = Schema.Struct({
   conversationId: TrimmedNonEmptyString,
   role: Schema.String,
   prompt: Schema.String,
+  model: Schema.optional(Schema.NullOr(Schema.String)),
   /** Null when the provider has no readable transcript for this child. */
   steps: Schema.NullOr(Schema.Array(OrchestrationV2NativeChildStep)),
   /** Earlier steps were left out to keep the read bounded. */

@@ -92,6 +92,7 @@ describe("AntigravityAdapterV2 flavor", () => {
     assert.equal(batch?.prompt, "Started two agents.");
     assert.isNull(batch?.result);
     assert.isTrue(flavor.subagentsIdleOnTurnCompletion);
+    assert.isTrue(flavor.subagentsSettleAsCompleted);
 
     // Permission prompts carry the launch; later updates for the same call do not.
     const launch = flavor.extractSubagentUpdate?.({
@@ -2207,7 +2208,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         event.type === "subagent.updated" ? [event.subagent.status] : [],
       );
       assert.notInclude(subagentStatuses, "interrupted");
-      assert.equal(subagentStatuses.at(-1), "idle");
+      assert.equal(subagentStatuses.at(-1), "completed");
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -2343,7 +2344,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         event.type === "subagent.updated" ? [event.subagent.status] : [],
       );
       assert.notInclude(subagentStatuses, "interrupted");
-      assert.equal(subagentStatuses.at(-1), "idle");
+      assert.equal(subagentStatuses.at(-1), "completed");
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -2387,7 +2388,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           event.type === "subagent.updated" ? [event.subagent.status] : [],
         );
       const prompt = yield* throughPromptSettled;
-      assert.equal(statuses(prompt).at(-1), duringPrompt ? "idle" : "running");
+      assert.equal(statuses(prompt).at(-1), duringPrompt ? "completed" : "running");
       if (!duringPrompt) {
         yield* TestClock.adjust("10 minutes");
         yield* report;
@@ -2401,7 +2402,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       const run = yield* until((event) => event.type === "turn.terminal");
       const terminal = run.at(-1);
       assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
-      assert.equal(statuses([...prompt, ...run]).at(-1), "idle");
+      assert.equal(statuses([...prompt, ...run]).at(-1), "completed");
       assert.equal(
         JSON.stringify(run).includes("The researcher found it."),
         !duringPrompt,
@@ -2412,13 +2413,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
-    "polls a detached subagent to idle when its transcript finishes without a root usage_update",
+    "polls a detached subagent to completed when its transcript finishes without a root usage_update",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "zerocode-antigravity-poll-idle-",
+          prefix: "zerocode-antigravity-poll-completed-",
         });
         const records = (conversationId: string, kind: string) =>
           path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
@@ -2459,10 +2460,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           `${JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "All done." })}\n`,
         );
         yield* TestClock.adjust("5 seconds");
-        const idled = yield* until(
-          (event) => event.type === "subagent.updated" && event.subagent.status === "idle",
+        const completed = yield* until(
+          (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
         );
-        assert.equal(subagentStatuses(idled).at(-1), "idle");
+        assert.equal(subagentStatuses(completed).at(-1), "completed");
         assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
         const run = yield* until((event) => event.type === "turn.terminal");
@@ -2472,13 +2473,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   it.effect(
-    "idles a reported subagent as soon as the parent starts replying before usage_update",
+    "completes a reported subagent as soon as the parent starts replying before usage_update",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "zerocode-antigravity-early-idle-",
+          prefix: "zerocode-antigravity-early-completed-",
         });
         const records = (conversationId: string, kind: string) =>
           path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
@@ -2506,12 +2507,12 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Summarizing findings…" },
         });
-        const idled = yield* until(
-          (event) => event.type === "subagent.updated" && event.subagent.status === "idle",
+        const completed = yield* until(
+          (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
         );
         assert.isTrue(
-          idled.some(
-            (event) => event.type === "subagent.updated" && event.subagent.status === "idle",
+          completed.some(
+            (event) => event.type === "subagent.updated" && event.subagent.status === "completed",
           ),
         );
 
@@ -2604,7 +2605,7 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           (event) =>
             event.type === "subagent.updated" &&
             event.subagent.nativeTaskRef?.nativeId === "call_research" &&
-            event.subagent.status === "idle",
+            event.subagent.status === "completed",
         );
         assert.isFalse(
           midTurnSettled.some(
@@ -2664,6 +2665,264 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         yield* releaseSteer;
         const terminal = (yield* until((event) => event.type === "turn.terminal")).at(-1);
         assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "projects detached subagent reasoning, paired dynamic tools, assistant reply, model, and result onto childThreadId while keeping waiting swarm workers idle",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "zerocode-antigravity-history-projection-",
+        });
+        const records = (conversationId: string, kind: string) =>
+          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+        const write = (directory: string, name: string, body: string) =>
+          fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(Effect.andThen(fileSystem.writeFileString(path.join(directory, name), body)));
+        const writeJsonl = (
+          conversationId: string,
+          lines: ReadonlyArray<Record<string, unknown>>,
+        ) =>
+          write(
+            records(conversationId, "logs"),
+            "transcript.jsonl",
+            lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
+          );
+
+        yield* write(
+          records("mock-session-1", "subagents"),
+          "child-1.json",
+          JSON.stringify({ conversationId: "child-1", state: "SUBAGENT_STATE_ALIVE" }),
+        );
+        yield* write(
+          records("child-1", "messages"),
+          "launch.json",
+          JSON.stringify({
+            sender: "mock-session-1",
+            sourceMetadata: {
+              tool: { toolCall: { id: "call_research", name: "invoke_subagent" } },
+            },
+          }),
+        );
+        yield* write(
+          records("mock-session-1", "subagents"),
+          "swarm-1.json",
+          JSON.stringify({ conversationId: "swarm-1", state: "SUBAGENT_STATE_ALIVE" }),
+        );
+        yield* write(
+          records("swarm-1", "messages"),
+          "launch.json",
+          JSON.stringify({
+            sender: "mock-session-1",
+            sourceMetadata: {
+              tool: { toolCall: { id: "call_swarm", name: "swarm" } },
+            },
+          }),
+        );
+        yield* write(
+          records("mock-session-1", "swarm"),
+          "members.json",
+          JSON.stringify({
+            members: {
+              waiter: { conversation_id: "swarm-1", role: "worker", phase: "WAITING" },
+            },
+          }),
+        );
+
+        const opened = yield* openSessionWithRunningCommand({}, profile, undefined, {
+          profileDirectory: profile,
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_research",
+              kind: "other",
+              title: "Run invoke_subagent",
+              status: "completed",
+              rawInput: { TypeName: "research", Role: "Researcher", Prompt: "Read it" },
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_swarm",
+              kind: "other",
+              title: "Run swarm",
+              status: "completed",
+              rawInput: { action: "add", name: "waiter", brief: "Wait on board" },
+              rawOutput: { conversation_id: "swarm-1" },
+            },
+          ],
+        });
+        const { scheduledFinalizes, startTurn, until, throughPromptSettled } = opened;
+        yield* startTurn(1, false);
+        const promptEvents = yield* throughPromptSettled;
+
+        const researchLaunch = promptEvents.find(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_research",
+        );
+        assert.isDefined(researchLaunch);
+        const childThreadId =
+          researchLaunch?.type === "subagent.updated"
+            ? researchLaunch.subagent.childThreadId
+            : null;
+        assert.isNotNull(childThreadId);
+
+        const swarmSettled = promptEvents.findLast(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_swarm",
+        );
+        assert.equal(
+          swarmSettled?.type === "subagent.updated" && swarmSettled.subagent.status,
+          "idle",
+        );
+
+        const step0 = {
+          step_index: 0,
+          type: "SYSTEM_MESSAGE",
+          status: "DONE",
+          content: "<SYSTEM_MESSAGE>Read it</SYSTEM_MESSAGE>",
+        };
+        const step1 = {
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          thinking: "Inspecting README",
+          model: "gemini-3-flash",
+          created_at: "2026-11-29T01:00:00Z",
+          tool_calls: [{ name: "read_file", args: { Path: '"/repo/README.md"' } }],
+        };
+        const step2 = {
+          step_index: 2,
+          type: "GENERIC",
+          status: "DONE",
+          content: "1: hello world",
+          created_at: "2026-11-29T01:00:01Z",
+        };
+        const step3 = {
+          step_index: 3,
+          type: "PLANNER_RESPONSE",
+          status: "RUNNING",
+          tool_calls: [{ name: "grep_search", args: { Query: '"hello"' } }],
+          created_at: "2026-11-29T01:00:02Z",
+        };
+        yield* writeJsonl("child-1", [step0, step1, step2, step3]);
+
+        // Poll 1: child is still running grep_search, but reasoning, read_file, running grep_search,
+        // and the discovered model project immediately onto childThreadId.
+        yield* TestClock.adjust("5 seconds");
+        const poll1Events = yield* until(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_research" &&
+            event.subagent.model === "gemini-3-flash",
+        );
+        const poll1ChildItems = poll1Events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.threadId === childThreadId
+            ? [event.turnItem]
+            : [],
+        );
+        assert.deepEqual(
+          poll1ChildItems.map((item) => [item.type, item.status]),
+          [
+            ["reasoning", "completed"],
+            ["dynamic_tool", "completed"],
+            ["dynamic_tool", "running"],
+          ],
+        );
+        const poll1ReadTool = poll1ChildItems[1];
+        assert.isTrue(poll1ReadTool?.type === "dynamic_tool");
+        if (poll1ReadTool?.type === "dynamic_tool") {
+          assert.equal(poll1ReadTool.toolName, "read_file");
+          assert.deepEqual(poll1ReadTool.input, { Path: "/repo/README.md" });
+          assert.equal(poll1ReadTool.output, "1: hello world");
+        }
+        const poll1Subagent = poll1Events.at(-1);
+        assert.equal(
+          poll1Subagent?.type === "subagent.updated" && poll1Subagent.subagent.status,
+          "running",
+        );
+
+        // Poll 2: grep_search finishes, final PLANNER_RESPONSE and parent inbox report land.
+        const step4 = {
+          step_index: 4,
+          type: "GENERIC",
+          status: "DONE",
+          content: "README.md:1: hello world",
+          created_at: "2026-11-29T01:00:03Z",
+        };
+        const step5 = {
+          step_index: 5,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          model: "gemini-3-flash",
+          content: "Found hello world in README.md.",
+          created_at: "2026-11-29T01:00:04Z",
+        };
+        yield* writeJsonl("child-1", [step0, step1, step2, step3, step4, step5]);
+        yield* write(
+          records("mock-session-1", "messages"),
+          "report.json",
+          JSON.stringify({
+            sender: "child-1",
+            content: "Reported: Found hello world in README.md.",
+          }),
+        );
+
+        yield* TestClock.adjust("5 seconds");
+        const poll2Events = yield* until(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_research" &&
+            event.subagent.status === "completed",
+        );
+        assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        const tailEvents = yield* until((event) => event.type === "turn.terminal");
+
+        const allEvents = [...promptEvents, ...poll1Events, ...poll2Events, ...tailEvents];
+        const terminal = allEvents.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+
+        const poll2ChildItems = poll2Events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.threadId === childThreadId
+            ? [event.turnItem]
+            : [],
+        );
+        // Unchanged reasoning and read_file are not re-emitted on poll 2; grep_search updates and assistant emits.
+        assert.deepEqual(
+          poll2ChildItems.map((item) => [item.type, item.status]),
+          [
+            ["dynamic_tool", "completed"],
+            ["assistant_message", "completed"],
+          ],
+        );
+        const poll2GrepTool = poll2ChildItems[0];
+        if (poll2GrepTool?.type === "dynamic_tool") {
+          assert.equal(poll2GrepTool.toolName, "grep_search");
+          assert.equal(poll2GrepTool.output, "README.md:1: hello world");
+        }
+        const assistantItem = poll2ChildItems[1];
+        if (assistantItem?.type === "assistant_message") {
+          assert.equal(assistantItem.text, "Found hello world in README.md.");
+        }
+
+        const finalSubagent = allEvents.findLast(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_research",
+        );
+        assert.isTrue(finalSubagent?.type === "subagent.updated");
+        if (finalSubagent?.type === "subagent.updated") {
+          assert.equal(finalSubagent.subagent.status, "completed");
+          assert.isNotNull(finalSubagent.subagent.completedAt);
+          assert.equal(finalSubagent.subagent.model, "gemini-3-flash");
+          assert.equal(finalSubagent.subagent.result, "Reported: Found hello world in README.md.");
+        }
       }).pipe(Effect.provide(layerSession)),
   );
 

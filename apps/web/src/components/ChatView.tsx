@@ -71,6 +71,7 @@ import { ChatViewHeaderBar, ChatViewPanelLayoutControls } from "./chat/ChatViewH
 import { ChatViewRightPanelSection } from "./chat/ChatViewRightPanelSection";
 import { ChatWallpaperOverlay } from "./chat/ChatWallpaperOverlay";
 import { type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import { NativeChildWorkInlineHistory } from "./chat/NativeChildWorkDialog";
 import { PanelLayoutControls, type PanelLayoutControlsProps } from "./chat/PanelLayoutControls";
 import { type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
@@ -829,6 +830,19 @@ export default function ChatView(props: ChatViewProps) {
         onFileOpen={coreActions.openFileAttachmentStable}
       />
     );
+  const showInlineAntigravityHistory =
+    route.isProviderSubagent &&
+    workspace.selectedProviderEntry?.driverKind === "antigravity" &&
+    route.serverProjection !== null &&
+    route.serverProjection.turnItems.every((item) => item.type === "user_message");
+  const combinedTimelineFooter = showInlineAntigravityHistory ? (
+    <>
+      <NativeChildWorkInlineHistory environmentId={environmentId} threadId={threadId} />
+      {timelineFooter}
+    </>
+  ) : (
+    timelineFooter
+  );
 
   // Above the early return, where React Compiler can cache it for the side chat pane.
   const handleNewThread = useNewThreadHandler();
@@ -1237,7 +1251,7 @@ export default function ChatView(props: ChatViewProps) {
                       ? { onOpenWorktreeSetupTerminal: timeline.onOpenWorktreeSetupTerminal }
                       : {})}
                     isPreparingWorktree={timeline.isPreparingWorktree}
-                    footer={timelineFooter}
+                    footer={combinedTimelineFooter}
                     listRef={legendListRef}
                     runs={route.serverProjection?.runs ?? []}
                     latestRun={route.activeActivityRun}

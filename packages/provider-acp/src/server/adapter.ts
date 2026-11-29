@@ -435,6 +435,50 @@ interface AcpPromptOutcomeFailure {
   readonly resumeWith?: string;
 }
 
+export type AcpOutlivingSubagentHistoryItem =
+  | {
+      readonly kind: "reasoning";
+      readonly key: string;
+      readonly text: string;
+      readonly status: "running" | "completed" | "failed";
+      readonly createdAt: string | null;
+    }
+  | {
+      readonly kind: "tool";
+      readonly key: string;
+      readonly toolName: string;
+      readonly title: string;
+      readonly input: unknown;
+      readonly output: unknown;
+      readonly status: "running" | "completed" | "failed";
+      readonly createdAt: string | null;
+    }
+  | {
+      readonly kind: "assistant";
+      readonly key: string;
+      readonly text: string;
+      readonly status: "running" | "completed" | "failed";
+      readonly createdAt: string | null;
+    };
+
+export interface AcpOutlivingSubagentSnapshot {
+  readonly model: string | null;
+  readonly result: string | null;
+  readonly items: ReadonlyArray<AcpOutlivingSubagentHistoryItem>;
+}
+
+const encodeUnknownJsonOption = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown));
+const stringifyUnknownDigestValue = (value: unknown): string =>
+  Option.getOrElse(encodeUnknownJsonOption(value ?? null), () => String(value ?? null));
+
+function outlivingSubagentItemDigest(item: AcpOutlivingSubagentHistoryItem): string {
+  const title = item.kind === "tool" ? item.title : "";
+  const text = item.kind === "tool" ? item.toolName : item.text;
+  const input = item.kind === "tool" ? item.input : null;
+  const output = item.kind === "tool" ? item.output : null;
+  return `${item.kind}|${item.status}|${title}|${text}|${stringifyUnknownDigestValue(input)}|${stringifyUnknownDigestValue(output)}`;
+}
+
 export interface AcpAdapterV2Flavor {
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
@@ -598,6 +642,7 @@ export interface AcpAdapterV2Flavor {
     cwd: string,
   ) => Effect.Effect<void>;
   readonly subagentsIdleOnTurnCompletion?: boolean;
+  readonly subagentsSettleAsCompleted?: boolean;
   /**
    * Subagents the agent runs out-of-band with no ACP completion event. Polled while subagents
    * are active and re-checked on reply boundaries; `running` holds the turn open, `settled`
@@ -609,6 +654,7 @@ export interface AcpAdapterV2Flavor {
   }) => Effect.Effect<{
     readonly running: ReadonlyArray<string>;
     readonly settled: ReadonlyMap<string, "idle" | "completed" | "failed" | "cancelled">;
+    readonly snapshots?: ReadonlyMap<string, AcpOutlivingSubagentSnapshot>;
   }>;
   readonly supportsCompaction?: boolean;
   /** Sends `/compact` as a prompt, only to sessions whose advertised commands include `compact`. */
@@ -2002,6 +2048,7 @@ interface ActiveAcpSubagent {
   // ACP has no interrupted tool status; keep forced interruption across late updates.
   readonly interruptedToolIds: Set<string>;
   readonly toolSessionIds: Map<string, string>;
+  readonly projectedOutlivingItems: Map<string, string>;
 }
 
 interface AcpNativeChildSession {
@@ -3973,6 +4020,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             },
             interruptedToolIds: new Set(),
             toolSessionIds: new Map(),
+            projectedOutlivingItems: new Map(),
           };
           subagent.task = task;
           context.subagents.set(nativeTaskId, subagent);
@@ -4553,6 +4601,87 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return false;
         };
 
+        const projectOutlivingSubagentSnapshot = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          snapshot: AcpOutlivingSubagentSnapshot,
+        ) {
+          const nativeTaskId = subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
+          let emittedAssistant = false;
+          for (const item of snapshot.items) {
+            const digest = outlivingSubagentItemDigest(item);
+            if (subagent.projectedOutlivingItems.get(item.key) === digest) continue;
+            subagent.projectedOutlivingItems.set(item.key, digest);
+            if (item.kind === "assistant") {
+              yield* emitSubagentAssistant(subagent, item.text, "replace", `outliving:${item.key}`);
+              emittedAssistant = true;
+              continue;
+            }
+            const nativeItemId = `${nativeTaskId}:outliving:${item.key}`;
+            const now = yield* DateTime.now;
+            const parsedCreatedAt =
+              item.createdAt === null ? Option.none() : DateTime.make(item.createdAt);
+            const startedAt =
+              subagent.toolState.toolStartedAt.get(nativeItemId) ??
+              Option.getOrElse(parsedCreatedAt, () => now);
+            subagent.toolState.toolStartedAt.set(nativeItemId, startedAt);
+            const ordinal = resolveSubagentChildOrdinal(subagent, nativeItemId);
+            if (item.kind === "reasoning") {
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver,
+                turnItem: {
+                  id: providerTurnItemId(nativeItemId),
+                  threadId: subagent.childThreadId,
+                  runId: null,
+                  nodeId: subagent.childRootNodeId,
+                  providerThreadId: subagent.task.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: { driver, nativeId: nativeItemId, strength: "strong" },
+                  parentItemId: null,
+                  ordinal,
+                  status: item.status,
+                  title: null,
+                  startedAt,
+                  completedAt: completedAtForStatus(item.status, now),
+                  updatedAt: now,
+                  type: "reasoning",
+                  text: item.text,
+                  streaming: item.status === "running",
+                },
+              });
+            } else {
+              const trimmedToolName = item.toolName.trim();
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver,
+                turnItem: {
+                  id: providerTurnItemId(nativeItemId),
+                  threadId: subagent.childThreadId,
+                  runId: null,
+                  nodeId: subagent.childRootNodeId,
+                  providerThreadId: subagent.task.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: { driver, nativeId: nativeItemId, strength: "strong" },
+                  parentItemId: null,
+                  ordinal,
+                  status: item.status,
+                  title: item.title,
+                  startedAt,
+                  completedAt: completedAtForStatus(item.status, now),
+                  updatedAt: now,
+                  type: "dynamic_tool",
+                  toolName: trimmedToolName.length > 0 ? trimmedToolName : null,
+                  input: item.input ?? null,
+                  output: item.output ?? null,
+                },
+              });
+            }
+          }
+          if (emittedAssistant) {
+            yield* flushSubagentAssistant(subagent);
+          }
+        });
+
         const settleReportedSubagents = Effect.fn("AcpAdapterV2.settleReportedSubagents")(
           function* (context: ActiveAcpTurn) {
             if (flavor.subagentsOutlivingPrompt === undefined) return;
@@ -4570,25 +4699,54 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const stillRunning = new Set(inspected.running);
             for (const subagent of running) {
               const taskId = nativeTaskId(subagent);
-              if (
-                stillRunning.has(taskId) ||
-                !acpSubagentStatusBlocksTurnSettlement(subagent.task.status)
-              ) {
+              if (!acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) {
                 continue;
               }
+              const snapshot = inspected.snapshots?.get(taskId);
+              if (snapshot !== undefined) {
+                yield* projectOutlivingSubagentSnapshot(subagent, snapshot);
+              }
+              const snapshotModel = snapshot?.model?.trim();
+              const resolvedModel =
+                subagent.task.model ??
+                (snapshotModel !== undefined && snapshotModel.length > 0 ? snapshotModel : null);
+              const modelUpdated = resolvedModel !== subagent.task.model;
               const observedStatus = inspected.settled.get(taskId);
               // Before prompt settlement, a newly launched child may not have flushed to disk yet.
-              if (observedStatus === undefined && !context.promptSettled) {
+              if (
+                stillRunning.has(taskId) ||
+                (observedStatus === undefined && !context.promptSettled)
+              ) {
+                if (modelUpdated) {
+                  subagent.task = {
+                    ...subagent.task,
+                    model: resolvedModel,
+                    updatedAt: yield* DateTime.now,
+                  };
+                  yield* emitProviderEvent({
+                    type: "subagent.updated",
+                    driver,
+                    subagent: subagent.task,
+                  });
+                }
                 continue;
+              }
+              if (modelUpdated) {
+                subagent.task = {
+                  ...subagent.task,
+                  model: resolvedModel,
+                };
               }
               yield* emitSubagent(context, {
                 nativeTaskId: taskId,
                 prompt: subagent.task.prompt,
                 title: subagent.task.title,
-                model: subagent.task.model,
-                status: observedStatus ?? "idle",
+                model: resolvedModel,
+                status:
+                  observedStatus ??
+                  (flavor.subagentsSettleAsCompleted === true ? "completed" : "idle"),
                 childSessionId: subagent.childSessionId,
-                result: null,
+                result: snapshot?.result ?? null,
               });
             }
           },
@@ -8967,6 +9125,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
+          const preliminarySettledStatus = context.interrupted ? "interrupted" : status;
+          if (
+            preliminarySettledStatus === "completed" &&
+            flavor.subagentsOutlivingPrompt !== undefined &&
+            [...context.subagents.values()].some((subagent) =>
+              acpSubagentStatusBlocksTurnSettlement(subagent.task.status),
+            )
+          ) {
+            yield* settleReportedSubagents(context);
+            if (context.finalized) return;
+          }
           const settledStatus = context.interrupted ? "interrupted" : status;
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
@@ -8985,7 +9154,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 prompt: subagent.task.prompt,
                 title: subagent.task.title,
                 model: subagent.task.model,
-                status: settledStatus === "completed" ? "idle" : settledStatus,
+                status:
+                  settledStatus === "completed"
+                    ? flavor.subagentsSettleAsCompleted === true
+                      ? "completed"
+                      : "idle"
+                    : settledStatus,
                 childSessionId: subagent.childSessionId,
                 result: null,
               });
