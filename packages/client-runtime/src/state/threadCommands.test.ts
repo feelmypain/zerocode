@@ -1102,4 +1102,42 @@ describe("settle and snooze while the environment is offline", () => {
       expect(yield* queued(h)).toEqual(before);
     }),
   );
+
+  it.effect("optimistically updates and dispatches thread.managed-projects.set", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: true });
+      const managedA = ProjectId.make("managed-a");
+      const managedB = ProjectId.make("managed-b");
+      const primary = ProjectId.make("project");
+
+      const fiber = yield* h.commands.setManagedProjects
+        .run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            threadId: THREAD_ID,
+            managedProjectIds: [managedA, primary, managedB, managedA],
+          },
+        })
+        .pipe(Effect.forkChild);
+
+      yield* waitFor(
+        h.registry,
+        h.visibleAtom,
+        (visible) => (visible?.threads[0]?.managedProjectIds?.length ?? 0) === 2,
+      );
+      expect(h.registry.get(h.visibleAtom)?.threads[0]?.managedProjectIds).toEqual([
+        managedA,
+        managedB,
+      ]);
+
+      const request = yield* Queue.take(h.requests);
+      expect(request.command).toMatchObject({
+        type: "thread.managed-projects.set",
+        threadId: THREAD_ID,
+        managedProjectIds: [managedA, primary, managedB, managedA],
+      });
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      yield* Fiber.await(fiber);
+    }),
+  );
 });

@@ -127,6 +127,13 @@ describe("reduceOrchestrationV2ThreadProjection", () => {
         payload: { ...baseThread, tags: [] },
       },
       {
+        id: EventId.make("event-managed-projects"),
+        type: "thread.managed-projects-updated",
+        threadId,
+        occurredAt: later,
+        payload: { ...baseThread, managedProjectIds: [] },
+      },
+      {
         id: EventId.make("event-pr-sync"),
         type: "thread.pull-request-synced",
         threadId,

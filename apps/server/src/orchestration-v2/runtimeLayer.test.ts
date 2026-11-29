@@ -39,6 +39,7 @@ import {
   ProviderTurnId,
   RunId,
   ScheduledTaskId,
+  THREAD_MANAGED_PROJECTS_MAX,
   ThreadId,
 } from "@zerocode/contracts";
 import * as Effect from "effect/Effect";
@@ -4001,6 +4002,179 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNotNull(projection.thread.archivedAt);
       assert.isNotNull(projection.thread.deletedAt);
     }),
+  );
+
+  it.effect(
+    "manages super-project threads, validates rules, and strips primary project on move",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        const primaryId = ProjectId.make("super-project-primary");
+        const managedA = ProjectId.make("super-project-a");
+        const managedB = ProjectId.make("super-project-b");
+        const deletedManaged = ProjectId.make("super-project-deleted");
+        const threadId = ThreadId.make("super-project-thread");
+
+        for (const [id, title, root] of [
+          [primaryId, "Primary", "/workspace/super/primary"],
+          [managedA, "Project A", "/workspace/super/a"],
+          [managedB, "Project B", "/workspace/super/b"],
+          [deletedManaged, "Deleted", "/workspace/super/deleted"],
+        ] as const) {
+          yield* seedProject({
+            projectId: id,
+            title,
+            workspaceRoot: root,
+            defaultModelSelection: null,
+            createdAt: "2026-09-07T00:00:00.000Z",
+          });
+        }
+        yield* projects.apply({
+          sequence: 0,
+          eventId: EventId.make(`delete:${deletedManaged}`),
+          aggregateKind: "project",
+          aggregateId: deletedManaged,
+          occurredAt: "2026-09-08T00:00:00.000Z",
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.deleted",
+          payload: {
+            projectId: deletedManaged,
+            deletedAt: "2026-09-08T00:00:00.000Z",
+          },
+        });
+
+        const missingOnCreate = yield* orchestrator
+          .dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("super-create-missing"),
+            threadId,
+            projectId: primaryId,
+            managedProjectIds: [ProjectId.make("super-project-unknown")],
+            title: "Missing managed project",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(missingOnCreate, Orchestrator.OrchestratorDispatchError);
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("super-create"),
+          threadId,
+          projectId: primaryId,
+          managedProjectIds: [managedA, primaryId, managedB, managedA],
+          title: "Super project thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+
+        const created = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(created.thread.managedProjectIds, [managedA, managedB]);
+        const createdShell = (yield* orchestrator.getThreadShell(threadId))!;
+        assert.deepEqual(createdShell.managedProjectIds, [managedA, managedB]);
+
+        const noop = yield* orchestrator.dispatch({
+          type: "thread.managed-projects.set",
+          commandId: CommandId.make("super-set-noop"),
+          threadId,
+          managedProjectIds: [managedA, managedB, primaryId, managedA],
+        });
+        assert.equal(noop.storedEvents.length, 0);
+
+        const deletedFailure = yield* orchestrator
+          .dispatch({
+            type: "thread.managed-projects.set",
+            commandId: CommandId.make("super-set-deleted"),
+            threadId,
+            managedProjectIds: [deletedManaged],
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(deletedFailure, Orchestrator.OrchestratorDispatchError);
+
+        const extraIds = Array.from({ length: THREAD_MANAGED_PROJECTS_MAX + 1 }, (_, i) =>
+          ProjectId.make(`super-extra-${i}`),
+        );
+        const overMaxFailure = yield* orchestrator
+          .dispatch({
+            type: "thread.managed-projects.set",
+            commandId: CommandId.make("super-set-over-max"),
+            threadId,
+            managedProjectIds: extraIds,
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(overMaxFailure, Orchestrator.OrchestratorDispatchError);
+
+        const updated = yield* orchestrator.dispatch({
+          type: "thread.managed-projects.set",
+          commandId: CommandId.make("super-set-reorder"),
+          threadId,
+          managedProjectIds: [managedB, managedA],
+        });
+        assert.equal(updated.storedEvents[0]?.event.type, "thread.managed-projects-updated");
+        const reorderedProjection = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(reorderedProjection.thread.managedProjectIds, [managedB, managedA]);
+        assert.equal(
+          DateTime.toEpochMillis(reorderedProjection.thread.updatedAt),
+          DateTime.toEpochMillis(created.thread.updatedAt),
+        );
+
+        yield* orchestrator.dispatch({
+          type: "thread.project.move",
+          commandId: CommandId.make("super-project-move"),
+          threadId,
+          projectId: managedA,
+          worktreePath: null,
+          branch: null,
+          workspaceChanged: true,
+        });
+        const movedProjection = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(movedProjection.thread.projectId, managedA);
+        assert.deepEqual(movedProjection.thread.managedProjectIds, [managedB]);
+
+        const now = yield* DateTime.now;
+        const subagentThreadId = ThreadId.make("super-subagent-thread");
+        yield* projectionStore.apply({
+          id: EventId.make("super-subagent-created"),
+          type: "thread.created",
+          threadId: subagentThreadId,
+          occurredAt: now,
+          payload: {
+            ...created.thread,
+            id: subagentThreadId,
+            lineage: {
+              parentThreadId: threadId,
+              relationshipToParent: "subagent",
+              rootThreadId: threadId,
+            },
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        const subagentFailure = yield* orchestrator
+          .dispatch({
+            type: "thread.managed-projects.set",
+            commandId: CommandId.make("super-subagent-set"),
+            threadId: subagentThreadId,
+            managedProjectIds: [managedB],
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(subagentFailure, Orchestrator.OrchestratorDispatchError);
+      }),
   );
 
   it.effect("keeps the branch pull request when linking another pull request", () =>

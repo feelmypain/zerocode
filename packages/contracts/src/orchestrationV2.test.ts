@@ -3,8 +3,10 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import {
+  CommandId,
   EnvironmentId,
   NodeId,
+  ProjectId,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
@@ -13,7 +15,12 @@ import {
 } from "./index.ts";
 import {
   latestProviderTurnForAttempt,
+  ManagedProjectIds,
+  normalizeManagedProjectIds,
+  OrchestrationV2AppThreadJson,
   OrchestrationV2CheckpointFileSummary,
+  OrchestrationV2Command,
+  OrchestrationV2DomainEventJson,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
@@ -23,10 +30,21 @@ import {
   OrchestrationV2ThreadShellJson,
   OrchestrationV2SubagentJson,
   OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadLaunchInput,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  THREAD_MANAGED_PROJECTS_MAX,
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
+import {
+  OrchestratorMcpCreateThreadRequest,
+  OrchestratorMcpThreadDetail,
+  OrchestratorMcpThreadListItem,
+} from "./orchestratorMcp.ts";
+import {
+  ThreadMetadataMcpUpdateInput,
+  ThreadMetadataMcpUpdateResult,
+} from "./threadMetadataMcp.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
@@ -35,6 +53,15 @@ const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnI
 const decodeOrchestrationV2Subagent = Schema.decodeUnknownSync(OrchestrationV2Subagent);
 const decodeCheckpointFileSummary = Schema.decodeSync(OrchestrationV2CheckpointFileSummary);
 const encodeOrchestrationV2SubagentJson = Schema.encodeSync(OrchestrationV2SubagentJson);
+const decodeManagedProjectIds = Schema.decodeUnknownSync(ManagedProjectIds);
+const decodeOrchestrationV2Command = Schema.decodeUnknownSync(OrchestrationV2Command);
+const decodeThreadLaunchInput = Schema.decodeSync(OrchestrationV2ThreadLaunchInput);
+const decodeOrchestrationV2AppThreadJson = Schema.decodeUnknownSync(OrchestrationV2AppThreadJson);
+const decodeOrchestrationV2DomainEventJson = Schema.decodeUnknownSync(
+  OrchestrationV2DomainEventJson,
+);
+const decodeMcpCreateThreadRequest = Schema.decodeSync(OrchestratorMcpCreateThreadRequest);
+const decodeThreadMetadataMcpUpdateInput = Schema.decodeSync(ThreadMetadataMcpUpdateInput);
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
   OrchestrationV2ProviderThreadJson,
 );
@@ -533,6 +560,7 @@ describe("thread open stats", () => {
     };
     const decode = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
     const opens = { openedAt: 1, score: 1, picks: [{ query: "upl", at: 1 }] };
+    expect(decode(shell).managedProjectIds).toEqual([]);
     expect(decode({ ...shell, opens }).opens).toEqual(opens);
     expect(decode({ ...shell, opens: { openedAt: "2026-10-01", score: 1 } }).opens).toBeNull();
   });
@@ -777,5 +805,101 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "agent", creationSource: "server" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("managed projects contracts", () => {
+  it("normalizes order, uniqueness, and primary project exclusion", () => {
+    const primary = ProjectId.make("p-primary");
+    const a = ProjectId.make("p-a");
+    const b = ProjectId.make("p-b");
+    expect(normalizeManagedProjectIds([a, primary, b, a, primary], primary)).toEqual([a, b]);
+    expect(normalizeManagedProjectIds(undefined, primary)).toEqual([]);
+  });
+
+  it("enforces THREAD_MANAGED_PROJECTS_MAX = 16 and defaults missing managedProjectIds to []", () => {
+    expect(THREAD_MANAGED_PROJECTS_MAX).toBe(16);
+    const ids = Array.from({ length: 16 }, (_, i) => ProjectId.make(`p-${i}`));
+    expect(decodeManagedProjectIds(ids)).toEqual(ids);
+    expect(() => decodeManagedProjectIds([...ids, ProjectId.make("p-16")])).toThrow();
+
+    expect(
+      decodeOrchestrationV2Command({
+        type: "thread.managed-projects.set",
+        commandId: CommandId.make("cmd-1"),
+        threadId: ThreadId.make("t-1"),
+        managedProjectIds: [ProjectId.make("p-2")],
+      }),
+    ).toMatchObject({
+      type: "thread.managed-projects.set",
+      managedProjectIds: [ProjectId.make("p-2")],
+    });
+
+    expect(
+      decodeThreadLaunchInput({
+        commandId: CommandId.make("cmd-2"),
+        projectId: ProjectId.make("p-1"),
+        managedProjectIds: [ProjectId.make("p-2")],
+        title: TrimmedNonEmptyString.make("Multi"),
+        modelSelection: {
+          instanceId: "inst-1",
+          model: "gpt-5",
+          options: {},
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        workspaceStrategy: { type: "root" },
+      }).managedProjectIds,
+    ).toEqual([ProjectId.make("p-2")]);
+
+    const baseAppThread = {
+      createdBy: "user",
+      creationSource: "web",
+      id: "t-1",
+      projectId: "p-1",
+      title: "Thread",
+      providerInstanceId: "inst-1",
+      modelSelection: { instanceId: "inst-1", model: "gpt-5", options: {} },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "t-1" },
+      forkedFrom: null,
+      createdAt: "2026-04-20T00:00:00.000Z",
+      updatedAt: "2026-04-20T00:00:00.000Z",
+      archivedAt: null,
+      deletedAt: null,
+    };
+    const decodedAppThread = decodeOrchestrationV2AppThreadJson(baseAppThread);
+    expect(decodedAppThread.managedProjectIds).toEqual([]);
+
+    const decodedEvent = decodeOrchestrationV2DomainEventJson({
+      sequence: 1,
+      id: "evt-1",
+      type: "thread.managed-projects-updated",
+      threadId: "t-1",
+      actor: "user",
+      commandId: "cmd-1",
+      occurredAt: "2026-04-20T00:00:00.000Z",
+      payload: { ...baseAppThread, managedProjectIds: ["p-2"] },
+    });
+    expect(decodedEvent.type).toBe("thread.managed-projects-updated");
+
+    expect(
+      decodeMcpCreateThreadRequest({
+        managedProjectIds: ["p-2"],
+      }).managedProjectIds,
+    ).toEqual([ProjectId.make("p-2")]);
+    expect(
+      decodeThreadMetadataMcpUpdateInput({
+        action: "set_managed_projects",
+        managedProjectIds: ["p-2"],
+      }).managedProjectIds,
+    ).toEqual([ProjectId.make("p-2")]);
+    expect("managedProjectIds" in OrchestratorMcpThreadListItem.fields).toBe(true);
+    expect("managedProjectIds" in OrchestratorMcpThreadDetail.fields).toBe(true);
+    expect("managedProjectIds" in ThreadMetadataMcpUpdateResult.fields).toBe(true);
   });
 });

@@ -1,4 +1,9 @@
-import { CommandId, type ModelSelection, type ThreadId } from "@zerocode/contracts";
+import {
+  CommandId,
+  normalizeManagedProjectIds,
+  type ModelSelection,
+  type ThreadId,
+} from "@zerocode/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -48,6 +53,7 @@ import {
   dismissThreadUserInput,
   revertThreadCheckpoint,
   setThreadInteractionMode,
+  setThreadManagedProjects,
   setThreadRuntimeMode,
   pinThread,
   reorderPinnedThread,
@@ -370,6 +376,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       execute: reorderActiveThread,
       scheduler,
       concurrency: lifecycleConcurrency,
+    }),
+    setManagedProjects: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-managed-projects",
+      execute: setThreadManagedProjects,
+      scheduler,
+      concurrency: metadataConcurrency,
     }),
     visit: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:visit",
@@ -701,6 +713,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     reorderActive: optimistic.wrap(commands.reorderActive, (thread, input) => ({
       ...thread,
       activeOrderKey: input.orderKey,
+    })),
+    setManagedProjects: optimistic.wrap(commands.setManagedProjects, (thread, input) => ({
+      ...thread,
+      managedProjectIds: normalizeManagedProjectIds(input.managedProjectIds, thread.projectId),
     })),
     // Shown at once, so a composer that releases its accepted pick keeps showing it.
     setModelSelection: optimistic.wrap(commands.setModelSelection, (thread, input) => ({

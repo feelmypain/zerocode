@@ -461,9 +461,10 @@ export function reduceOrchestrationV2ThreadProjection(
           updatedAt: event.occurredAt,
         },
       };
-    // Reordering, tags, and PR/issue refreshes preserve the orchestrator's activity timestamp.
+    // Reordering, tags, managed projects, and PR/issue refreshes preserve the orchestrator's activity timestamp.
     case "thread.active-reordered":
     case "thread.tags-updated":
+    case "thread.managed-projects-updated":
     case "thread.pull-request-synced":
     case "thread.issue-synced":
       return {

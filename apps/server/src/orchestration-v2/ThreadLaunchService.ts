@@ -5,6 +5,7 @@ import { resolveProjectSettings } from "@zerocode/shared/projectSettings";
 import {
   CommandId,
   type ChatAttachment,
+  type ManagedProjectIds,
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Actor,
@@ -102,6 +103,7 @@ export interface ThreadLaunchInput {
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
   readonly projectId: ProjectId;
+  readonly managedProjectIds?: ManagedProjectIds;
   readonly title: string;
   readonly generateTitle?: boolean;
   /** The caller chose `title`, so a first message keeps it. */
@@ -1530,6 +1532,9 @@ const make = Effect.gen(function* () {
                 commandId: input.commandId,
                 threadId: candidateThreadId,
                 projectId: input.projectId,
+                ...(input.managedProjectIds === undefined
+                  ? {}
+                  : { managedProjectIds: input.managedProjectIds }),
                 title: input.title,
                 ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
                 ...(input.ephemeral === true ? { ephemeral: true } : {}),
@@ -1569,6 +1574,16 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError(input, "resolve-project", threadId)));
         if (committedThread?.projectId !== input.projectId) {
           return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
+        }
+        if (input.reuseExistingThread === true && input.managedProjectIds !== undefined) {
+          yield* threads
+            .dispatch({
+              type: "thread.managed-projects.set",
+              commandId: CommandId.make(`${input.commandId}:managed-projects`),
+              threadId,
+              managedProjectIds: input.managedProjectIds,
+            })
+            .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
         }
         let runId: RunId | null = null;
         let messageSequence: number | undefined;

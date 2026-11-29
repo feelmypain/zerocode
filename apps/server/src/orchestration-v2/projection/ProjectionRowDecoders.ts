@@ -244,7 +244,9 @@ export interface ProjectionCheckpointCaptureContext {
   /** Side chats share their parent's worktree and never snapshot it. */
   readonly sideChat: boolean;
   /** What resolves the tracked folders the thread reaches. */
-  readonly thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath"> | undefined;
+  readonly thread:
+    | Pick<OrchestrationV2AppThread, "projectId" | "worktreePath" | "managedProjectIds">
+    | undefined;
   /** Every repository scope the thread has recorded so far. */
   readonly repositoryScopes: ReadonlyArray<OrchestrationV2CheckpointScope>;
   /** Repository scopes whose baseline for this run a runless baseline must not overwrite. */
@@ -1349,6 +1351,9 @@ export function threadShellFromProjection(
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
+    ...(projection.thread.managedProjectIds?.length
+      ? { managedProjectIds: projection.thread.managedProjectIds }
+      : {}),
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
@@ -1657,6 +1662,9 @@ export function shellFromState(input: {
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
+    ...(input.state.thread.managedProjectIds?.length
+      ? { managedProjectIds: input.state.thread.managedProjectIds }
+      : {}),
     lastVisitedAt: input.state.thread.lastVisitedAt,
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,

@@ -4,6 +4,7 @@ import { ProjectId, type ProjectTrackedFolder } from "@zerocode/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -476,5 +477,158 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         );
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
     }),
+  );
+
+  it.effect(
+    "expands managed projects (roots + tracked folders), dedupes realpaths, and skips deleted/missing ones",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* makeTempDir;
+        const primaryRoot = path.join(tmp, "primary");
+        const worktreeRoot = path.join(tmp, "wt-primary");
+        const managedGitRoot = path.join(tmp, "managed-git");
+        const managedGitExtra = path.join(tmp, "managed-git-extra");
+        const managedPlainRoot = path.join(tmp, "managed-plain");
+        const deletedRoot = path.join(tmp, "deleted-proj");
+        const insidePrimary = path.join(primaryRoot, "nested-plain");
+        for (const dir of [
+          primaryRoot,
+          worktreeRoot,
+          path.join(managedGitRoot, ".git"),
+          managedGitExtra,
+          managedPlainRoot,
+          path.join(deletedRoot, ".git"),
+          insidePrimary,
+        ]) {
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+        }
+        const gitAlias = path.join(managedGitRoot, ".");
+
+        const managedGitId = ProjectId.make("project:managed-git");
+        const managedPlainId = ProjectId.make("project:managed-plain");
+        const managedDupId = ProjectId.make("project:managed-dup");
+        const deletedId = ProjectId.make("project:deleted");
+        const missingDiskId = ProjectId.make("project:missing-disk");
+        const unknownId = ProjectId.make("project:unknown");
+        const insideId = ProjectId.make("project:inside");
+
+        const mkRow = (
+          id: ProjectId,
+          title: string,
+          workspaceRoot: string,
+          trackedFolders: ReadonlyArray<ProjectTrackedFolder> = [],
+          deletedAt: string | null = null,
+        ) => ({
+          projectId: id,
+          title,
+          hasCustomTitle: false,
+          workspaceRoot,
+          defaultModelSelection: null,
+          defaultThreadEnvMode: null,
+          autoPull: false,
+          faviconPath: null,
+          projectIcon: null,
+          scripts: [],
+          trackedFolders,
+          pinnedAt: null,
+          archivedAt: null,
+          createdAt: "2026-06-21T00:00:00.000Z",
+          updatedAt: "2026-06-21T00:00:00.000Z",
+          deletedAt,
+        });
+
+        const rows = new Map([
+          [projectId, mkRow(projectId, "Primary", primaryRoot)],
+          [
+            managedGitId,
+            mkRow(managedGitId, "Shared Name", managedGitRoot, [
+              { name: "extra", path: managedGitExtra },
+            ]),
+          ],
+          [managedPlainId, mkRow(managedPlainId, "Shared Name", managedPlainRoot)],
+          [managedDupId, mkRow(managedDupId, "Alias", gitAlias)],
+          [deletedId, mkRow(deletedId, "Deleted", deletedRoot, [], "2026-06-22T00:00:00.000Z")],
+          [missingDiskId, mkRow(missingDiskId, "Gone", path.join(tmp, "does-not-exist"))],
+          [insideId, mkRow(insideId, "Nested", insidePrimary)],
+        ]);
+
+        const layer = WorkspaceFolders.layer.pipe(
+          Layer.provide(
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              get: (id) => Effect.succeed(Option.fromNullishOr(rows.get(id))),
+            }),
+          ),
+          Layer.provideMerge(
+            TaskFolderStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+          const result = yield* workspaceFolders.forThread({
+            projectId,
+            worktreePath: null,
+            managedProjectIds: [
+              projectId,
+              managedGitId,
+              managedDupId,
+              managedPlainId,
+              deletedId,
+              missingDiskId,
+              unknownId,
+              insideId,
+              managedGitId,
+            ],
+          });
+          assert.deepEqual(result, {
+            folders: [
+              {
+                name: "Shared Name",
+                path: managedGitRoot,
+                isGitRepository: true,
+                projectId: managedGitId,
+              },
+              {
+                name: "extra",
+                path: managedGitExtra,
+                isGitRepository: false,
+                projectId: managedGitId,
+              },
+              {
+                name: "Shared Name (2)",
+                path: managedPlainRoot,
+                isGitRepository: false,
+                projectId: managedPlainId,
+              },
+              {
+                name: "Nested",
+                path: insidePrimary,
+                isGitRepository: false,
+                projectId: insideId,
+              },
+            ],
+            extraRoots: [managedGitRoot, managedGitExtra, managedPlainRoot],
+          });
+
+          const withWorktree = yield* workspaceFolders.forThread({
+            projectId,
+            worktreePath: worktreeRoot,
+            managedProjectIds: [managedPlainId],
+          });
+          assert.deepEqual(withWorktree, {
+            folders: [
+              {
+                name: "Shared Name",
+                path: managedPlainRoot,
+                isGitRepository: false,
+                projectId: managedPlainId,
+              },
+            ],
+            extraRoots: [managedPlainRoot],
+          });
+        }).pipe(Effect.provide(layer));
+      }),
   );
 });

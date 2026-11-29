@@ -26,6 +26,7 @@ import {
   ProviderMcpSignInError,
   PositiveInt,
   ProviderUserInputAnswers,
+  ProjectId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -54,6 +55,7 @@ export const ProviderAdapterV2RuntimeWorkspace = Schema.Struct({
       name: Schema.String,
       path: Schema.String,
       isGitRepository: Schema.Boolean,
+      projectId: Schema.optional(ProjectId),
     }),
   ),
   /** Folder paths outside `cwd`. Adapters grant them as writable roots where the provider can. */

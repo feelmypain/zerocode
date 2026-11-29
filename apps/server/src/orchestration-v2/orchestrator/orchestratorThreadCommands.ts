@@ -2,13 +2,16 @@ import {
   type CommandId,
   type GuestMessageId,
   isProviderNativeSubagentThread,
+  normalizeManagedProjectIds,
   type OrchestrationV2AppThread,
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
+  type ProjectId,
   type PullRequestWatchUntil,
+  THREAD_MANAGED_PROJECTS_MAX,
   type ThreadId,
   ThreadLinkedPullRequest,
   type ThreadPullRequestLink,
@@ -179,6 +182,35 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
     stopReachedRun,
   } = shared;
 
+  const validateAndNormalizeManagedProjectIds = Effect.fnUntraced(function* (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    primaryProjectId: ProjectId,
+    rawIds: ReadonlyArray<ProjectId>,
+  ) {
+    const normalized = normalizeManagedProjectIds(rawIds, primaryProjectId);
+    if (
+      rawIds.length > THREAD_MANAGED_PROJECTS_MAX ||
+      normalized.length > THREAD_MANAGED_PROJECTS_MAX
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Threads can manage at most ${THREAD_MANAGED_PROJECTS_MAX} additional projects.`,
+      });
+    }
+    for (const managedProjectId of normalized) {
+      const project = yield* projects.get(managedProjectId).pipe(mapDispatchError(command));
+      if (Option.isNone(project) || project.value.deletedAt !== null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Managed project ${managedProjectId} was not found.`,
+        });
+      }
+    }
+    return normalized;
+  });
+
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -199,6 +231,15 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
       });
     }
 
+    const managedProjectIds =
+      command.managedProjectIds === undefined || command.managedProjectIds.length === 0
+        ? []
+        : yield* validateAndNormalizeManagedProjectIds(
+            command,
+            command.projectId,
+            command.managedProjectIds,
+          );
+
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const thread: OrchestrationV2AppThread = {
@@ -206,6 +247,7 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
       creationSource: command.creationSource,
       id: command.threadId,
       projectId: command.projectId,
+      ...(managedProjectIds.length > 0 ? { managedProjectIds } : {}),
       title: command.title,
       ...(command.titleRenamed === true ? { titleRenamed: true } : {}),
       ...(command.ephemeral === true ? { ephemeral: true } : {}),
@@ -448,6 +490,7 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
           | "thread.unpin"
           | "thread.pin.reorder"
           | "thread.tag.set"
+          | "thread.managed-projects.set"
           | "thread.active.reorder"
           | "thread.mark-unread"
           | "thread.metadata.update"
@@ -619,6 +662,34 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
         commandType: command.type,
         cause: `Thread ${command.threadId} is archived.`,
       });
+    }
+    let nextManagedProjectIds: Array<ProjectId> | undefined;
+    if (command.type === "thread.managed-projects.set") {
+      if (isProviderNativeSubagentThread(thread)) {
+        return yield* new OrchestratorSubagentThreadReadOnlyError({
+          commandId: command.commandId,
+          threadId: command.threadId,
+        });
+      }
+      if (thread.lineage.relationshipToParent === "subagent") {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is a subagent; subagent threads cannot manage additional projects.`,
+        });
+      }
+      nextManagedProjectIds = yield* validateAndNormalizeManagedProjectIds(
+        command,
+        thread.projectId,
+        command.managedProjectIds,
+      );
+      const current = thread.managedProjectIds ?? [];
+      if (
+        nextManagedProjectIds.length === current.length &&
+        nextManagedProjectIds.every((id, index) => id === current[index])
+      ) {
+        return;
+      }
     }
     // Reject reorder after unpin so a raced request cannot restore a cleared pin.
     if (command.type === "thread.pin.reorder" && thread.pinnedAt == null) {
@@ -1162,6 +1233,11 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
               : current.filter((tag) => tag !== command.tag),
           };
         }
+        case "thread.managed-projects.set":
+          return {
+            ...thread,
+            managedProjectIds: nextManagedProjectIds ?? [],
+          };
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.
           const snoozeExpired =
@@ -1631,6 +1707,8 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
           return "thread.active-reordered" as const;
         case "thread.tag.set":
           return "thread.tags-updated" as const;
+        case "thread.managed-projects.set":
+          return "thread.managed-projects-updated" as const;
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
         case "thread.metadata.update":
@@ -2110,7 +2188,20 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt: now,
-      payload: { ...thread, projectId: command.projectId, worktreePath: null, updatedAt: now },
+      payload: {
+        ...thread,
+        projectId: command.projectId,
+        worktreePath: null,
+        ...(thread.managedProjectIds === undefined
+          ? {}
+          : {
+              managedProjectIds: normalizeManagedProjectIds(
+                thread.managedProjectIds,
+                command.projectId,
+              ),
+            }),
+        updatedAt: now,
+      },
     });
   });
 
@@ -2193,6 +2284,14 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
         payload: {
           ...thread,
           projectId: command.projectId,
+          ...(thread.managedProjectIds === undefined
+            ? {}
+            : {
+                managedProjectIds: normalizeManagedProjectIds(
+                  thread.managedProjectIds,
+                  command.projectId,
+                ),
+              }),
           worktreePath: command.worktreePath,
           branch: command.branch,
           updatedAt: now,

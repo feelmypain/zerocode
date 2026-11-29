@@ -4,7 +4,6 @@ import type {
   NodeId,
   OrchestrationV2Run,
   PlanId,
-  ProjectId,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
@@ -12,11 +11,11 @@ import type {
   RuntimeRequestId,
   TurnItemId,
 } from "@zerocode/contracts";
-import { RunId, ThreadId } from "@zerocode/contracts";
+import { ProjectId, RunId, ThreadId } from "@zerocode/contracts";
 import { threadErrorSummary } from "@zerocode/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import type * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import {
@@ -64,6 +63,10 @@ import {
   encodeIdList,
   isProjectionStoreThreadNotFoundError,
 } from "./ProjectionRowDecoders.ts";
+
+const decodeManagedProjectIdsJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(ProjectId)),
+);
 
 export function makeRecoveryReadStore(
   sql: SqlClient.SqlClient,
@@ -1298,14 +1301,20 @@ export function makeRecoveryReadStore(
             readonly side_chat: number | null;
             readonly project_id: ProjectId;
             readonly worktree_path: string | null;
+            readonly managed_project_ids: string | null;
           }>`
         SELECT json_extract(payload_json, '$.lineage.sideChat') AS side_chat,
           json_extract(payload_json, '$.projectId') AS project_id,
-          json_extract(payload_json, '$.worktreePath') AS worktree_path
+          json_extract(payload_json, '$.worktreePath') AS worktree_path,
+          json_extract(payload_json, '$.managedProjectIds') AS managed_project_ids
         FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} LIMIT 1`;
           if (threadRows[0] === undefined) {
             return yield* new ProjectionStoreThreadNotFoundError({ threadId });
           }
+          const managedProjectIds =
+            threadRows[0].managed_project_ids === null
+              ? []
+              : yield* decodeManagedProjectIdsJson(threadRows[0].managed_project_ids);
           const runRows = yield* sql<PayloadRow>`
         SELECT payload_json FROM orchestration_v2_projection_runs
         WHERE thread_id = ${threadId} AND run_id = ${target.runId}`;
@@ -1362,6 +1371,7 @@ export function makeRecoveryReadStore(
             thread: {
               projectId: threadRows[0].project_id,
               worktreePath: threadRows[0].worktree_path,
+              managedProjectIds,
             },
             repositoryScopes: yield* decodeRows(
               decodeCheckpointScopePayload,

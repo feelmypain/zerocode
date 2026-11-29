@@ -344,6 +344,7 @@ export const layer: Layer.Layer<
               rootScope: scope,
               projectId: context.thread.projectId,
               worktreePath,
+              managedProjectIds: context.thread.managedProjectIds,
             })
           : [];
       // Unknown repositories are not "none": the rewind would leave their changes unmentioned.

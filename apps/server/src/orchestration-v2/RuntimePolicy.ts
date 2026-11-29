@@ -182,6 +182,9 @@ export const layerFromProjectStore: Layer.Layer<
           .forThread({
             projectId: input.thread.projectId,
             worktreePath: input.thread.worktreePath,
+            ...(input.thread.managedProjectIds?.length
+              ? { managedProjectIds: input.thread.managedProjectIds }
+              : {}),
           })
           .pipe(
             Effect.catch((cause) =>
@@ -195,7 +198,10 @@ export const layerFromProjectStore: Layer.Layer<
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
-          ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(workspace === undefined ||
+          (workspace.folders.length === 0 && workspace.extraRoots.length === 0)
+            ? {}
+            : { workspace }),
         });
       }),
     });

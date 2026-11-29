@@ -36,6 +36,7 @@ function makeThread(input: {
   readonly now: DateTime.Utc;
   readonly worktreePath: string | null;
   readonly runtimeMode?: RuntimeMode;
+  readonly managedProjectIds?: ReadonlyArray<ProjectId>;
 }): OrchestrationV2AppThread {
   const threadId = ThreadId.make("thread:runtime-policy");
   return {
@@ -43,6 +44,9 @@ function makeThread(input: {
     creationSource: "web",
     id: threadId,
     projectId,
+    ...(input.managedProjectIds === undefined
+      ? {}
+      : { managedProjectIds: input.managedProjectIds }),
     title: "Runtime policy",
     providerInstanceId,
     modelSelection,
@@ -93,7 +97,23 @@ const trackedWorkspace = {
 
 const layerWorkspaceFoldersTest = Layer.mock(WorkspaceFolders.WorkspaceFolders)({
   forThread: (input) =>
-    Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace),
+    Effect.succeed(
+      input.worktreePath === null
+        ? trackedWorkspace
+        : input.managedProjectIds?.length
+          ? {
+              folders: [
+                {
+                  name: "managed",
+                  path: "/managed-root",
+                  isGitRepository: true,
+                  projectId: input.managedProjectIds[0]!,
+                },
+              ],
+              extraRoots: ["/managed-root"],
+            }
+          : noWorkspace,
+    ),
 });
 
 const layerWithPolicy = (
@@ -216,6 +236,24 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
 
       assert.deepEqual((yield* resolve(null)).workspace, trackedWorkspace);
       assert.notProperty(yield* resolve("/work"), "workspace");
+      const managedId = ProjectId.make("project:managed");
+      assert.deepEqual(
+        (yield* policy.resolve({
+          thread: makeThread({ now, worktreePath: "/work", managedProjectIds: [managedId] }),
+          modelSelection,
+        })).workspace,
+        {
+          folders: [
+            {
+              name: "managed",
+              path: "/managed-root",
+              isGitRepository: true,
+              projectId: managedId,
+            },
+          ],
+          extraRoots: ["/managed-root"],
+        },
+      );
     }),
   );
 });

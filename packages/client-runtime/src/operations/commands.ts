@@ -10,6 +10,7 @@ import {
   OrchestrationV2CheckpointUnavailableError,
   WS_METHODS,
   type ChatAttachment,
+  type ManagedProjectIds,
   MessageId,
   type ModelSelection,
   type NodeId,
@@ -94,6 +95,7 @@ export interface DeleteProjectInput extends CommandMetadata {
 export interface CreateThreadInput extends CommandMetadata {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
+  readonly managedProjectIds?: ManagedProjectIds;
   readonly title: string;
   readonly ephemeral?: boolean;
   readonly modelSelection: ModelSelection;
@@ -170,9 +172,14 @@ export interface SetThreadInteractionModeInput extends ThreadCommandInput {
   readonly interactionMode: ProviderInteractionMode;
 }
 
+export interface SetThreadManagedProjectsInput extends ThreadCommandInput {
+  readonly managedProjectIds: ManagedProjectIds;
+}
+
 interface StartThreadBootstrap {
   readonly createThread?: {
     readonly projectId: ProjectId;
+    readonly managedProjectIds?: ManagedProjectIds;
     readonly title: string;
     readonly ephemeral?: boolean;
     readonly modelSelection: ModelSelection;
@@ -521,6 +528,9 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     creationSource: input.creationSource ?? "web",
     threadId: input.threadId,
     projectId: input.projectId,
+    ...(input.managedProjectIds === undefined
+      ? {}
+      : { managedProjectIds: input.managedProjectIds }),
     title: input.title,
     ...(input.ephemeral === true ? { ephemeral: true } : {}),
     modelSelection: input.modelSelection,
@@ -662,6 +672,17 @@ export const reorderActiveThread = Effect.fn("EnvironmentCommands.reorderActiveT
     orderKey: input.orderKey,
   });
 });
+
+export const setThreadManagedProjects = Effect.fn("EnvironmentCommands.setThreadManagedProjects")(
+  function* (input: SetThreadManagedProjectsInput) {
+    return yield* dispatch({
+      type: "thread.managed-projects.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      managedProjectIds: input.managedProjectIds,
+    });
+  },
+);
 
 export const unpinThread = Effect.fn("EnvironmentCommands.unpinThread")(function* (
   input: UnpinThreadInput,
@@ -847,6 +868,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       threadId: input.threadId,
       ...(bootstrap === undefined ? { reuseExistingThread: true } : {}),
       projectId: thread.projectId,
+      ...(bootstrap?.managedProjectIds === undefined
+        ? {}
+        : { managedProjectIds: bootstrap.managedProjectIds }),
       title: input.titleSeed ?? thread.title,
       generateTitle: input.titleSeed !== undefined,
       ...(bootstrap?.ephemeral === true ? { ephemeral: true } : {}),

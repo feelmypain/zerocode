@@ -307,6 +307,7 @@ export function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
+    case "thread.managed-projects.set":
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":

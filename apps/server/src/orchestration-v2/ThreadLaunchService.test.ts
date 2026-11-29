@@ -19,6 +19,7 @@ import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  EventId,
   GitCommandError,
   MessageId,
   RunId,
@@ -2726,9 +2727,9 @@ it.effect("creates a strong provider-thread mapping for an imported native sessi
 
 it.effect("shared intake preserves durable attachment bytes after a lost launch result", () => {
   const harness = makeHarness();
-  const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "zerocode-message-intake-" }).pipe(
-    Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
-  );
+  const layerFiles = ServerConfig.layerTest(process.cwd(), {
+    prefix: "zerocode-message-intake-",
+  }).pipe(Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))));
   return Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const fs = yield* FileSystem.FileSystem;
@@ -3010,7 +3011,9 @@ const withLayoutProject = <A, E>(
 ) => {
   const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
   const layerGit = GitVcsDriver.layer.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "zerocode-launch-layout-" })),
+    Layer.provideMerge(
+      ServerConfig.layerTest(process.cwd(), { prefix: "zerocode-launch-layout-" }),
+    ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
@@ -3464,7 +3467,9 @@ it.effect(
 it.live("launches into a task folder and leaves nothing behind when its setup is cancelled", () => {
   const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
   const layerGit = GitVcsDriver.layer.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "zerocode-launch-folders-" })),
+    Layer.provideMerge(
+      ServerConfig.layerTest(process.cwd(), { prefix: "zerocode-launch-folders-" }),
+    ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
@@ -4260,4 +4265,62 @@ it.effect("replays an accepted send after the project disables the instance", ()
       assert.fail(`expected ThreadManagementProviderInstanceDisabledError, got ${fresh._tag}`);
     }
   }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
+});
+
+it.effect("forwards managedProjectIds on launch and when reusing an empty draft thread", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    yield* Effect.flatMap(ProjectStore.ProjectStoreV2, (projects) =>
+      projects.apply({
+        sequence: 0,
+        eventId: EventId.make(`seed:${otherProjectId}`),
+        aggregateKind: "project",
+        aggregateId: otherProjectId,
+        occurredAt: otherProject.createdAt,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId: otherProjectId,
+          title: otherProject.title,
+          workspaceRoot: otherProject.workspaceRoot,
+          defaultModelSelection: otherProject.defaultModelSelection,
+          scripts: [],
+          createdAt: otherProject.createdAt,
+          updatedAt: otherProject.updatedAt,
+        },
+      }),
+    ).pipe(Effect.provide(ProjectStore.layer));
+
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const created = yield* launches.launch({
+      ...launchInput({
+        command: "command:launch:managed-create",
+        thread: "thread:launch:managed-create",
+      }),
+      managedProjectIds: [otherProjectId, projectId, otherProjectId],
+    });
+    assert.deepEqual(created.projection.thread.managedProjectIds, [otherProjectId]);
+
+    const draft = yield* launches.launch(
+      launchInput({
+        command: "command:launch:managed-draft",
+        thread: "thread:launch:managed-reuse",
+      }),
+    );
+    assert.deepEqual(draft.projection.thread.managedProjectIds, []);
+
+    const reused = yield* launches.launch({
+      ...launchInput({
+        command: "command:launch:managed-reuse-launch",
+        thread: "thread:launch:managed-reuse",
+      }),
+      reuseExistingThread: true,
+      managedProjectIds: [otherProjectId],
+    });
+    assert.equal(reused.threadId, draft.threadId);
+    assert.deepEqual(reused.projection.thread.managedProjectIds, [otherProjectId]);
+  }).pipe(Effect.provide(harness.layer));
 });

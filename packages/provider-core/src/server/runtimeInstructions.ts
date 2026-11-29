@@ -62,6 +62,9 @@ function folderLabel(name: string): string {
 const folderPath = (value: string) =>
   value.replaceAll(LINE_BREAKING, "?").replaceAll("<", "‹").replaceAll(">", "›");
 
+const folderProjectId = (value: string) =>
+  value.replaceAll(LINE_BREAKING, " ").replaceAll(/[<>`]/g, " ").replaceAll(/\s+/g, " ").trim();
+
 /** Lists a multi-folder thread's folders. Empty for single-folder threads, so their text is unchanged. */
 export function buildWorkspaceInstructions(
   runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace">,
@@ -76,10 +79,12 @@ export function buildWorkspaceInstructions(
       : [`- Your working directory: ${folderPath(runtimePolicy.cwd)}`]),
   ];
   const tail = ["</workspace_folders>"];
-  const entries = workspace.folders.map(
-    (folder) =>
-      `- ${folderLabel(folder.name)} (${folder.isGitRepository ? "Git repository" : "folder"}): ${folderPath(folder.path)}`,
-  );
+  const entries = workspace.folders.map((folder) => {
+    const kind = folder.isGitRepository ? "Git repository" : "folder";
+    const projectTag =
+      folder.projectId === undefined ? "" : `, projectId: ${folderProjectId(folder.projectId)}`;
+    return `- ${folderLabel(folder.name)} (${kind}${projectTag}): ${folderPath(folder.path)}`;
+  });
   // Reserve room for the line that counts folders left out.
   let budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength([...head, ...tail].join("\n")) - 32;
   const shown: Array<string> = [];

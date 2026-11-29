@@ -597,13 +597,27 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       });
       const workspaceA = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-ag-a-" });
       const workspaceB = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-ag-b-" });
+      const workspaceC = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-ag-c-" });
       yield* fileSystem.writeFileString(path.join(workspaceA, "a.txt"), "from a");
       yield* fileSystem.writeFileString(path.join(workspaceB, "b.txt"), "from b");
-      const policyFor = (cwd: string) =>
+      yield* fileSystem.writeFileString(path.join(workspaceC, "c.txt"), "from c");
+      const policyFor = (cwd: string, extraRoots: ReadonlyArray<string> = []) =>
         ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd,
+          ...(extraRoots.length === 0
+            ? {}
+            : {
+                workspace: {
+                  folders: extraRoots.map((root) => ({
+                    name: path.basename(root),
+                    path: root,
+                    isGitRepository: false,
+                  })),
+                  extraRoots: [...extraRoots],
+                },
+              }),
         });
       const threadId = ThreadId.make("thread-antigravity-workspace-change");
       const modelSelection = { instanceId, model: "gemini-test-low" } as const;
@@ -659,7 +673,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
             attachments: [document],
           },
           modelSelection,
-          runtimePolicy: policyFor(workspaceB),
+          runtimePolicy: policyFor(workspaceB, [workspaceC]),
         })
         .pipe(Effect.forkScoped);
       yield* session.events.pipe(
@@ -689,6 +703,11 @@ describe("AntigravityAdapterV2 workspace changes", () => {
         context,
       );
       assert.equal(fromB.content, "from b");
+      const fromC = yield* readTextFile(
+        { sessionId: "mock-session-1", path: path.join(workspaceC, "c.txt") },
+        context,
+      );
+      assert.equal(fromC.content, "from c");
       const fromA = yield* readTextFile(
         { sessionId: "mock-session-1", path: path.join(workspaceA, "a.txt") },
         context,

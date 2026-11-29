@@ -1004,6 +1004,9 @@ export const makeOrchestrationHandlers = Effect.fn("ws.handlers.orchestration")(
                         ? {}
                         : { reuseExistingThread: input.reuseExistingThread }),
                       projectId: input.projectId,
+                      ...(input.managedProjectIds === undefined
+                        ? {}
+                        : { managedProjectIds: input.managedProjectIds }),
                       title: input.title,
                       ...(input.generateTitle === undefined
                         ? {}

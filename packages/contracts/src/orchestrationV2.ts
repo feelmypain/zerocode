@@ -99,6 +99,32 @@ type OrchestrationV2DateTimeSchema =
 export const OrchestrationV2Actor = Schema.Literals(["user", "agent", "system"]);
 export type OrchestrationV2Actor = typeof OrchestrationV2Actor.Type;
 
+export const THREAD_MANAGED_PROJECTS_MAX = 16;
+
+export const ManagedProjectIds = Schema.Array(ProjectId).check(
+  Schema.isMaxLength(THREAD_MANAGED_PROJECTS_MAX),
+);
+export type ManagedProjectIds = typeof ManagedProjectIds.Type;
+
+export function normalizeManagedProjectIds(
+  managedProjectIds: ReadonlyArray<ProjectId> | undefined,
+  primaryProjectId?: ProjectId,
+): Array<ProjectId> {
+  if (managedProjectIds === undefined || managedProjectIds.length === 0) {
+    return [];
+  }
+  const seen = new Set<ProjectId>();
+  const normalized: Array<ProjectId> = [];
+  for (const projectId of managedProjectIds) {
+    if (projectId === primaryProjectId || seen.has(projectId)) {
+      continue;
+    }
+    seen.add(projectId);
+    normalized.push(projectId);
+  }
+  return normalized;
+}
+
 export const OrchestrationV2CreationSource = Schema.Literals([
   "web",
   "mobile",
@@ -520,6 +546,10 @@ const makeOrchestrationV2AppThread = <DateTimeField extends OrchestrationV2DateT
     ...OrchestrationV2CreationFields,
     id: ThreadId,
     projectId: ProjectId,
+    /** Additional projects managed alongside `projectId`; absent on older records decodes as empty. */
+    managedProjectIds: Schema.optional(Schema.Array(ProjectId)).pipe(
+      Schema.withDecodingDefault(Effect.succeed([])),
+    ),
     title: TrimmedNonEmptyString,
     providerInstanceId: ProviderInstanceId,
     modelSelection: ModelSelection,
@@ -2453,6 +2483,7 @@ const makeOrchestrationV2DomainEvent = <
         "thread.pin-reordered",
         "thread.active-reordered",
         "thread.tags-updated",
+        "thread.managed-projects-updated",
         "thread.visited",
         "thread.marked-unread",
         "thread.metadata-updated",
@@ -2819,6 +2850,10 @@ const makeOrchestrationV2ThreadShell = <
     ...OrchestrationV2CreationFields,
     id: ThreadId,
     projectId: ProjectId,
+    /** Additional projects managed alongside `projectId`; absent on older servers decodes as empty. */
+    managedProjectIds: Schema.optional(Schema.Array(ProjectId)).pipe(
+      Schema.withDecodingDefault(Effect.succeed([])),
+    ),
     title: Schema.String,
     providerInstanceId: ProviderInstanceId,
     modelSelection: ModelSelection,
@@ -3085,6 +3120,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+    managedProjectIds: Schema.optional(ManagedProjectIds),
     title: TrimmedNonEmptyString,
     titleRenamed: Schema.optional(Schema.Boolean),
     ephemeral: Schema.optional(Schema.Boolean),
@@ -3213,6 +3249,12 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     tag: ThreadTag,
     tagged: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.managed-projects.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    managedProjectIds: ManagedProjectIds,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pin.reorder"),
@@ -3938,6 +3980,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   reuseExistingThread: Schema.optional(Schema.Boolean),
   projectId: ProjectId,
+  managedProjectIds: Schema.optional(ManagedProjectIds),
   title: TrimmedNonEmptyString,
   generateTitle: Schema.optional(Schema.Boolean),
   ephemeral: Schema.optional(Schema.Boolean),
