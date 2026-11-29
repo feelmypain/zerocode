@@ -7,6 +7,7 @@ import * as NodeZlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 
 import {
+  nativeScanAntigravityBatch,
   resolveTranscriptScannerBinaryPath,
   stopNativeTranscriptScanner,
 } from "./nativeTranscriptScanner.ts";
@@ -172,5 +173,167 @@ describe("nativeTranscriptScanner", () => {
     expect(nativeResumed).toEqual(jsResumed);
     expect(nativeResumed?.resumed).toBe(true);
     expect(nativeResumed?.records).toHaveLength(2);
+  });
+
+  it("scans Antigravity detached subagent transcripts via nativeScanAntigravityBatch and returns null when disabled", async () => {
+    const childOnePath = NodePath.join(dir, "child-1.jsonl");
+    const childTwoPath = NodePath.join(dir, "child-2.jsonl");
+    const missingPath = NodePath.join(dir, "missing-child.jsonl");
+
+    await NodeFSP.writeFile(
+      childOnePath,
+      [
+        {
+          step_index: 0,
+          type: "SYSTEM_MESSAGE",
+          status: "DONE",
+          content: "<SYSTEM_MESSAGE>Audit module</SYSTEM_MESSAGE>",
+        },
+        {
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          thinking: "Read the file first",
+          model: "gemini-3-flash",
+          created_at: "2026-11-29T01:00:00Z",
+          tool_calls: [
+            { name: "read_file", args: { Path: '"C:\\\\repo\\\\src\\\\index.ts"' } },
+            {
+              name: "run_command",
+              args: { CommandLine: '"pnpm test"', toolSummary: '"Run tests"' },
+            },
+          ],
+        },
+        {
+          step_index: 2,
+          type: "GENERIC",
+          status: "DONE",
+          content:
+            "Created At: 2026-11-29T14:58:46+01:00\nCompleted At: 2026-11-29T14:58:47+01:00\nexport const ok = true;",
+          created_at: "2026-11-29T01:00:01Z",
+        },
+        {
+          step_index: 3,
+          type: "GENERIC",
+          status: "ERROR",
+          error: "test failed",
+          created_at: "2026-11-29T01:00:02Z",
+        },
+        {
+          step_index: 4,
+          type: "GENERIC",
+          status: "DONE",
+          content: "unpaired stray generic",
+        },
+        {
+          step_index: 5,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          model: "gemini-3-pro",
+          content: "Finished audit.",
+          created_at: "2026-11-29T01:00:03Z",
+        },
+      ]
+        .map((line) => JSON.stringify(line))
+        .join("\n") + "\n",
+    );
+
+    await NodeFSP.writeFile(
+      childTwoPath,
+      `${JSON.stringify({
+        step_index: 0,
+        type: "SYSTEM_MESSAGE",
+        status: "DONE",
+        content: "priority=MESSAGE_PRIORITY_HIGH wake",
+      })}\n`,
+    );
+
+    const results = await nativeScanAntigravityBatch([
+      { childId: "c-1", path: childOnePath, maxScanBytes: 8 * 1024 * 1024, stepTextCap: 4_000 },
+      { childId: "c-2", path: childTwoPath },
+      { childId: "c-missing", path: missingPath },
+    ]);
+
+    expect(results).not.toBeNull();
+    expect(results).toHaveLength(3);
+    expect(results?.[0]).toEqual({
+      ok: true,
+      truncated: false,
+      model: "gemini-3-pro",
+      lastStep: {
+        stepIndex: 5,
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        hasToolCalls: false,
+        content: null,
+      },
+      lastPlannerContent: "Finished audit.",
+      items: [
+        {
+          kind: "reasoning",
+          key: "c-1:step:1:thinking",
+          text: "Read the file first",
+          rawStatus: "DONE",
+          hasError: false,
+          createdAt: "2026-11-29T01:00:00Z",
+        },
+        {
+          kind: "tool",
+          key: "c-1:step:1:tool:0",
+          toolName: "read_file",
+          title: "Read index.ts",
+          input: { Path: "C:\\repo\\src\\index.ts" },
+          output: "export const ok = true;",
+          stepStatus: "DONE",
+          genStatus: "DONE",
+          hasError: false,
+          hasGen: true,
+          createdAt: "2026-11-29T01:00:01Z",
+        },
+        {
+          kind: "tool",
+          key: "c-1:step:1:tool:1",
+          toolName: "run_command",
+          title: "Run tests",
+          input: { CommandLine: "pnpm test", toolSummary: "Run tests" },
+          output: "test failed",
+          stepStatus: "DONE",
+          genStatus: "ERROR",
+          hasError: true,
+          hasGen: true,
+          createdAt: "2026-11-29T01:00:02Z",
+        },
+        {
+          kind: "assistant",
+          key: "c-1:step:5:assistant",
+          text: "Finished audit.",
+          rawStatus: "DONE",
+          hasError: false,
+          createdAt: "2026-11-29T01:00:03Z",
+        },
+      ],
+    });
+    expect(results?.[1]).toEqual({
+      ok: true,
+      truncated: false,
+      model: null,
+      lastStep: {
+        stepIndex: 0,
+        type: "SYSTEM_MESSAGE",
+        status: "DONE",
+        hasToolCalls: false,
+        content: "priority=MESSAGE_PRIORITY_HIGH wake",
+      },
+      lastPlannerContent: null,
+      items: [],
+    });
+    expect(results?.[2]?.ok).toBe(false);
+
+    expect(await nativeScanAntigravityBatch([])).toEqual([]);
+
+    const disabledResult = await withFallback(() =>
+      nativeScanAntigravityBatch([{ childId: "c-1", path: childOnePath }]),
+    );
+    expect(disabledResult).toBeNull();
   });
 });

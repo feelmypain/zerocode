@@ -532,7 +532,8 @@ fn discover_claude_home(
             }
         } else {
             for file_path in slice {
-                if let Some(entry) = stat_transcript_file(file_path, provider_instance_id, home_path)
+                if let Some(entry) =
+                    stat_transcript_file(file_path, provider_instance_id, home_path)
                 {
                     transcripts.push(entry);
                 }
@@ -710,9 +711,12 @@ fn discover_home(
         };
     }
     match source {
-        ProviderSource::ClaudeAgent => {
-            discover_claude_home(&home.home_path, &home.provider_instance_id, budget, max_threads)
-        }
+        ProviderSource::ClaudeAgent => discover_claude_home(
+            &home.home_path,
+            &home.provider_instance_id,
+            budget,
+            max_threads,
+        ),
         ProviderSource::Codex => {
             discover_codex_home(&home.home_path, &home.provider_instance_id, budget)
         }
@@ -737,7 +741,8 @@ fn select_metadata_transcripts(
             .push_back(t);
     }
 
-    let mut selected = Vec::with_capacity(max_transcripts.min(grouped.values().map(|v| v.len()).sum()));
+    let mut selected =
+        Vec::with_capacity(max_transcripts.min(grouped.values().map(|v| v.len()).sum()));
     let mut active_keys = order;
     while !active_keys.is_empty() && selected.len() < max_transcripts {
         let mut next_round = Vec::with_capacity(active_keys.len());
@@ -1551,8 +1556,7 @@ impl CwdLineParser {
     }
 
     fn feed_number(&mut self, data: &[u8], mut i: usize) -> usize {
-        let TokenState::Number { mut stage } =
-            std::mem::replace(&mut self.token, TokenState::Idle)
+        let TokenState::Number { mut stage } = std::mem::replace(&mut self.token, TokenState::Idle)
         else {
             unreachable!()
         };
@@ -1836,7 +1840,11 @@ fn scan_transcript_cwd(
     let compressed = is_compressed_transcript(&transcript.file_path);
     let max_scan_bytes = limits.max_transcript_scan_bytes.max(1) as u64;
     let chunk_size = limits.metadata_read_chunk_bytes.max(1);
-    let effective_size = if compressed { u64::MAX } else { transcript.size };
+    let effective_size = if compressed {
+        u64::MAX
+    } else {
+        transcript.size
+    };
     let max_bytes = max_scan_bytes.min(effective_size);
 
     let mut reader: Box<dyn Read> = if compressed {
@@ -2174,7 +2182,11 @@ fn scan_provider_source(req: &SourceScanRequest, max_threads: usize) -> SourceSc
         }
 
         let mut scanned_map: Vec<Option<CwdScanMetrics>> = vec![None; wave.len()];
-        if !to_scan_indices.is_empty() && bytes_remaining > 0 && ops_remaining >= 2 && records_remaining > 0 {
+        if !to_scan_indices.is_empty()
+            && bytes_remaining > 0
+            && ops_remaining >= 2
+            && records_remaining > 0
+        {
             let worker_count = max_threads.min(to_scan_indices.len());
             if worker_count <= 1 || to_scan_indices.len() < 4 {
                 for &offset in &to_scan_indices {
@@ -2189,7 +2201,8 @@ fn scan_provider_source(req: &SourceScanRequest, max_threads: usize) -> SourceSc
                 }
             } else {
                 let next_idx = AtomicUsize::new(0);
-                let slots: Vec<std::sync::Mutex<Option<CwdScanMetrics>>> = (0..to_scan_indices.len())
+                let slots: Vec<std::sync::Mutex<Option<CwdScanMetrics>>> = (0..to_scan_indices
+                    .len())
                     .map(|_| std::sync::Mutex::new(None))
                     .collect();
                 thread::scope(|scope| {
@@ -2919,10 +2932,8 @@ fn resolve_git_identities(
             timed_out_acc,
         );
 
-        for ((repo, config_path), head_path) in repositories
-            .into_iter()
-            .zip(config_paths)
-            .zip(head_paths)
+        for ((repo, config_path), head_path) in
+            repositories.into_iter().zip(config_paths).zip(head_paths)
         {
             let config_text = phase3_texts
                 .get(&config_path)
@@ -3073,11 +3084,18 @@ mod tests {
             ),
         )
         .unwrap();
-        fs::write(claude_dir.join("broken.jsonl"), "totally broken\n{\"type\":\"summary\"}\n")
-            .unwrap();
+        fs::write(
+            claude_dir.join("broken.jsonl"),
+            "totally broken\n{\"type\":\"summary\"}\n",
+        )
+        .unwrap();
 
         // Codex: plain rollout, zstd rollout, corrupt zstd, and subagent exclusion.
-        let codex_day = codex_home.join("sessions").join("2026").join("08").join("24");
+        let codex_day = codex_home
+            .join("sessions")
+            .join("2026")
+            .join("08")
+            .join("24");
         fs::create_dir_all(&codex_day).unwrap();
         fs::write(
             codex_day.join("rollout-2026-08-24T10-00-00-aaa.jsonl"),
@@ -3338,7 +3356,11 @@ mod tests {
         .unwrap();
         let wt_git_dir = repo.join(".git").join("worktrees").join("feat");
         fs::write(wt_git_dir.join("commondir"), "../..\n").unwrap();
-        fs::write(wt_git_dir.join("HEAD"), "ref: refs/heads/feat/native-scan\n").unwrap();
+        fs::write(
+            wt_git_dir.join("HEAD"),
+            "ref: refs/heads/feat/native-scan\n",
+        )
+        .unwrap();
         fs::create_dir_all(&worktree).unwrap();
         fs::write(
             worktree.join(".git"),

@@ -1,3 +1,4 @@
+mod antigravity;
 mod json_project;
 mod list;
 mod scanner;
@@ -10,6 +11,7 @@ use std::thread;
 
 use serde::Deserialize;
 
+use crate::antigravity::{AntigravityFileOutput, AntigravityFileRequest, scan_antigravity_batch};
 use crate::json_project::SelectNode;
 use crate::list::list_transcript_files;
 use crate::scanner::{ScanFileOutput, ScanFileRequest, scan_batch};
@@ -40,6 +42,11 @@ enum Command {
         streaming_threshold_bytes: Option<usize>,
         files: Vec<ScanFileRequest>,
     },
+    ScanAntigravityBatch {
+        version: u32,
+        id: u64,
+        files: Vec<AntigravityFileRequest>,
+    },
     Shutdown {
         version: u32,
         id: u64,
@@ -50,8 +57,7 @@ fn write_error(out: &mut impl Write, id: u64, message: &str) -> io::Result<()> {
     out.write_all(b"{\"id\":")?;
     write!(out, "{id}")?;
     out.write_all(b",\"ok\":false,\"error\":")?;
-    serde_json::to_writer(&mut *out, message)
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err))?;
+    serde_json::to_writer(&mut *out, message).map_err(io::Error::other)?;
     out.write_all(b"}\n")?;
     out.flush()
 }
@@ -91,6 +97,17 @@ fn write_scan_batch_response(
         out.write_all(b"}")?;
     }
     out.write_all(b"]}\n")?;
+    out.flush()
+}
+
+fn write_antigravity_batch_response(
+    out: &mut impl Write,
+    id: u64,
+    results: &[AntigravityFileOutput],
+) -> io::Result<()> {
+    write!(out, "{{\"id\":{id},\"ok\":true,\"results\":")?;
+    serde_json::to_writer(&mut *out, results).map_err(io::Error::other)?;
+    out.write_all(b"}\n")?;
     out.flush()
 }
 
@@ -164,8 +181,7 @@ fn main() {
                     if let Ok(mut out) = writer.lock() {
                         let _ = (|| -> io::Result<()> {
                             write!(&mut *out, "{{\"id\":{id},\"ok\":true,\"result\":")?;
-                            serde_json::to_writer(&mut *out, &result)
-                                .map_err(|err| io::Error::new(io::ErrorKind::Other, err))?;
+                            serde_json::to_writer(&mut *out, &result).map_err(io::Error::other)?;
                             out.write_all(b"}\n")?;
                             out.flush()
                         })();
@@ -196,6 +212,21 @@ fn main() {
                     );
                     if let Ok(mut out) = writer.lock() {
                         let _ = write_scan_batch_response(&mut *out, id, &results);
+                    }
+                });
+            }
+            Command::ScanAntigravityBatch { version, id, files } => {
+                if version != PROTOCOL_VERSION {
+                    if let Ok(mut out) = writer.lock() {
+                        let _ = write_error(&mut *out, id, "unsupported protocol version");
+                    }
+                    continue;
+                }
+                let writer = Arc::clone(&writer);
+                thread::spawn(move || {
+                    let results = scan_antigravity_batch(&files);
+                    if let Ok(mut out) = writer.lock() {
+                        let _ = write_antigravity_batch_response(&mut *out, id, &results);
                     }
                 });
             }

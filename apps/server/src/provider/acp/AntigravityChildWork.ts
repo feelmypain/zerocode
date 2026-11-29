@@ -13,6 +13,11 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import {
+  type NativeAntigravityFileRequest,
+  type NativeAntigravityScanResult,
+  nativeScanAntigravityBatch,
+} from "../../usage/nativeTranscriptScanner.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 import { boundAntigravityToolText, isCutAntigravityToolText } from "./AntigravityProtocol.ts";
 
@@ -1172,16 +1177,22 @@ const TERMINAL_DONE_PLANNER_STATUSES = new Set(["DONE", "COMPLETED"]);
 const TERMINAL_FAILED_PLANNER_STATUSES = new Set(["ERROR", "FAILED"]);
 const TERMINAL_CANCELLED_PLANNER_STATUSES = new Set(["CANCELLED", "INTERRUPTED", "STOPPED"]);
 
+interface DetachedTranscriptLastStep {
+  readonly type: string;
+  readonly status: string | undefined;
+  readonly hasToolCalls: boolean;
+}
+
 async function detachedChildTranscriptOutcome(
   profileRoot: string,
   childId: string,
-  lastStep: ParsedTranscriptLine | undefined,
+  lastStep: DetachedTranscriptLastStep | undefined,
 ): Promise<AntigravityDetachedSubagentSettledStatus | undefined> {
   if (
     lastStep === undefined ||
     lastStep.type !== "PLANNER_RESPONSE" ||
     lastStep.status === undefined ||
-    (lastStep.tool_calls !== undefined && lastStep.tool_calls.length > 0)
+    lastStep.hasToolCalls
   ) {
     return undefined;
   }
@@ -1354,6 +1365,50 @@ function buildDetachedSubagentSnapshot(input: {
   };
 }
 
+function finalizeNativeDetachedSubagentSnapshot(input: {
+  readonly native: NativeAntigravityScanResult;
+  readonly reportContent: string | undefined;
+  readonly outcome: AntigravityDetachedSubagentSettledStatus | undefined;
+}): AntigravityDetachedSubagentSnapshot {
+  const { native, reportContent, outcome } = input;
+  const items: Array<AntigravityDetachedSubagentHistoryItem> = native.items.map((item) => {
+    if (item.kind === "tool") {
+      const status: "running" | "completed" | "failed" =
+        item.hasError ||
+        isTranscriptStepErrorStatus(item.genStatus ?? undefined) ||
+        isTranscriptStepErrorStatus(item.stepStatus ?? undefined)
+          ? "failed"
+          : item.hasGen || outcome !== undefined
+            ? "completed"
+            : "running";
+      return {
+        kind: "tool",
+        key: item.key,
+        toolName: item.toolName,
+        title: item.title,
+        input: item.input,
+        output: item.output,
+        status,
+        createdAt: item.createdAt,
+      };
+    }
+    const status = snapshotStepStatus(item.rawStatus ?? undefined, item.hasError, outcome);
+    return {
+      kind: item.kind,
+      key: item.key,
+      text: item.text,
+      status,
+      createdAt: item.createdAt,
+    };
+  });
+  const rawResult = reportContent ?? native.lastPlannerContent ?? undefined;
+  return {
+    model: native.model,
+    result: rawResult !== undefined ? capText(rawResult, STEP_TEXT_CAP) : null,
+    items,
+  };
+}
+
 function detachedSubagentStateOutcome(
   state: string | undefined,
 ): AntigravityDetachedSubagentSettledStatus | undefined {
@@ -1403,6 +1458,29 @@ const EMPTY_DETACHED_STATUSES: AntigravityDetachedSubagentStatuses = {
   snapshots: new Map(),
 };
 
+const DETACHED_CHILD_IO_CONCURRENCY = 16;
+
+async function mapBounded<T, R>(
+  items: ReadonlyArray<T>,
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<Array<R>> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await fn(items[index]!, index);
+      }
+    }),
+  );
+  return results;
+}
+
 /**
  * Inspects detached agy 1.5 children on disk for `toolCallIds`, separating tasks still working
  * from tasks positively observed as settled. Unseen task ids appear in neither collection so
@@ -1426,7 +1504,10 @@ export const readAntigravityDetachedSubagentStatuses = Effect.fn(
         ? undefined
         : await listDetachedChildIds(profileRoot, input.rootSessionId);
     if (profileRoot === undefined || childIds === undefined) return EMPTY_DETACHED_STATUSES;
-    const parentInbox = await readInbox(profileRoot, input.rootSessionId).catch(() => []);
+    const [parentInbox, swarmMembers] = await Promise.all([
+      readInbox(profileRoot, input.rootSessionId).catch(() => []),
+      readDiskSwarmMembersByConversationId(profileRoot, input.rootSessionId),
+    ]);
     const reported = new Set<string>();
     const reportContentByChildId = new Map<string, string>();
     for (const message of parentInbox) {
@@ -1438,76 +1519,141 @@ export const readAntigravityDetachedSubagentStatuses = Effect.fn(
         }
       }
     }
-    const swarmMembers = await readDiskSwarmMembersByConversationId(
-      profileRoot,
-      input.rootSessionId,
-    );
     const atWork = new Set<string>();
     const settled = new Map<string, AntigravityDetachedSubagentSettledStatus>();
     const snapshotsByTask = new Map<
       string,
       Array<{ readonly childId: string; readonly snapshot: AntigravityDetachedSubagentSnapshot }>
     >();
-    for (const childId of childIds) {
-      const matchedTaskIds: Array<string> = [];
-      const directTaskId = `swarm:${childId}`;
-      if (wanted.has(directTaskId)) {
-        matchedTaskIds.push(directTaskId);
-      }
-      const childMessages = await readInbox(profileRoot, childId).catch(() => []);
-      for (const message of childMessages) {
-        const launch = detachedLaunchCall(message, input.rootSessionId);
-        if (launch !== undefined && wanted.has(launch.id) && !matchedTaskIds.includes(launch.id)) {
-          matchedTaskIds.push(launch.id);
+    const scannedChildren = await mapBounded(
+      childIds,
+      DETACHED_CHILD_IO_CONCURRENCY,
+      async (childId) => {
+        const matchedTaskIds: Array<string> = [];
+        const directTaskId = `swarm:${childId}`;
+        if (wanted.has(directTaskId)) {
+          matchedTaskIds.push(directTaskId);
         }
-      }
-      if (matchedTaskIds.length === 0) continue;
-
-      const swarmMember = swarmMembers.get(childId);
-      let outcome: AntigravityDetachedSubagentSettledStatus | undefined =
-        swarmMember?.settled ?? undefined;
-      if (outcome === undefined) {
-        // `manage_subagents` kill only marks the record; a killed child never reports.
-        const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
-        outcome = detachedSubagentStateOutcome(subagent?.state);
-      }
-      const transcriptTail = await readChildTranscriptTail(
-        profileRoot,
-        childId,
-        MAX_SCAN_BYTES,
-        undefined,
-        { compact: true },
-      ).catch(() => undefined);
-      if (outcome === undefined && reported.has(childId)) {
-        if (!(await hasUnreadWakingInboxMessage(profileRoot, childId))) {
-          const transcriptOutcome = await detachedChildTranscriptOutcome(
+        const childMessages = await readInbox(profileRoot, childId).catch(() => []);
+        for (const message of childMessages) {
+          const launch = detachedLaunchCall(message, input.rootSessionId);
+          if (
+            launch !== undefined &&
+            wanted.has(launch.id) &&
+            !matchedTaskIds.includes(launch.id)
+          ) {
+            matchedTaskIds.push(launch.id);
+          }
+        }
+        if (matchedTaskIds.length === 0) return undefined;
+        // Containment and symlink checks stay authoritative in Node before batching to Rust.
+        const transcriptPath = (
+          await antigravityManagedPath(
             profileRoot,
-            childId,
-            transcriptTail?.lastStep,
-          );
-          outcome =
-            transcriptOutcome === "failed" || transcriptOutcome === "cancelled"
-              ? transcriptOutcome
-              : swarmMember === undefined
-                ? "completed"
-                : "idle";
-        }
-      } else if (outcome === undefined && swarmMember?.working !== true) {
-        outcome = await detachedChildTranscriptOutcome(
-          profileRoot,
-          childId,
-          transcriptTail?.lastStep,
-        );
-      }
+            ["antigravity-acp", "brain", childId, ".system_generated", "logs", "transcript.jsonl"],
+            "file",
+          )
+        )?.path;
+        return { childId, matchedTaskIds, transcriptPath };
+      },
+    );
+    const matchedChildren = scannedChildren.filter(
+      (entry): entry is NonNullable<typeof entry> => entry !== undefined,
+    );
 
-      const snapshot = buildDetachedSubagentSnapshot({
-        childId,
-        lines: transcriptTail?.lines ?? [],
-        model: transcriptTail?.model ?? null,
-        reportContent: reportContentByChildId.get(childId),
-        outcome,
+    const nativeRequests: Array<NativeAntigravityFileRequest> = [];
+    const nativeIndexByChild = new Map<string, number>();
+    for (const entry of matchedChildren) {
+      if (entry.transcriptPath === undefined) continue;
+      nativeIndexByChild.set(entry.childId, nativeRequests.length);
+      nativeRequests.push({
+        childId: entry.childId,
+        path: entry.transcriptPath,
+        maxScanBytes: MAX_SCAN_BYTES,
+        stepTextCap: STEP_TEXT_CAP,
       });
+    }
+    const nativeResults =
+      nativeRequests.length > 0 ? await nativeScanAntigravityBatch(nativeRequests) : [];
 
+    const resolvedChildren = await mapBounded(
+      matchedChildren,
+      DETACHED_CHILD_IO_CONCURRENCY,
+      async ({ childId, matchedTaskIds, transcriptPath }) => {
+        const swarmMember = swarmMembers.get(childId);
+        let outcome: AntigravityDetachedSubagentSettledStatus | undefined =
+          swarmMember?.settled ?? undefined;
+        if (outcome === undefined) {
+          // `manage_subagents` kill only marks the record; a killed child never reports.
+          const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
+          outcome = detachedSubagentStateOutcome(subagent?.state);
+        }
+        const nativeIndex = nativeIndexByChild.get(childId);
+        const nativeCandidate =
+          nativeResults !== null && nativeIndex !== undefined
+            ? nativeResults[nativeIndex]
+            : undefined;
+        const nativeScan = nativeCandidate?.ok === true ? nativeCandidate : undefined;
+        const transcriptTail =
+          nativeScan !== undefined || transcriptPath === undefined
+            ? undefined
+            : await readChildTranscriptTail(profileRoot, childId, MAX_SCAN_BYTES, undefined, {
+                compact: true,
+              }).catch(() => undefined);
+        const lastStep: DetachedTranscriptLastStep | undefined =
+          nativeScan !== undefined
+            ? nativeScan.lastStep === null
+              ? undefined
+              : {
+                  type: nativeScan.lastStep.type,
+                  status: nativeScan.lastStep.status ?? undefined,
+                  hasToolCalls: nativeScan.lastStep.hasToolCalls,
+                }
+            : transcriptTail?.lastStep === undefined
+              ? undefined
+              : {
+                  type: transcriptTail.lastStep.type,
+                  status: transcriptTail.lastStep.status,
+                  hasToolCalls: (transcriptTail.lastStep.tool_calls?.length ?? 0) > 0,
+                };
+        if (outcome === undefined && reported.has(childId)) {
+          if (!(await hasUnreadWakingInboxMessage(profileRoot, childId))) {
+            const transcriptOutcome = await detachedChildTranscriptOutcome(
+              profileRoot,
+              childId,
+              lastStep,
+            );
+            outcome =
+              transcriptOutcome === "failed" || transcriptOutcome === "cancelled"
+                ? transcriptOutcome
+                : swarmMember === undefined
+                  ? "completed"
+                  : "idle";
+          }
+        } else if (outcome === undefined && swarmMember?.working !== true) {
+          outcome = await detachedChildTranscriptOutcome(profileRoot, childId, lastStep);
+        }
+
+        const snapshot =
+          nativeScan !== undefined
+            ? finalizeNativeDetachedSubagentSnapshot({
+                native: nativeScan,
+                reportContent: reportContentByChildId.get(childId),
+                outcome,
+              })
+            : buildDetachedSubagentSnapshot({
+                childId,
+                lines: transcriptTail?.lines ?? [],
+                model: transcriptTail?.model ?? null,
+                reportContent: reportContentByChildId.get(childId),
+                outcome,
+              });
+
+        return { childId, matchedTaskIds, outcome, snapshot };
+      },
+    );
+
+    for (const { childId, matchedTaskIds, outcome, snapshot } of resolvedChildren) {
       for (const taskId of matchedTaskIds) {
         const taskSnapshots = snapshotsByTask.get(taskId) ?? [];
         taskSnapshots.push({ childId, snapshot });

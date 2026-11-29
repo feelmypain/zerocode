@@ -8,6 +8,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
+  resolveTranscriptScannerBinaryPath,
+  stopNativeTranscriptScanner,
+} from "../../usage/nativeTranscriptScanner.ts";
+import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
@@ -48,6 +52,16 @@ const read = (
     launch,
     siblings,
   });
+
+function setNativeScannerDisabled(value: string | undefined): string | undefined {
+  const prev = process.env.ZEROCODE_TRANSCRIPT_SCANNER_DISABLED;
+  if (value === undefined) {
+    delete process.env.ZEROCODE_TRANSCRIPT_SCANNER_DISABLED;
+  } else {
+    process.env.ZEROCODE_TRANSCRIPT_SCANNER_DISABLED = value;
+  }
+  return prev;
+}
 
 it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
   it.effect("follows an auto-approved call id through its planner step to the record", () =>
@@ -1631,6 +1645,253 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         const [orphansOnly] = yield* read(onlyGenerics.profile, `${ROOT}:1`);
         expect(orphansOnly?.truncated).toBe(true);
         expect(orphansOnly?.steps).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "matches TypeScript fallback bit-for-bit when scanning detached subagent transcripts with the native Rust scanner",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({
+          prefix: "zerocode-agy-native-parity-",
+        });
+        const writeFile = (segments: ReadonlyArray<string>, content: string) => {
+          const target = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(target), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(target, content)));
+        };
+        const writeDetachedMeta = (convId: string, callId: string, state: string) =>
+          Effect.all([
+            writeFile(
+              [ROOT, ".system_generated", "subagents", `${convId}.json`],
+              JSON.stringify({ conversationId: convId, state }),
+            ),
+            writeFile(
+              [convId, ".system_generated", "messages", "launch.json"],
+              JSON.stringify({
+                sender: ROOT,
+                content: `Work for ${callId}`,
+                sourceMetadata: {
+                  tool: {
+                    conversationId: ROOT,
+                    toolCall: { id: callId, name: "invoke_subagent" },
+                  },
+                },
+              }),
+            ),
+          ]);
+
+        const childComplex = "20000000-0000-4000-8000-000000000001";
+        const childMidRun = "20000000-0000-4000-8000-000000000002";
+        const childMissing = "20000000-0000-4000-8000-000000000003";
+        const childOverScan = "20000000-0000-4000-8000-000000000004";
+
+        yield* writeDetachedMeta(childComplex, "call_complex", "SUBAGENT_STATE_ALIVE");
+        yield* writeDetachedMeta(childMidRun, "call_midrun", "SUBAGENT_STATE_ALIVE");
+        yield* writeDetachedMeta(childMissing, "call_missing", "SUBAGENT_STATE_ALIVE");
+        yield* writeDetachedMeta(childOverScan, "call_overscan", "SUBAGENT_STATE_ALIVE");
+
+        const duplicatedHeader =
+          "Created At: 2026-11-29T14:58:46+01:00\nCompleted At: 2026-11-29T14:58:47+01:00\n" +
+          "Created At: 2026-11-29T14:58:46+01:00\r\nCompleted At: 2026-11-29T14:58:47+01:00\r\n";
+        const longCommand =
+          "pnpm --filter @zerocode/server\ttest\nrun apps/server/src/provider/acp/AntigravityChildWork.test.ts --reporter=verbose";
+
+        const complexLines: Array<string> = [
+          JSON.stringify({
+            step_index: 0,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content: `<SYSTEM_MESSAGE>${"p".repeat(5_000)}</SYSTEM_MESSAGE>`,
+          }),
+          JSON.stringify({
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            thinking: `Inspecting files ${"é".repeat(4_050)}`,
+            model: " gemini-3-flash ",
+            created_at: "2026-11-29T01:00:00Z",
+            tool_calls: Array.from({ length: 6 }, (_, index) => ({
+              name: "read_file",
+              args: {
+                Path: JSON.stringify(
+                  index % 2 === 0 ? `C:\\repo\\src\\mod-${index}.ts` : `/repo/src/mod-${index}.ts`,
+                ),
+                StartLine: "1",
+              },
+            })),
+          }),
+          ...Array.from({ length: 6 }, (_, index) =>
+            JSON.stringify({
+              step_index: 2 + index,
+              type: "GENERIC",
+              status: "DONE",
+              created_at: `2026-11-29T01:00:0${index + 1}Z`,
+              content: `${duplicatedHeader}Showing lines 1-800 of 800\nmod-${index}:${"a".repeat(60_000)}`,
+            }),
+          ),
+          // Unpaired GENERIC and malformed line must be ignored without leaking into assistant replies.
+          JSON.stringify({
+            step_index: 8,
+            type: "GENERIC",
+            status: "DONE",
+            content: "stray unpaired generic output",
+          }),
+          "{malformed json line",
+          JSON.stringify({
+            step_index: 9,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-29T01:01:00Z",
+            tool_calls: [
+              { name: "edit_file", args: { Path: '"/repo/src/index.ts"' } },
+              { name: "write_file", args: { Path: '"C:/repo/src/helper.ts"' } },
+              {
+                name: "run_command",
+                args: { CommandLine: '"pnpm lint"', toolSummary: '"Run lint checks"' },
+              },
+              { name: "run_command", args: { CommandLine: JSON.stringify(longCommand) } },
+              { name: "send_message", args: { Recipient: '"parent"', Message: '"Report ready"' } },
+              { name: "grep_search", args: { Query: '"needle"', Raw: "plain-unquoted" } },
+            ],
+          }),
+          JSON.stringify({
+            step_index: 10,
+            type: "GENERIC",
+            status: "DONE",
+            content: `${duplicatedHeader}Edited index.ts`,
+            created_at: "2026-11-29T01:01:01Z",
+          }),
+          JSON.stringify({
+            step_index: 11,
+            type: "GENERIC",
+            status: "ERROR",
+            error: "write_file failed: permission denied",
+            content: "ignored when error is present",
+            created_at: "2026-11-29T01:01:02Z",
+          }),
+          JSON.stringify({
+            step_index: 12,
+            type: "GENERIC",
+            status: "DONE",
+            content: `${duplicatedHeader}Lint clean.`,
+            created_at: "2026-11-29T01:01:03Z",
+          }),
+          JSON.stringify({
+            step_index: 13,
+            type: "GENERIC",
+            status: "DONE",
+            content: `${duplicatedHeader}Tests green.`,
+            created_at: "2026-11-29T01:01:04Z",
+          }),
+          JSON.stringify({
+            step_index: 14,
+            type: "GENERIC",
+            status: "DONE",
+            content: "Delivered.",
+            created_at: "2026-11-29T01:01:05Z",
+          }),
+          JSON.stringify({
+            step_index: 15,
+            type: "GENERIC",
+            status: "DONE",
+            content: `${duplicatedHeader}index.ts:42: needle`,
+            created_at: "2026-11-29T01:01:06Z",
+          }),
+          JSON.stringify({
+            step_index: 16,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            model: "gemini-3-pro",
+            content: "Complex multi-turn audit complete.",
+            created_at: "2026-11-29T01:01:07Z",
+          }),
+        ];
+        const complexRaw = `${complexLines.join("\n")}\n`;
+        expect(Buffer.byteLength(complexRaw)).toBeGreaterThan(360 * 1024);
+        yield* writeFile(
+          [childComplex, ".system_generated", "logs", "transcript.jsonl"],
+          complexRaw,
+        );
+
+        yield* writeFile(
+          [childMidRun, ".system_generated", "logs", "transcript.jsonl"],
+          [
+            {
+              step_index: 1,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              thinking: "Running two checks",
+              model: "gemini-3-flash",
+              created_at: "2026-11-29T01:02:00Z",
+              tool_calls: [
+                { name: "read_file", args: { Path: '"/repo/README.md"' } },
+                { name: "run_command", args: { CommandLine: '"pnpm test"' } },
+              ],
+            },
+            {
+              step_index: 2,
+              type: "GENERIC",
+              status: "DONE",
+              content: "README ok",
+              created_at: "2026-11-29T01:02:01Z",
+            },
+          ]
+            .map((line) => JSON.stringify(line))
+            .join("\n") + "\n",
+        );
+
+        const largeOrphan = JSON.stringify({
+          step_index: 1,
+          type: "GENERIC",
+          status: "DONE",
+          content: `${duplicatedHeader}${"z".repeat(128 * 1024)}`,
+        });
+        const overScanRaw =
+          `${Array.from({ length: 70 }, () => largeOrphan).join("\n")}\n` +
+          `${JSON.stringify({
+            step_index: 71,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            model: "gemini-3-flash",
+            content: "Final reply past 8 MiB.",
+            created_at: "2026-11-29T01:03:00Z",
+          })}\n`;
+        expect(Buffer.byteLength(overScanRaw)).toBeGreaterThan(8 * 1024 * 1024);
+        yield* writeFile(
+          [childOverScan, ".system_generated", "logs", "transcript.jsonl"],
+          overScanRaw,
+        );
+
+        const prevDisabled = setNativeScannerDisabled(undefined);
+        const query = {
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_complex", "call_midrun", "call_missing", "call_overscan"],
+        };
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            expect(resolveTranscriptScannerBinaryPath()).not.toBeNull();
+            const nativeResult = yield* readAntigravityDetachedSubagentStatuses(query);
+
+            setNativeScannerDisabled("1");
+            const tsResult = yield* readAntigravityDetachedSubagentStatuses(query);
+
+            expect(nativeResult).toEqual(tsResult);
+            expect(nativeResult.running).toEqual(["call_midrun", "call_missing"]);
+            expect(nativeResult.settled.get("call_complex")).toBe("completed");
+            expect(nativeResult.settled.get("call_overscan")).toBe("completed");
+            expect(nativeResult.snapshots.get("call_complex")?.items).toHaveLength(14);
+            expect(nativeResult.snapshots.get("call_overscan")?.items).toHaveLength(1);
+          }),
+          Effect.sync(() => {
+            stopNativeTranscriptScanner();
+            setNativeScannerDisabled(prevDisabled);
+          }),
+        );
       }),
   );
 });

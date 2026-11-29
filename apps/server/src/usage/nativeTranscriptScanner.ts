@@ -36,12 +36,138 @@ export interface NativeScanFileResult {
   readonly tail: unknown;
 }
 
+export interface NativeAntigravityFileRequest {
+  readonly childId: string;
+  readonly path: string;
+  readonly maxScanBytes?: number;
+  readonly stepTextCap?: number;
+}
+
+export interface NativeAntigravityLastStep {
+  readonly stepIndex: number;
+  readonly type: string;
+  readonly status: string | null;
+  readonly hasToolCalls: boolean;
+  readonly content: string | null;
+}
+
+export type NativeAntigravityItem =
+  | {
+      readonly kind: "reasoning";
+      readonly key: string;
+      readonly text: string;
+      readonly rawStatus: string | null;
+      readonly hasError: boolean;
+      readonly createdAt: string | null;
+    }
+  | {
+      readonly kind: "tool";
+      readonly key: string;
+      readonly toolName: string;
+      readonly title: string;
+      readonly input: unknown;
+      readonly output: string | null;
+      readonly stepStatus: string | null;
+      readonly genStatus: string | null;
+      readonly hasError: boolean;
+      readonly hasGen: boolean;
+      readonly createdAt: string | null;
+    }
+  | {
+      readonly kind: "assistant";
+      readonly key: string;
+      readonly text: string;
+      readonly rawStatus: string | null;
+      readonly hasError: boolean;
+      readonly createdAt: string | null;
+    };
+
+export interface NativeAntigravityScanResult {
+  readonly ok: boolean;
+  readonly truncated: boolean;
+  readonly model: string | null;
+  readonly lastStep: NativeAntigravityLastStep | null;
+  readonly lastPlannerContent: string | null;
+  readonly items: readonly NativeAntigravityItem[];
+}
+
 interface WorkerResponse {
   readonly id: number;
   readonly ok: boolean;
   readonly result?: NativeListResult;
-  readonly results?: readonly NativeScanFileResult[];
+  readonly results?: readonly unknown[];
   readonly error?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isNativeScanFileResult(value: unknown): value is NativeScanFileResult {
+  if (!isRecord(value) || typeof value.ok !== "boolean") return false;
+  if (!value.ok) return true;
+  return (
+    typeof value.resumed === "boolean" &&
+    typeof value.resumeOffset === "number" &&
+    typeof value.guardLength === "number" &&
+    typeof value.guardHash === "number" &&
+    Array.isArray(value.lines)
+  );
+}
+
+function isNativeAntigravityLastStep(value: unknown): value is NativeAntigravityLastStep {
+  return (
+    isRecord(value) &&
+    typeof value.stepIndex === "number" &&
+    typeof value.type === "string" &&
+    isNullableString(value.status) &&
+    typeof value.hasToolCalls === "boolean" &&
+    isNullableString(value.content)
+  );
+}
+
+function isNativeAntigravityItem(value: unknown): value is NativeAntigravityItem {
+  if (!isRecord(value) || typeof value.kind !== "string" || typeof value.key !== "string") {
+    return false;
+  }
+  if (value.kind === "reasoning" || value.kind === "assistant") {
+    return (
+      typeof value.text === "string" &&
+      isNullableString(value.rawStatus) &&
+      typeof value.hasError === "boolean" &&
+      isNullableString(value.createdAt)
+    );
+  }
+  if (value.kind === "tool") {
+    return (
+      typeof value.toolName === "string" &&
+      typeof value.title === "string" &&
+      "input" in value &&
+      isNullableString(value.output) &&
+      isNullableString(value.stepStatus) &&
+      isNullableString(value.genStatus) &&
+      typeof value.hasError === "boolean" &&
+      typeof value.hasGen === "boolean" &&
+      isNullableString(value.createdAt)
+    );
+  }
+  return false;
+}
+
+function isNativeAntigravityScanResult(value: unknown): value is NativeAntigravityScanResult {
+  if (!isRecord(value) || typeof value.ok !== "boolean") return false;
+  return (
+    typeof value.truncated === "boolean" &&
+    isNullableString(value.model) &&
+    (value.lastStep === null || isNativeAntigravityLastStep(value.lastStep)) &&
+    isNullableString(value.lastPlannerContent) &&
+    Array.isArray(value.items) &&
+    value.items.every(isNativeAntigravityItem)
+  );
 }
 
 interface PendingRequest {
@@ -412,11 +538,50 @@ export async function nativeScanTranscriptBatch(
       selectFields,
       ...thresholdPayload,
     });
-    if (!Array.isArray(response.results) || response.results.length !== files.length) {
+    if (
+      !Array.isArray(response.results) ||
+      response.results.length !== files.length ||
+      !response.results.every(isNativeScanFileResult)
+    ) {
       return null;
     }
     return response.results;
   } catch {
+    return null;
+  }
+}
+
+let unsupportedAntigravityBinaryPath: string | null = null;
+
+export async function nativeScanAntigravityBatch(
+  files: readonly NativeAntigravityFileRequest[],
+): Promise<readonly NativeAntigravityScanResult[] | null> {
+  if (files.length === 0) return [];
+  const binaryPath = resolveTranscriptScannerBinaryPath();
+  if (binaryPath === null || binaryPath === unsupportedAntigravityBinaryPath) return null;
+  const worker = getWorker();
+  if (worker === null) return null;
+  try {
+    const response = await worker.request({
+      type: "scanAntigravityBatch",
+      files,
+    });
+    if (
+      !Array.isArray(response.results) ||
+      response.results.length !== files.length ||
+      !response.results.every(isNativeAntigravityScanResult)
+    ) {
+      return null;
+    }
+    return response.results;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes("unknown variant") &&
+      error.message.includes("scanAntigravityBatch")
+    ) {
+      unsupportedAntigravityBinaryPath = binaryPath;
+    }
     return null;
   }
 }
