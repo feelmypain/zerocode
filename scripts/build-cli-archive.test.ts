@@ -213,4 +213,44 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       assert.isTrue(notarySubcommands(stub.calls)[0]?.includes("--wait"));
     }).pipe(Effect.scoped),
   );
+
+  it.effect("codesigns bundled native helper binaries including zerocode-git-workspace", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const content = yield* makeContent();
+      const helperPaths = [
+        path.join(content.contentDir, "resource-monitor/darwin-arm64/zerocode-resource-monitor"),
+        path.join(
+          content.contentDir,
+          "transcript-scanner/darwin-arm64/zerocode-transcript-scanner",
+        ),
+        path.join(content.contentDir, "git-workspace/darwin-arm64/zerocode-git-workspace"),
+      ];
+      for (const helperPath of helperPaths) {
+        yield* fs.makeDirectory(path.dirname(helperPath), { recursive: true });
+        yield* fs.writeFileString(helperPath, "binary");
+      }
+
+      const stub = stubSpawner(() => ({ exitCode: 0 }));
+      yield* withStubs(
+        signMacArchiveContents({
+          repoRoot: content.root,
+          contentDir: content.contentDir,
+          executablePath: content.executablePath,
+          notarySubmissionFile: Option.none(),
+        }),
+        stub,
+        {},
+      );
+
+      const signedTargets = stub.calls
+        .filter((argv) => argv[0] === "codesign")
+        .map((argv) => argv.at(-1));
+      for (const helperPath of helperPaths) {
+        assert.include(signedTargets, helperPath);
+      }
+      assert.include(signedTargets, content.executablePath);
+    }).pipe(Effect.scoped),
+  );
 });

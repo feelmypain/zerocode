@@ -177,6 +177,10 @@ function transcriptScannerBinaryName(platform: NodeJS.Platform): string {
   return platform === "win32" ? "zerocode-transcript-scanner.exe" : "zerocode-transcript-scanner";
 }
 
+function gitWorkspaceBinaryName(platform: NodeJS.Platform): string {
+  return platform === "win32" ? "zerocode-git-workspace.exe" : "zerocode-git-workspace";
+}
+
 const resolveResourceMonitorPath = Effect.fn(
   "desktop.backendConfiguration.resolveResourceMonitorPath",
 )(function* () {
@@ -244,6 +248,40 @@ const resolveTranscriptScannerPath = Effect.fn(
 
   return Option.none<string>();
 });
+
+const resolveGitWorkspacePath = Effect.fn("desktop.backendConfiguration.resolveGitWorkspacePath")(
+  function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const binaryName = gitWorkspaceBinaryName(environment.platform);
+    const candidates = environment.isDevelopment
+      ? [
+          environment.path.join(
+            environment.rootDir,
+            "native/git-workspace/target/release",
+            binaryName,
+          ),
+          environment.path.join(
+            environment.rootDir,
+            "native/git-workspace/target/debug",
+            binaryName,
+          ),
+        ]
+      : environment.isPackaged
+        ? [environment.path.join(environment.resourcesPath, "git-workspace", binaryName)]
+        : environment.resolveResourcePathCandidates(
+            environment.path.join("git-workspace", binaryName),
+          );
+
+    for (const candidate of candidates) {
+      if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+        return Option.some(candidate);
+      }
+    }
+
+    return Option.none<string>();
+  },
+);
 
 const readPersistedBackendObservabilitySettings = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -565,6 +603,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     input: SharedBootstrapInput & {
       readonly resourceMonitorPath: Option.Option<string>;
       readonly transcriptScannerPath: Option.Option<string>;
+      readonly gitWorkspacePath: Option.Option<string>;
       readonly cliPath: Option.Option<string>;
       readonly shellEnvironmentPrepared: boolean;
       readonly desktopAppUpdate: boolean;
@@ -618,6 +657,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ZEROCODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         ZEROCODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
         ZEROCODE_TRANSCRIPT_SCANNER_PATH: Option.getOrUndefined(input.transcriptScannerPath),
+        ZEROCODE_GIT_WORKSPACE_PATH: Option.getOrUndefined(input.gitWorkspacePath),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
       },
       extendEnv: true,
@@ -911,6 +951,10 @@ export const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
+    const gitWorkspacePath = yield* resolveGitWorkspacePath().pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+    );
     const cliPath = yield* DesktopCliShim.install.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
@@ -920,6 +964,7 @@ export const make = Effect.gen(function* () {
       ...shared,
       resourceMonitorPath,
       transcriptScannerPath,
+      gitWorkspacePath,
       cliPath,
       shellEnvironmentPrepared,
       desktopAppUpdate: yield* Ref.get(desktopState.canInstallUpdates),

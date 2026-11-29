@@ -246,12 +246,21 @@ mod tests {
                 .is_none()
         );
         assert!(
-            destination(vec![window(1, "ZeroCode"), window(1, "ZeroCode")], 1, "ZeroCode").is_err()
+            destination(
+                vec![window(1, "ZeroCode"), window(1, "ZeroCode")],
+                1,
+                "ZeroCode"
+            )
+            .is_err()
         );
         assert!(
-            destination(vec![window(2, "ZeroCode"), window(1, "ZeroCode")], 1, "ZeroCode")
-                .unwrap()
-                .is_some()
+            destination(
+                vec![window(2, "ZeroCode"), window(1, "ZeroCode")],
+                1,
+                "ZeroCode"
+            )
+            .unwrap()
+            .is_some()
         );
     }
     #[test]

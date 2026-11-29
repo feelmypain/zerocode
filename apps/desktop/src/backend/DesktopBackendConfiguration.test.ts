@@ -1032,6 +1032,109 @@ describe("DesktopBackendConfiguration", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("sets ZEROCODE_GIT_WORKSPACE_PATH for packaged binaries and omits it when absent", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "zerocode-desktop-backend-config-test-",
+      });
+      const resourcesPath = path.join(baseDir, "resources");
+
+      const resolveFor = (platform: NodeJS.Platform) =>
+        Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          return yield* configuration.resolvePrimary;
+        }).pipe(
+          Effect.provide(
+            layerBackendConfiguration().pipe(
+              Layer.provideMerge(layerServerExposure),
+              Layer.provideMerge(DesktopAppSettings.layerTest()),
+              Layer.provideMerge(DesktopWslServerTree.layerTest()),
+              Layer.provideMerge(DesktopWslEnvironment.layerTest()),
+              Layer.provideMerge(
+                layerEnvironment(baseDir, {
+                  appPath: `${resourcesPath}/app.asar`,
+                  isPackaged: true,
+                  platform,
+                  resourcesPath,
+                }),
+              ),
+            ),
+          ),
+        );
+
+      const missingConfig = yield* resolveFor("darwin");
+      assert.isUndefined(missingConfig.env.ZEROCODE_GIT_WORKSPACE_PATH);
+
+      const posixBinaryPath = path.join(resourcesPath, "git-workspace/zerocode-git-workspace");
+      const winBinaryPath = path.join(resourcesPath, "git-workspace/zerocode-git-workspace.exe");
+      yield* fileSystem.makeDirectory(path.join(resourcesPath, "git-workspace"), {
+        recursive: true,
+      });
+      yield* fileSystem.writeFileString(posixBinaryPath, "binary");
+      yield* fileSystem.writeFileString(winBinaryPath, "binary");
+
+      const darwinConfig = yield* resolveFor("darwin");
+      assert.equal(darwinConfig.env.ZEROCODE_GIT_WORKSPACE_PATH, posixBinaryPath);
+
+      const winConfig = yield* resolveFor("win32");
+      assert.equal(winConfig.env.ZEROCODE_GIT_WORKSPACE_PATH, winBinaryPath);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("resolves ZEROCODE_GIT_WORKSPACE_PATH from native/git-workspace/target in dev", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "zerocode-desktop-backend-config-test-",
+      });
+      const dirname = path.join(baseDir, "apps/desktop/src");
+
+      const resolveDev = Effect.gen(function* () {
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        return yield* configuration.resolvePrimary;
+      }).pipe(
+        Effect.provide(
+          layerBackendConfiguration().pipe(
+            Layer.provideMerge(layerServerExposure),
+            Layer.provideMerge(DesktopAppSettings.layerTest()),
+            Layer.provideMerge(DesktopWslServerTree.layerTest()),
+            Layer.provideMerge(DesktopWslEnvironment.layerTest()),
+            Layer.provideMerge(
+              layerEnvironment(baseDir, {
+                appPath: baseDir,
+                devServerUrl: "http://127.0.0.1:5733",
+                dirname,
+                isPackaged: false,
+                platform: "darwin",
+              }),
+            ),
+          ),
+        ),
+      );
+
+      assert.isUndefined((yield* resolveDev).env.ZEROCODE_GIT_WORKSPACE_PATH);
+
+      const debugPath = path.join(
+        baseDir,
+        "native/git-workspace/target/debug/zerocode-git-workspace",
+      );
+      yield* fileSystem.makeDirectory(path.dirname(debugPath), { recursive: true });
+      yield* fileSystem.writeFileString(debugPath, "debug-binary");
+      assert.equal((yield* resolveDev).env.ZEROCODE_GIT_WORKSPACE_PATH, debugPath);
+
+      const releasePath = path.join(
+        baseDir,
+        "native/git-workspace/target/release/zerocode-git-workspace",
+      );
+      yield* fileSystem.makeDirectory(path.dirname(releasePath), { recursive: true });
+      yield* fileSystem.writeFileString(releasePath, "release-binary");
+      assert.equal((yield* resolveDev).env.ZEROCODE_GIT_WORKSPACE_PATH, releasePath);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it("resolvePrimaryLabel is runSync-safe against the real WSL availability probe", async () => {
     // oxlint-disable-next-line zerocode/no-manual-effect-runtime-in-tests -- This test intentionally replicates the sync IPC handler's runSync path to catch a regression to async-only resolution; it.effect would mask it.
     const runtime = ManagedRuntime.make(

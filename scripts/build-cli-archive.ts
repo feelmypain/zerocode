@@ -440,7 +440,8 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
         entry.endsWith(".dylib") ||
         entry.endsWith("spawn-helper") ||
         entry.endsWith("zerocode-resource-monitor") ||
-        entry.endsWith("zerocode-transcript-scanner"),
+        entry.endsWith("zerocode-transcript-scanner") ||
+        entry.endsWith("zerocode-git-workspace"),
     )
     .map((entry) => path.join(input.contentDir, entry));
 
@@ -599,6 +600,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
   readonly transcriptScannerDir: Option.Option<string>;
+  readonly gitWorkspaceDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -628,6 +630,9 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   const transcriptScannerDir = Option.getOrElse(input.transcriptScannerDir, () =>
     path.join(serverDir, "dist/transcript-scanner"),
   );
+  const gitWorkspaceDir = Option.getOrElse(input.gitWorkspaceDir, () =>
+    path.join(serverDir, "dist/git-workspace"),
+  );
 
   yield* requireInput(
     builtExecutable,
@@ -653,6 +658,9 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
   if (yield* fs.exists(transcriptScannerDir)) {
     yield* fs.copy(transcriptScannerDir, path.join(contentDir, "transcript-scanner"));
+  }
+  if (yield* fs.exists(gitWorkspaceDir)) {
+    yield* fs.copy(gitWorkspaceDir, path.join(contentDir, "git-workspace"));
   }
   yield* stageRuntimeExternals({
     repoRoot,
@@ -749,6 +757,12 @@ const command = Command.make(
     transcriptScannerDir: Flag.String("transcript-scanner-dir").pipe(
       Flag.withDescription(
         "Optional directory laid out like dist/transcript-scanner (defaults to apps/server/dist/transcript-scanner).",
+      ),
+      Flag.optional,
+    ),
+    gitWorkspaceDir: Flag.String("git-workspace-dir").pipe(
+      Flag.withDescription(
+        "Optional directory laid out like dist/git-workspace (defaults to apps/server/dist/git-workspace).",
       ),
       Flag.optional,
     ),

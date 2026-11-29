@@ -219,6 +219,13 @@ jobs:
           path: native/transcript-scanner/target/${{ inputs.rust_target }}/release/zerocode-transcript-scanner${{ inputs.platform == 'win' && '.exe' || '' }}
           key: transcript-scanner-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/transcript-scanner/Cargo.lock', 'native/transcript-scanner/Cargo.toml', 'native/transcript-scanner/src/**') }}
 
+      - name: Cache git workspace
+        id: git_workspace_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/git-workspace/target/${{ inputs.rust_target }}/release/zerocode-git-workspace${{ inputs.platform == 'win' && '.exe' || '' }}
+          key: git-workspace-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/git-workspace/Cargo.lock', 'native/git-workspace/Cargo.toml', 'native/git-workspace/src/**') }}
+
       - name: Cache Linux capture helpers
         if: inputs.platform == 'linux'
         id: capture_helper_cache
@@ -252,7 +259,7 @@ jobs:
           fi
 
       - name: Setup Rust
-        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.transcript_scanner_cache.outputs.cache-hit != 'true' || (inputs.platform == 'linux' && steps.capture_helper_cache.outputs.cache-hit != 'true')
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.transcript_scanner_cache.outputs.cache-hit != 'true' || steps.git_workspace_cache.outputs.cache-hit != 'true' || (inputs.platform == 'linux' && steps.capture_helper_cache.outputs.cache-hit != 'true')
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
@@ -280,13 +287,13 @@ jobs:
           fi
 
       - name: Install cargo-xwin
-        if: inputs.platform == 'win' && (steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.transcript_scanner_cache.outputs.cache-hit != 'true')
+        if: inputs.platform == 'win' && (steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.transcript_scanner_cache.outputs.cache-hit != 'true' || steps.git_workspace_cache.outputs.cache-hit != 'true')
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-xwin@0.23.1
 
       - name: Ensure LLVM cross-compile tools for cargo-xwin
-        if: inputs.platform == 'win' && (steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.transcript_scanner_cache.outputs.cache-hit != 'true')
+        if: inputs.platform == 'win' && (steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.transcript_scanner_cache.outputs.cache-hit != 'true' || steps.git_workspace_cache.outputs.cache-hit != 'true')
         shell: bash
         run: |
           if ! command -v clang-cl >/dev/null 2>&1 || ! command -v llvm-lib >/dev/null 2>&1 || ! command -v lld-link >/dev/null 2>&1; then
@@ -304,6 +311,11 @@ jobs:
         if: steps.transcript_scanner_cache.outputs.cache-hit != 'true'
         shell: bash
         run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/transcript-scanner/Cargo.toml --target "${{ inputs.rust_target }}"
+
+      - name: Build git workspace
+        if: steps.git_workspace_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/git-workspace/Cargo.toml --target "${{ inputs.rust_target }}"
 
       # Off Windows, scripts/lib/windows-jsign.ts signs through jsign instead of
       # the TrustedSigning PowerShell module.
@@ -452,6 +464,9 @@ jobs:
           ts_dir="$RUNNER_TEMP/cli-transcript-scanner/${{ inputs.resource_key }}"
           mkdir -p "$ts_dir"
           cp "native/transcript-scanner/target/${{ inputs.rust_target }}/release/zerocode-transcript-scanner${ext}" "$ts_dir/zerocode-transcript-scanner${ext}"
+          gw_dir="$RUNNER_TEMP/cli-git-workspace/${{ inputs.resource_key }}"
+          mkdir -p "$gw_dir"
+          cp "native/git-workspace/target/${{ inputs.rust_target }}/release/zerocode-git-workspace${ext}" "$gw_dir/zerocode-git-workspace${ext}"
 
       # The Linux archive ships libatomic.so.1 and points zerocode's RUNPATH at it.
       - name: Install patchelf
@@ -500,6 +515,7 @@ jobs:
             --version "${{ inputs.version }}" \
             --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
             --transcript-scanner-dir "$RUNNER_TEMP/cli-transcript-scanner" \
+            --git-workspace-dir "$RUNNER_TEMP/cli-git-workspace" \
             --output-dir release-cli \
             ${extra_args[@]+"${extra_args[@]}"}
 
@@ -610,6 +626,7 @@ jobs:
           pnpm_config_prefer_offline: "true"
           ZEROCODE_DESKTOP_REUSE_RESOURCE_MONITOR: true
           ZEROCODE_DESKTOP_REUSE_TRANSCRIPT_SCANNER: true
+          ZEROCODE_DESKTOP_REUSE_GIT_WORKSPACE: true
           ZEROCODE_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: ${{ steps.capture_helper_cache.outputs.cache-hit == 'true' }}
           ZEROCODE_DESKTOP_UNTRUSTED_BUNDLE: ${{ inputs.untrusted_bundle }}
           CSC_LINK: ${{ secrets.CSC_LINK }}

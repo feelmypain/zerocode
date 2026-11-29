@@ -645,6 +645,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "patches/@cursor__sdk@1.5.0.patch",
       "apps/desktop/prod-resources/resource-monitor/linux-x64/zerocode-resource-monitor",
       "apps/desktop/prod-resources/transcript-scanner/linux-x64/zerocode-transcript-scanner",
+      "apps/desktop/prod-resources/git-workspace/linux-x64/zerocode-git-workspace",
       "apps/desktop/prod-resources/kde-capture/zerocode-kde-snap-shot",
       "node_modules/@napi-rs/keyring-linux-x64-gnu/keyring.linux-x64-gnu.node",
       "node_modules/@cursor/sdk/dist/bundled/index.js",

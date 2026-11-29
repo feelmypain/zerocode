@@ -162,6 +162,10 @@ function transcriptScannerExecutableName(platform: typeof BuildPlatform.Type): s
   return platform === "win" ? "zerocode-transcript-scanner.exe" : "zerocode-transcript-scanner";
 }
 
+function gitWorkspaceExecutableName(platform: typeof BuildPlatform.Type): string {
+  return platform === "win" ? "zerocode-git-workspace.exe" : "zerocode-git-workspace";
+}
+
 const PLATFORM_CONFIG: Record<typeof BuildPlatform.Type, PlatformConfig> = {
   mac: {
     cliFlag: "--mac",
@@ -1005,6 +1009,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/resource-monitor/**/*",
   "!apps/desktop/prod-resources/transcript-scanner",
   "!apps/desktop/prod-resources/transcript-scanner/**/*",
+  "!apps/desktop/prod-resources/git-workspace",
+  "!apps/desktop/prod-resources/git-workspace/**/*",
   "!apps/desktop/prod-resources/hyprland-capture",
   "!apps/desktop/prod-resources/hyprland-capture/**/*",
   "!apps/desktop/prod-resources/kde-capture",
@@ -1136,6 +1142,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/transcript-scanner",
     to: "transcript-scanner",
+  },
+  {
+    from: "apps/desktop/prod-resources/git-workspace",
+    to: "git-workspace",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2562,6 +2572,90 @@ const stageTranscriptScanner = Effect.fn("stageTranscriptScanner")(function* (in
       ChildProcess.make("lipo", ["-create", ...builtBinaries, "-output", destinationPath]),
       {
         label: "lipo transcript scanner universal binary",
+        verbose: input.verbose,
+      },
+    );
+  }
+
+  if (input.platform !== "win") {
+    yield* fs.chmod(destinationPath, 0o755);
+  }
+});
+
+const stageGitWorkspace = Effect.fn("stageGitWorkspace")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const manifestPath = path.join(input.repoRoot, "native/git-workspace/Cargo.toml");
+  const executableName = gitWorkspaceExecutableName(input.platform);
+  const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
+  const reuseGitWorkspace = yield* Config.Boolean("ZEROCODE_DESKTOP_REUSE_GIT_WORKSPACE").pipe(
+    Config.withDefault(false),
+  );
+  const builtBinaries: string[] = [];
+
+  const hostPlatform = yield* HostProcess.Platform;
+  const cargoBuildArgs =
+    input.platform === "win" && hostPlatform !== "win32" ? ["xwin", "build"] : ["build"];
+
+  for (const rustTarget of rustTargets) {
+    if (!reuseGitWorkspace) {
+      const spawnCommand = yield* resolveSpawnCommand("cargo", [
+        ...cargoBuildArgs,
+        "--locked",
+        "--release",
+        "--manifest-path",
+        manifestPath,
+        "--target",
+        rustTarget,
+      ]);
+      yield* runCommand(
+        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+          cwd: input.repoRoot,
+          shell: spawnCommand.shell,
+        }),
+        {
+          label: `cargo build git workspace (${rustTarget})`,
+          verbose: input.verbose,
+        },
+      );
+    }
+
+    const binaryPath = path.join(
+      input.repoRoot,
+      "native/git-workspace/target",
+      rustTarget,
+      "release",
+      executableName,
+    );
+    if (!(yield* fs.exists(binaryPath))) {
+      return yield* new ResourceMonitorBuildOutputMissingError({
+        binaryPath,
+        rustTarget,
+        platform: input.platform,
+        arch: input.arch,
+      });
+    }
+    builtBinaries.push(binaryPath);
+  }
+
+  const destinationDirectory = path.join(input.stageResourcesDir, "git-workspace");
+  const destinationPath = path.join(destinationDirectory, executableName);
+  yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
+  yield* fs.makeDirectory(destinationDirectory, { recursive: true });
+
+  if (builtBinaries.length === 1) {
+    yield* fs.copyFile(builtBinaries[0]!, destinationPath);
+  } else {
+    yield* runCommand(
+      ChildProcess.make("lipo", ["-create", ...builtBinaries, "-output", destinationPath]),
+      {
+        label: "lipo git workspace universal binary",
         verbose: input.verbose,
       },
     );
@@ -4023,6 +4117,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     verbose: options.verbose,
   });
   yield* stageTranscriptScanner({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageGitWorkspace({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,
