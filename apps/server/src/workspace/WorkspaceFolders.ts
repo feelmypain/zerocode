@@ -26,6 +26,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { classifyFoldersEffect, scanWorkspaceFoldersEffect } from "../vcs/nativeGitWorkspace.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 
@@ -197,6 +198,74 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );
+  const scanned = yield* scanWorkspaceFoldersEffect(root);
+  if (scanned !== null && scanned.ok) {
+    const codeWorkspaceFile = scanned.codeWorkspaceFile;
+    const listed =
+      codeWorkspaceFile === null ? null : yield* readCodeWorkspaceFolders(root, codeWorkspaceFile);
+    const submodules = new Set(scanned.submodules);
+    const realRoot = scanned.realRoot;
+    let listedEntries: Array<{
+      readonly folder: {
+        readonly path: string;
+        readonly name: string;
+        readonly source: "code-workspace";
+      };
+      readonly real: string;
+      readonly state: "git" | "plain" | "missing";
+    }> = [];
+    if (listed !== null && listed.length > 0) {
+      const nativeListed = yield* classifyFoldersEffect(listed.map((folder) => folder.path));
+      if (nativeListed !== null) {
+        listedEntries = listed.map((folder, index) => {
+          const entry = nativeListed[index]!;
+          return {
+            folder: { ...folder, source: "code-workspace" as const },
+            real: entry.realPath,
+            state: entry.state,
+          };
+        });
+      } else {
+        listedEntries = yield* Effect.forEach(
+          listed,
+          (folder) =>
+            Effect.all([realPath(folder.path), classify(folder)]).pipe(
+              Effect.map(([real, classified]) => ({
+                folder: { ...folder, source: "code-workspace" as const },
+                real,
+                state: classified.state,
+              })),
+            ),
+          { concurrency: DETECTION_CONCURRENCY },
+        );
+      }
+    }
+    const childEntries = scanned.children.map((child) => ({
+      folder: {
+        path: child.path,
+        name: boundedName(child.name),
+        source: "child" as const,
+      },
+      real: child.realPath,
+      state: "git" as const,
+    }));
+    const seen = new Set<string>();
+    const folders = [...listedEntries, ...childEntries].flatMap(({ folder, real, state }) => {
+      // The scanned folder and its parents are never tracked, however a symlink names them.
+      if (seen.has(real) || isWithinRoot(path, realRoot, real)) return [];
+      seen.add(real);
+      // Submodules follow their parent repository.
+      if (submodules.has(path.relative(root, folder.path).split(path.sep).join("/"))) return [];
+      return state === "missing" ? [] : [{ ...folder, isGitRepository: state === "git" }];
+    });
+    return {
+      workspaceRoot: root,
+      isGitRepository: scanned.isGitRepository,
+      codeWorkspaceFile:
+        listed === null || codeWorkspaceFile === null ? null : path.join(root, codeWorkspaceFile),
+      folders: folders.slice(0, limit),
+    };
+  }
   const names = (yield* fileSystem
     .readDirectory(root)
     .pipe(
@@ -300,23 +369,44 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   // Uncapped: the folders outside the project are dropped below, and must not use up the room.
   const scan = yield* scanFolders({ workspaceRoot }, Number.POSITIVE_INFINITY).pipe(Effect.option);
   if (Option.isNone(scan)) return [];
-  const realRoot = yield* realPath(root);
-  const inside = yield* Effect.filter(
-    scan.value.folders.filter(
-      (folder) =>
-        folder.isGitRepository &&
-        !ignored.some((entry) => folder.path === entry || isWithinRoot(path, folder.path, entry)),
-    ),
-    // A link to a repository elsewhere is not inside the project, whatever its name says, and a
-    // worktree a workspace file lists follows another repository.
+  const candidates = scan.value.folders.filter(
     (folder) =>
-      Effect.all([realPath(folder.path), ownsHistory(folder.path)]).pipe(
-        Effect.map(
-          ([real, owns]) => owns && real !== realRoot && isWithinRoot(path, real, realRoot),
-        ),
-      ),
-    { concurrency: DETECTION_CONCURRENCY },
+      folder.isGitRepository &&
+      !ignored.some((entry) => folder.path === entry || isWithinRoot(path, folder.path, entry)),
   );
+  if (candidates.length === 0) return [];
+  const native = yield* classifyFoldersEffect([root, ...candidates.map((folder) => folder.path)]);
+  const inside =
+    native !== null
+      ? (() => {
+          const realRoot = native[0]!.realPath;
+          return candidates.filter((_, index) => {
+            const entry = native[index + 1]!;
+            return (
+              entry.ownsHistory &&
+              entry.realPath !== realRoot &&
+              isWithinRoot(path, entry.realPath, realRoot)
+            );
+          });
+        })()
+      : yield* (() => {
+          return Effect.gen(function* () {
+            const realRoot = yield* realPath(root);
+            return yield* Effect.filter(
+              candidates,
+              // A link to a repository elsewhere is not inside the project, whatever its name says, and a
+              // worktree a workspace file lists follows another repository.
+              (folder) =>
+                Effect.all([realPath(folder.path), ownsHistory(folder.path)]).pipe(
+                  Effect.map(
+                    ([real, owns]) =>
+                      owns && real !== realRoot && isWithinRoot(path, real, realRoot),
+                  ),
+                ),
+              { concurrency: DETECTION_CONCURRENCY },
+            );
+          });
+        })();
   return inside.map((folder) => ({ path: folder.path, name: folder.name, discovered: true }));
 });
 
@@ -390,8 +480,52 @@ const make = Effect.gen(function* () {
     return row.value;
   });
 
-  const classifyAll = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
-    Effect.forEach(folders, classify, { concurrency: DETECTION_CONCURRENCY });
+  const classifyAll = Effect.fnUntraced(function* (
+    folders: ReadonlyArray<ProjectTrackedFolder>,
+  ): Effect.fn.Return<ReadonlyArray<WorkspaceFolder>> {
+    if (folders.length === 0) return [];
+    const native = yield* classifyFoldersEffect(folders.map((folder) => folder.path));
+    if (native !== null) {
+      return folders.map((folder, index) => ({
+        ...folder,
+        state: native[index]!.state,
+      }));
+    }
+    return yield* Effect.forEach(folders, classify, { concurrency: DETECTION_CONCURRENCY });
+  });
+
+  const classifyAllWithRealPath = Effect.fnUntraced(function* (
+    folders: ReadonlyArray<ProjectTrackedFolder>,
+  ) {
+    if (folders.length === 0) return [];
+    const native = yield* classifyFoldersEffect(folders.map((folder) => folder.path));
+    if (native !== null) {
+      return folders.map((folder, index) => ({
+        folder: { ...folder, state: native[index]!.state } satisfies WorkspaceFolder,
+        realPath: native[index]!.realPath,
+      }));
+    }
+    const classified = yield* Effect.forEach(folders, classify, {
+      concurrency: DETECTION_CONCURRENCY,
+    });
+    const reals = yield* Effect.forEach(classified, (folder) => realPath(folder.path), {
+      concurrency: DETECTION_CONCURRENCY,
+    });
+    return classified.map((folder, index) => ({
+      folder,
+      realPath: reals[index]!,
+    }));
+  });
+
+  const resolveRealPaths = Effect.fnUntraced(function* (targets: ReadonlyArray<string>) {
+    if (targets.length === 0) return [];
+    const native = yield* classifyFoldersEffect(targets);
+    if (native !== null) {
+      return native.map((entry) => entry.realPath);
+    }
+    return yield* Effect.forEach(targets, realPath, { concurrency: DETECTION_CONCURRENCY });
+  });
+
   const foldersOf = (project: {
     readonly workspaceRoot: string;
     readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
@@ -462,22 +596,25 @@ const make = Effect.gen(function* () {
   // A task folder's worktrees stand in for the tracked folders: the thread is told about, granted
   // and checkpoints only those, never the checkouts they were made from.
   const forTaskFolder = Effect.fnUntraced(function* (worktreePath: string, taskFolder: TaskFolder) {
-    const cwd = yield* realPath(worktreePath);
     const folders = taskFolder.repositories.map((repository) => ({
       name: repository.name,
       path: repository.worktreePath,
       isGitRepository: true,
       repositoryPath: repository.repositoryPath,
     }));
-    const outside = yield* Effect.forEach(
-      folders,
-      (folder) =>
-        realPath(folder.path).pipe(
-          Effect.map((real) => (isWithinRoot(path, real, cwd) ? [] : [folder.path, real])),
-        ),
-      { concurrency: DETECTION_CONCURRENCY },
-    );
-    return { folders, extraRoots: [...new Set(outside.flat())] };
+    const [cwd, ...folderReals] = yield* resolveRealPaths([
+      worktreePath,
+      ...folders.map((folder) => folder.path),
+    ]);
+    const outside = folders.flatMap((folder, index) => {
+      const real = folderReals[index]!;
+      return isWithinRoot(path, real, cwd!) ? [] : [folder.path, real];
+    });
+    return {
+      workspace: { folders, extraRoots: [...new Set(outside)] },
+      cwdRoot: cwd!,
+      folderReals,
+    };
   });
 
   const uniqueFolderName = (usedNames: Set<string>, preferred: string, fallback: string) => {
@@ -498,15 +635,15 @@ const make = Effect.gen(function* () {
   const expandManagedProjects = Effect.fnUntraced(function* (input: {
     readonly cwdRoot: string;
     readonly primary: ThreadWorkspace;
+    readonly primaryRealPaths?: ReadonlyArray<string>;
     readonly managedProjectIds: ReadonlyArray<ProjectId>;
   }) {
     const folders: Array<ThreadFolder> = [...input.primary.folders];
     const extraRoots = [...input.primary.extraRoots];
     const seenRealPaths = new Set<string>([
       input.cwdRoot,
-      ...(yield* Effect.forEach(input.primary.folders, (folder) => realPath(folder.path), {
-        concurrency: DETECTION_CONCURRENCY,
-      })),
+      ...(input.primaryRealPaths ??
+        (yield* resolveRealPaths(input.primary.folders.map((folder) => folder.path)))),
     ]);
     const seenExtraRoots = new Set<string>(extraRoots);
     const usedNames = new Set<string>(input.primary.folders.map((folder) => folder.name));
@@ -531,16 +668,11 @@ const make = Effect.gen(function* () {
         },
         ...tracked,
       ];
-      const classified = yield* classifyAll(candidates);
-      const reals = yield* Effect.forEach(classified, (folder) => realPath(folder.path), {
-        concurrency: DETECTION_CONCURRENCY,
-      });
-      for (let index = 0; index < classified.length; index += 1) {
-        const folder = classified[index]!;
+      const classified = yield* classifyAllWithRealPath(candidates);
+      for (const { folder, realPath: real } of classified) {
         if (folder.state === "missing") {
           continue;
         }
-        const real = reals[index]!;
         if (seenRealPaths.has(real)) {
           continue;
         }
@@ -574,54 +706,98 @@ const make = Effect.gen(function* () {
             (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
           ),
         );
-      const primary =
-        taskFolder === null
-          ? EMPTY_WORKSPACE
-          : yield* forTaskFolder(input.worktreePath, taskFolder);
+      if (taskFolder === null) {
+        if (managedIds.length === 0) {
+          return EMPTY_WORKSPACE;
+        }
+        const [cwdRoot] = yield* resolveRealPaths([input.worktreePath]);
+        return yield* expandManagedProjects({
+          cwdRoot: cwdRoot!,
+          primary: EMPTY_WORKSPACE,
+          primaryRealPaths: [],
+          managedProjectIds: managedIds,
+        });
+      }
+      const {
+        workspace: primary,
+        cwdRoot,
+        folderReals,
+      } = yield* forTaskFolder(input.worktreePath, taskFolder);
       if (managedIds.length === 0) {
         return primary;
       }
       return yield* expandManagedProjects({
-        cwdRoot: yield* realPath(input.worktreePath),
+        cwdRoot,
         primary,
+        primaryRealPaths: folderReals,
         managedProjectIds: managedIds,
       });
     }
     const project = yield* readProject(input.projectId);
     const tracked = yield* foldersOf(project);
-    const folders =
-      tracked.length === 0
-        ? []
-        : (yield* classifyAll(tracked)).flatMap((folder) =>
-            folder.state === "missing"
-              ? []
-              : [{ name: folder.name, path: folder.path, isGitRepository: folder.state === "git" }],
-          );
-    const projectRoot = yield* realPath(project.workspaceRoot);
+    let projectRoot: string;
+    let folders: Array<ThreadFolder>;
+    let primaryRealPaths: Array<string>;
+    if (tracked.length === 0) {
+      if (managedIds.length === 0) {
+        return EMPTY_WORKSPACE;
+      }
+      const [resolvedRoot] = yield* resolveRealPaths([project.workspaceRoot]);
+      projectRoot = resolvedRoot!;
+      folders = [];
+      primaryRealPaths = [];
+    } else {
+      const native = yield* classifyFoldersEffect([
+        project.workspaceRoot,
+        ...tracked.map((folder) => folder.path),
+      ]);
+      if (native !== null) {
+        projectRoot = native[0]!.realPath;
+        folders = [];
+        primaryRealPaths = [];
+        for (let index = 0; index < tracked.length; index += 1) {
+          const folder = tracked[index]!;
+          const classified = native[index + 1]!;
+          if (classified.state === "missing") continue;
+          folders.push({
+            name: folder.name,
+            path: folder.path,
+            isGitRepository: classified.state === "git",
+          });
+          primaryRealPaths.push(classified.realPath);
+        }
+      } else {
+        const classified = yield* Effect.forEach(tracked, classify, {
+          concurrency: DETECTION_CONCURRENCY,
+        });
+        folders = classified.flatMap((folder) =>
+          folder.state === "missing"
+            ? []
+            : [{ name: folder.name, path: folder.path, isGitRepository: folder.state === "git" }],
+        );
+        projectRoot = yield* realPath(project.workspaceRoot);
+        primaryRealPaths =
+          folders.length === 0
+            ? []
+            : yield* Effect.forEach(folders, (folder) => realPath(folder.path), {
+                concurrency: DETECTION_CONCURRENCY,
+              });
+      }
+    }
     // Both spellings are granted: agents are told the stored path, sandboxes check the real one.
-    const outside =
-      folders.length === 0
-        ? []
-        : yield* Effect.forEach(
-            folders,
-            (folder) =>
-              realPath(folder.path).pipe(
-                Effect.map((real) =>
-                  isWithinRoot(path, real, projectRoot) ? [] : [folder.path, real],
-                ),
-              ),
-            { concurrency: DETECTION_CONCURRENCY },
-          );
+    const outside = folders.flatMap((folder, index) => {
+      const real = primaryRealPaths[index]!;
+      return isWithinRoot(path, real, projectRoot) ? [] : [folder.path, real];
+    });
     const primary: ThreadWorkspace =
-      folders.length === 0
-        ? EMPTY_WORKSPACE
-        : { folders, extraRoots: [...new Set(outside.flat())] };
+      folders.length === 0 ? EMPTY_WORKSPACE : { folders, extraRoots: [...new Set(outside)] };
     if (managedIds.length === 0) {
       return primary;
     }
     return yield* expandManagedProjects({
       cwdRoot: projectRoot,
       primary,
+      primaryRealPaths,
       managedProjectIds: managedIds,
     });
   });

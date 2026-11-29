@@ -7,8 +7,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import * as HostProcess from "@zerocode/shared/HostProcess";
+import { symlinksSupported } from "@zerocode/shared/testing/symlinks";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import {
+  resolveGitWorkspaceBinaryPath,
+  stopNativeGitWorkspace,
+} from "../vcs/nativeGitWorkspace.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import * as WorkspaceFolders from "./WorkspaceFolders.ts";
 
@@ -629,6 +635,225 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             extraRoots: [managedPlainRoot],
           });
         }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "returns identical scan, list, and forThread results with native worker enabled vs disabled",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* makeTempDir;
+        const root = path.join(tmp, "wrapper");
+        const outside = path.join(tmp, "outside");
+        const worktreeRoot = path.join(tmp, "wt-primary");
+        const managedGitRoot = path.join(tmp, "managed-git");
+        const managedGitExtra = path.join(tmp, "managed-git-extra");
+        const managedPlainRoot = path.join(tmp, "managed-plain");
+        const deletedRoot = path.join(tmp, "deleted-proj");
+        const insidePrimary = path.join(root, "nested-plain");
+        const cut = `${"a".repeat(127)}🚀`;
+        const fits = `${"b".repeat(126)}🚀`;
+        const padded = `${" ".repeat(127)}🚀`;
+
+        for (const folder of [
+          ".git",
+          `${cut}/.git`,
+          `${fits}/.git`,
+          `${padded}/.git`,
+          "api/.git",
+          "web/.git",
+          "sub/.git",
+          "notes",
+          "src/svc/.git",
+          "vendor/big/.git",
+          "tree",
+          ".hidden/.git",
+          "node_modules/.git",
+        ]) {
+          yield* fileSystem.makeDirectory(path.join(root, folder), { recursive: true });
+        }
+        for (const dir of [
+          path.join(outside, ".git"),
+          worktreeRoot,
+          path.join(managedGitRoot, ".git"),
+          path.join(managedGitRoot, "child-repo", ".git"),
+          managedGitExtra,
+          managedPlainRoot,
+          path.join(deletedRoot, ".git"),
+          insidePrimary,
+        ]) {
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+        }
+        if (symlinksSupported) {
+          yield* fileSystem.symlink(outside, path.join(root, "linked"));
+          yield* fileSystem.symlink(root, path.join(root, "self"));
+        }
+        yield* fileSystem.writeFileString(
+          path.join(root, "tree", ".git"),
+          `gitdir: ${path.join(root, "api", ".git", "worktrees", "tree")}\n`,
+        );
+        yield* fileSystem.writeFileString(
+          path.join(root, ".gitmodules"),
+          '[submodule "sub"]\n\tpath = sub\n\turl = https://example.test/sub.git\n',
+        );
+        yield* fileSystem.writeFileString(
+          path.join(root, "zerocode.json"),
+          JSON.stringify({ ignoreRepositories: ["vendor/big"] }),
+        );
+        yield* fileSystem.writeFileString(
+          path.join(root, "team.code-workspace"),
+          `{
+            // JSONC comments and trailing commas.
+            "folders": [
+              { "path": "api", "name": "API" },
+              { "path": "notes" },
+              { "path": "../outside" },
+              { "path": "tree" },
+              { "path": "gone" },
+              { "path": "." },
+            ],
+          }`,
+        );
+
+        const managedGitId = ProjectId.make("project:parity-managed-git");
+        const managedPlainId = ProjectId.make("project:parity-managed-plain");
+        const managedDupId = ProjectId.make("project:parity-managed-dup");
+        const deletedId = ProjectId.make("project:parity-deleted");
+        const missingDiskId = ProjectId.make("project:parity-missing-disk");
+        const insideId = ProjectId.make("project:parity-inside");
+
+        const mkRow = (
+          id: ProjectId,
+          title: string,
+          workspaceRoot: string,
+          trackedFolders: ReadonlyArray<ProjectTrackedFolder> = [],
+          deletedAt: string | null = null,
+        ) => ({
+          projectId: id,
+          title,
+          hasCustomTitle: false,
+          workspaceRoot,
+          defaultModelSelection: null,
+          defaultThreadEnvMode: null,
+          autoPull: false,
+          faviconPath: null,
+          projectIcon: null,
+          scripts: [],
+          trackedFolders,
+          pinnedAt: null,
+          archivedAt: null,
+          createdAt: "2026-06-21T00:00:00.000Z",
+          updatedAt: "2026-06-21T00:00:00.000Z",
+          deletedAt,
+        });
+
+        const rows = new Map([
+          [
+            projectId,
+            mkRow(projectId, "Primary", root, [
+              { path: path.join(root, "gone"), name: "gone", discovered: true },
+              { path: outside, name: "Outside" },
+              { path: path.join(root, "notes"), name: "Notes" },
+              { path: path.join(tmp, "missing-added"), name: "Missing" },
+            ]),
+          ],
+          [
+            managedGitId,
+            mkRow(managedGitId, "Shared Name", managedGitRoot, [
+              { name: "extra", path: managedGitExtra },
+            ]),
+          ],
+          [managedPlainId, mkRow(managedPlainId, "Shared Name", managedPlainRoot)],
+          [managedDupId, mkRow(managedDupId, "Alias", path.join(managedGitRoot, "."))],
+          [deletedId, mkRow(deletedId, "Deleted", deletedRoot, [], "2026-06-22T00:00:00.000Z")],
+          [missingDiskId, mkRow(missingDiskId, "Gone", path.join(tmp, "does-not-exist"))],
+          [insideId, mkRow(insideId, "Nested", insidePrimary)],
+        ]);
+
+        const layer = WorkspaceFolders.layer.pipe(
+          Layer.provide(
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              get: (id) => Effect.succeed(Option.fromNullishOr(rows.get(id))),
+            }),
+          ),
+          Layer.provideMerge(
+            TaskFolderStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          ),
+        );
+
+        const managedProjectIds = [
+          projectId,
+          managedGitId,
+          managedDupId,
+          managedPlainId,
+          deletedId,
+          missingDiskId,
+          insideId,
+          managedGitId,
+        ];
+
+        const captureAll = Effect.gen(function* () {
+          const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+          const scanResult = yield* workspaceFolders.scan({ workspaceRoot: `${root}${path.sep}` });
+          const scanMissingError = yield* workspaceFolders
+            .scan({ workspaceRoot: path.join(root, "gone") })
+            .pipe(Effect.flip);
+          const listResult = yield* workspaceFolders.list({ projectId });
+          const forThreadPrimary = yield* workspaceFolders.forThread({
+            projectId,
+            worktreePath: null,
+          });
+          const forThreadManaged = yield* workspaceFolders.forThread({
+            projectId,
+            worktreePath: null,
+            managedProjectIds,
+          });
+          const forThreadWorktreeManaged = yield* workspaceFolders.forThread({
+            projectId,
+            worktreePath: worktreeRoot,
+            managedProjectIds: [managedGitId, managedPlainId],
+          });
+          return {
+            scanResult,
+            scanMissingTag: scanMissingError._tag,
+            listResult,
+            forThreadPrimary,
+            forThreadManaged,
+            forThreadWorktreeManaged,
+          };
+        }).pipe(Effect.provide(layer));
+
+        const hostEnv = HostProcess.Environment.defaultValue();
+        const previousDisabled = hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED;
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            delete hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED;
+            assert.isNotNull(resolveGitWorkspaceBinaryPath());
+            const nativeResults = yield* captureAll;
+
+            hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED = "1";
+            assert.isNull(resolveGitWorkspaceBinaryPath());
+            const fallbackResults = yield* captureAll;
+
+            assert.deepEqual(nativeResults, fallbackResults);
+            assert.equal(nativeResults.scanMissingTag, "WorkspaceFoldersError");
+            assert.isTrue(nativeResults.scanResult.folders.some((f) => f.name === "a".repeat(127)));
+            assert.isTrue(nativeResults.scanResult.folders.some((f) => f.name === "🚀"));
+            assert.isFalse(
+              nativeResults.scanResult.folders.some((f) => f.path === path.join(root, "sub")),
+            );
+          }),
+          Effect.sync(() => {
+            stopNativeGitWorkspace();
+            if (previousDisabled === undefined) {
+              delete hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED;
+            } else {
+              hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED = previousDisabled;
+            }
+          }),
+        );
       }),
   );
 });

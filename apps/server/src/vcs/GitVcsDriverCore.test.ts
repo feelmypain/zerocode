@@ -54,6 +54,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import { autoPullProjects } from "../serverRuntimeStartup.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
+import { resolveGitWorkspaceBinaryPath, stopNativeGitWorkspace } from "./nativeGitWorkspace.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { gitConfigEnv } from "./VcsProcess.ts";
 
@@ -11830,5 +11831,213 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
         deletions: 0,
       });
     }),
+  );
+});
+
+describe("native git-workspace statusDetailsLocal parity", () => {
+  it.effect(
+    "matches Git CLI fallback across clean, unborn, detached, staged+unstaged, deleted, untracked, divergence, branchChanges, index.lock, malformed .git, and non-repo states",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const hostEnv = HostProcess.Environment.defaultValue();
+          const previousDisabled = hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED;
+
+          const compareBoth = (cwd: string, options?: GitVcsDriver.GitLocalStatusOptions) =>
+            Effect.gen(function* () {
+              delete hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED;
+              assert.isNotNull(resolveGitWorkspaceBinaryPath());
+              const nativeDriver = yield* makeGitVcsDriverCore({ nativeGitWorkspace: true });
+              const nativeResult = yield* nativeDriver.statusDetailsLocal(cwd, options);
+
+              hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED = "1";
+              assert.isNull(resolveGitWorkspaceBinaryPath());
+              const cliDriver = yield* makeGitVcsDriverCore({ nativeGitWorkspace: true });
+              const cliResult = yield* cliDriver.statusDetailsLocal(cwd, options);
+
+              assert.deepStrictEqual(nativeResult, cliResult);
+              return nativeResult;
+            });
+
+          yield* Effect.ensuring(
+            Effect.gen(function* () {
+              // 1. Non-repository directory & missing directory
+              const nonRepo = yield* makeTmpDir("git-native-parity-nonrepo-");
+              const nonRepoStatus = yield* compareBoth(nonRepo);
+              assert.isFalse(nonRepoStatus.isRepo);
+              const missingStatus = yield* compareBoth(path.join(nonRepo, "missing"));
+              assert.isFalse(missingStatus.isRepo);
+
+              // 2. Unborn HEAD
+              const unborn = yield* makeTmpDir("git-native-parity-unborn-");
+              yield* git(unborn, ["init", "-b", "main"]);
+              const unbornStatus = yield* compareBoth(unborn);
+              assert.isTrue(unbornStatus.isRepo);
+              assert.equal(unbornStatus.branch, "main");
+              assert.isFalse(unbornStatus.hasWorkingTreeChanges);
+
+              // 3. Clean repo with remote upstream + ahead/behind divergence
+              const remoteBare = yield* makeTmpDir("git-native-parity-remote-");
+              const local = yield* makeTmpDir("git-native-parity-local-");
+              const peer = yield* makeTmpDir("git-native-parity-peer-");
+              yield* git(remoteBare, ["init", "--bare"]);
+              yield* git(local, ["init", "-b", "main"]);
+              yield* git(local, ["config", "user.name", "Test"]);
+              yield* git(local, ["config", "user.email", "test@test.com"]);
+              yield* writeTextFile(local, ".gitignore", "ignored.log\n");
+              yield* writeTextFile(local, "app.ts", "line1\nline2\nline3\n");
+              yield* writeTextFile(local, "nested/keep.txt", "alpha\nbeta\n");
+              yield* git(local, ["add", "."]);
+              yield* git(local, ["commit", "-m", "initial"]);
+              yield* git(local, ["remote", "add", "origin", remoteBare]);
+              yield* git(local, ["push", "-u", "origin", "main"]);
+              yield* git(local, [
+                "--git-dir",
+                remoteBare,
+                "symbolic-ref",
+                "HEAD",
+                "refs/heads/main",
+              ]);
+              yield* git(local, ["remote", "set-head", "origin", "main"]);
+
+              // Push 2 commits from peer so local falls behind by 2
+              yield* git(peer, ["clone", remoteBare, "."]);
+              yield* git(peer, ["config", "user.name", "Peer"]);
+              yield* git(peer, ["config", "user.email", "peer@test.com"]);
+              yield* git(peer, ["checkout", "main"]);
+              yield* writeTextFile(peer, "peer1.txt", "1\n");
+              yield* git(peer, ["add", "."]);
+              yield* git(peer, ["commit", "-m", "peer 1"]);
+              yield* writeTextFile(peer, "peer2.txt", "2\n");
+              yield* git(peer, ["add", "."]);
+              yield* git(peer, ["commit", "-m", "peer 2"]);
+              yield* git(peer, ["push", "origin", "main"]);
+
+              // Make 1 local commit ahead and fetch
+              yield* writeTextFile(local, "local1.txt", "ahead\n");
+              yield* git(local, ["add", "."]);
+              yield* git(local, ["commit", "-m", "local 1"]);
+              yield* git(local, ["fetch", "origin"]);
+              yield* writeTextFile(local, "ignored.log", "noise\n");
+
+              const cleanDiverged = yield* compareBoth(local);
+              assert.isTrue(cleanDiverged.isRepo);
+              assert.isTrue(cleanDiverged.hasOriginRemote);
+              assert.isTrue(cleanDiverged.isDefaultBranch);
+              assert.equal(cleanDiverged.branch, "main");
+              assert.equal(cleanDiverged.upstreamRef, "origin/main");
+              assert.equal(cleanDiverged.aheadCount, 1);
+              assert.equal(cleanDiverged.behindCount, 2);
+              assert.isFalse(cleanDiverged.hasWorkingTreeChanges);
+
+              const cleanNoDivergence = yield* compareBoth(local, { includeDivergence: false });
+              assert.equal(cleanNoDivergence.aheadCount, 0);
+              assert.equal(cleanNoDivergence.behindCount, 0);
+
+              // 4. Staged + unstaged edits to same file, deleted file, untracked file, collapsed untracked dir, nested cwd
+              yield* writeTextFile(local, "app.ts", "line1\nline2-staged\nline3\n");
+              yield* git(local, ["add", "app.ts"]);
+              yield* writeTextFile(local, "app.ts", "line1\nline2-worktree\nline3\nline4\n");
+              yield* fs.remove(path.join(local, "nested", "keep.txt"));
+              yield* writeTextFile(local, "untracked.txt", "hello\n");
+              yield* writeTextFile(local, "untracked-dir/inside.txt", "nested\n");
+
+              const dirtyStatus = yield* compareBoth(local);
+              assert.isTrue(dirtyStatus.hasWorkingTreeChanges);
+              assert.deepStrictEqual(dirtyStatus.workingTree.files, [
+                { path: "app.ts", insertions: 2, deletions: 1 },
+                { path: "nested/keep.txt", insertions: 0, deletions: 2 },
+                { path: "untracked-dir/", insertions: 0, deletions: 0 },
+                { path: "untracked.txt", insertions: 0, deletions: 0 },
+              ]);
+              assert.equal(dirtyStatus.workingTree.insertions, 2);
+              assert.equal(dirtyStatus.workingTree.deletions, 3);
+
+              // Nested subdirectory inside repo
+              yield* compareBoth(path.join(local, "nested"));
+
+              // 5. includeBranchChanges: true on a feature branch
+              yield* git(local, ["reset", "--hard", "HEAD"]);
+              yield* fs.remove(path.join(local, "untracked.txt"));
+              yield* fs.remove(path.join(local, "untracked-dir"), { recursive: true });
+              yield* git(local, ["checkout", "-b", "feature/parity"]);
+              yield* writeTextFile(
+                local,
+                "feature.ts",
+                "export const a = 1;\nexport const b = 2;\n",
+              );
+              yield* git(local, ["add", "feature.ts"]);
+              yield* git(local, ["commit", "-m", "feature commit"]);
+              yield* writeTextFile(local, "app.ts", "line1\nline2\nline3\nline4\n");
+              yield* writeTextFile(local, "extra.txt", "one\ntwo\n");
+              const branchStatus = yield* compareBoth(local, { includeBranchChanges: true });
+              assert.isFalse(branchStatus.isDefaultBranch);
+              assert.equal(branchStatus.branch, "feature/parity");
+              assert.isDefined(branchStatus.branchChanges);
+
+              // 6. index.lock GitCommandError parity
+              const indexPath = yield* git(local, ["rev-parse", "--git-path", "index"]);
+              const lockPath = `${path.resolve(local, indexPath)}.lock`;
+              yield* fs.writeFileString(lockPath, "");
+              try {
+                delete hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED;
+                const nativeDriver = yield* makeGitVcsDriverCore({ nativeGitWorkspace: true });
+                const nativeLockErr = yield* nativeDriver
+                  .statusDetailsLocal(local)
+                  .pipe(Effect.flip);
+
+                hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED = "1";
+                const cliDriver = yield* makeGitVcsDriverCore({ nativeGitWorkspace: true });
+                const cliLockErr = yield* cliDriver.statusDetailsLocal(local).pipe(Effect.flip);
+
+                assert.equal(nativeLockErr._tag, "GitCommandError");
+                assert.equal(nativeLockErr.operation, cliLockErr.operation);
+                assert.equal(nativeLockErr.detail, cliLockErr.detail);
+              } finally {
+                yield* fs.remove(lockPath, { force: true });
+              }
+
+              // 7. Detached HEAD
+              yield* git(local, ["reset", "--hard", "HEAD"]);
+              yield* fs.remove(path.join(local, "extra.txt"));
+              const headSha = yield* git(local, ["rev-parse", "HEAD"]);
+              yield* git(local, ["checkout", "--detach", headSha]);
+              const detachedStatus = yield* compareBoth(local);
+              assert.isTrue(detachedStatus.isRepo);
+              assert.isNull(detachedStatus.branch);
+              assert.isNull(detachedStatus.upstreamRef);
+              assert.isFalse(detachedStatus.hasUpstream);
+
+              // 8. Malformed .git file produces GitCommandError in both modes
+              const malformed = yield* makeTmpDir("git-native-parity-malformed-");
+              yield* writeTextFile(malformed, ".git", "not-a-valid-gitdir\n");
+              delete hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED;
+              const nativeDriverMalformed = yield* makeGitVcsDriverCore({
+                nativeGitWorkspace: true,
+              });
+              const nativeMalformedErr = yield* nativeDriverMalformed
+                .statusDetailsLocal(malformed)
+                .pipe(Effect.flip);
+              hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED = "1";
+              const cliDriverMalformed = yield* makeGitVcsDriverCore({ nativeGitWorkspace: true });
+              const cliMalformedErr = yield* cliDriverMalformed
+                .statusDetailsLocal(malformed)
+                .pipe(Effect.flip);
+              assert.equal(nativeMalformedErr._tag, "GitCommandError");
+              assert.equal(nativeMalformedErr.operation, cliMalformedErr.operation);
+            }),
+            Effect.sync(() => {
+              stopNativeGitWorkspace();
+              if (previousDisabled === undefined) {
+                delete hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED;
+              } else {
+                hostEnv.ZEROCODE_GIT_WORKSPACE_DISABLED = previousDisabled;
+              }
+            }),
+          );
+        }),
+      ).pipe(Effect.provide(layerTest)),
   );
 });

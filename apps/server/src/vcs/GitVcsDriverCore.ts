@@ -48,6 +48,7 @@ import { resolveProjectFileBackedSetting } from "@zerocode/shared/projectSetting
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { isMutatingGitArgs, makeGitRepoMetadataCache } from "./GitRepoMetadataCache.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
+import { discoverReposEffect, repoStatusFastEffect } from "./nativeGitWorkspace.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { gitConfigEnv, serverGitConfigEnv, unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
@@ -1089,7 +1090,10 @@ export const windowsLongPathConfigEnv = (
 ): NodeJS.ProcessEnv =>
   platform === "win32" ? gitConfigEnv(env, "core.longpaths", "true", platform) : {};
 
-export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* () {
+export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* (options?: {
+  readonly nativeGitWorkspace?: boolean;
+}) {
+  const useNativeGitWorkspace = options?.nativeGitWorkspace === true;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1101,6 +1105,41 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const serviceScope = yield* Effect.scope;
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   const repoMetadataCache = makeGitRepoMetadataCache({ fileSystem, path, hostPlatform });
+
+  const isSameOrInsidePath = (candidate: string, ancestor: string): boolean => {
+    const left = hostPlatform === "win32" ? candidate.toLowerCase() : candidate;
+    const right = hostPlatform === "win32" ? ancestor.toLowerCase() : ancestor;
+    if (left === right) return true;
+    const relative = path.relative(right, left);
+    return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
+  };
+
+  // gix collapses discover errors (broken .git/config, bad gitfile) into !isRepo; fall back to Git when markers exist.
+  const hasPotentialCorruptGitMarker = Effect.fnUntraced(function* (cwd: string) {
+    const exists = yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => false));
+    if (!exists) return false;
+    const physicalCwd = yield* fileSystem
+      .realPath(cwd)
+      .pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
+    if (
+      yield* fileSystem
+        .exists(path.join(physicalCwd, "HEAD"))
+        .pipe(Effect.orElseSucceed(() => false))
+    ) {
+      return true;
+    }
+    let current = physicalCwd;
+    for (;;) {
+      if (
+        yield* fileSystem.exists(path.join(current, ".git")).pipe(Effect.orElseSucceed(() => false))
+      ) {
+        return true;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) return false;
+      current = parent;
+    }
+  });
   type StatusFetchState = {
     phase: "queued" | "running" | "claimed";
     claimed: Deferred.Deferred<void>;
@@ -2127,6 +2166,44 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const resolveRepositoryPathsUncached = Effect.fn("resolveRepositoryPathsUncached")(function* (
     cwd: string,
   ) {
+    if (useNativeGitWorkspace) {
+      const physicalCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
+      const discovered = yield* discoverReposEffect([physicalCwd]);
+      const item = discovered?.[0];
+      if (item !== undefined) {
+        if (!item.isRepo) {
+          if (!(yield* hasPotentialCorruptGitMarker(cwd))) {
+            return null;
+          }
+        } else if (
+          !item.isBare &&
+          item.worktreeRoot !== null &&
+          item.gitCommonDir !== null &&
+          item.gitDir !== null &&
+          item.indexPath !== null
+        ) {
+          const gitDir = path.normalize(item.gitDir);
+          if (!isSameOrInsidePath(path.normalize(physicalCwd), gitDir)) {
+            const gitCommonDir = path.normalize(item.gitCommonDir);
+            const worktreeRoot = path.normalize(item.worktreeRoot);
+            const isAtRepositoryRoot = item.isAtRepositoryRoot ?? undefined;
+            yield* repoMetadataCache.setMetadata(cwd, {
+              gitCommonDir,
+              gitDir,
+              indexPath: path.normalize(item.indexPath),
+              worktreeRoot,
+              prefix: "",
+              isAtRepositoryRoot,
+            });
+            return {
+              gitCommonDir,
+              worktreeRoot,
+              isAtRepositoryRoot,
+            } satisfies GitRepositoryPaths;
+          }
+        }
+      }
+    }
     const layout = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.resolveRepositoryPaths.layout",
       cwd,
@@ -3260,7 +3337,155 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         worktreeRoot: cachedMetadata.worktreeRoot,
         isAtRepositoryRoot: cachedMetadata.isAtRepositoryRoot,
       };
-    } else {
+    }
+
+    if (useNativeGitWorkspace) {
+      const physicalCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
+      const refsGenBeforeNative =
+        cachedMetadata !== null
+          ? currentListRefsGeneration(cachedMetadata.gitCommonDir)
+          : undefined;
+      const native = yield* repoStatusFastEffect(physicalCwd, {
+        includeDivergence,
+        includeUntracked: true,
+      });
+      if (native !== null) {
+        if (native.fallbackToGit) {
+          if (
+            !usedCachedMetadata &&
+            native.metadata !== null &&
+            native.metadata.worktreeRoot !== null &&
+            !native.metadata.isBare &&
+            native.fallbackReason !== "inside-git-dir" &&
+            native.fallbackReason !== "bare-repo" &&
+            native.fallbackReason !== "untrusted-repo"
+          ) {
+            const gitCommonDir = path.normalize(native.metadata.gitCommonDir);
+            const gitDir = path.normalize(native.metadata.gitDir);
+            const normalizedIndexPath = path.normalize(native.metadata.indexPath);
+            const worktreeRoot = path.normalize(native.metadata.worktreeRoot);
+            const isAtRepositoryRoot = native.metadata.isAtRepositoryRoot ?? undefined;
+            indexPath = normalizedIndexPath;
+            resolvedGitDirs = { gitCommonDir, gitDir };
+            repositoryPaths = { gitCommonDir, worktreeRoot, isAtRepositoryRoot };
+            discoveredAllFields = true;
+            yield* repoMetadataCache.setMetadata(cwd, {
+              gitCommonDir,
+              gitDir,
+              indexPath: normalizedIndexPath,
+              worktreeRoot,
+              prefix: "",
+              isAtRepositoryRoot,
+            });
+          }
+        } else if (!native.isRepo) {
+          if (!(yield* hasPotentialCorruptGitMarker(cwd))) {
+            if (usedCachedMetadata) {
+              repoMetadataCache.invalidate(cwd);
+              yield* Cache.invalidate(repositoryPathsCache, cacheKey);
+            }
+            return NON_REPOSITORY_STATUS_DETAILS;
+          }
+        } else if (native.indexLocked) {
+          return yield* new GitCommandError({
+            operation: "GitVcsDriver.statusDetails.indexPath",
+            command: "git",
+            cwd,
+            detail: "Git index is locked. Status will resume when the index lock is removed.",
+          });
+        } else {
+          let worktreeRoot = repositoryPaths?.worktreeRoot ?? null;
+          if (native.metadata !== null) {
+            const normalizedIndexPath = path.normalize(native.metadata.indexPath);
+            indexPath = normalizedIndexPath;
+            if (native.metadata.worktreeRoot !== null) {
+              const gitCommonDir = path.normalize(native.metadata.gitCommonDir);
+              const gitDir = path.normalize(native.metadata.gitDir);
+              worktreeRoot = path.normalize(native.metadata.worktreeRoot);
+              const isAtRepositoryRoot = native.metadata.isAtRepositoryRoot ?? undefined;
+              const refsGeneration = refsGenBeforeNative ?? currentListRefsGeneration(gitCommonDir);
+              if (!usedCachedMetadata) {
+                yield* repoMetadataCache.setMetadata(cwd, {
+                  gitCommonDir,
+                  gitDir,
+                  indexPath: normalizedIndexPath,
+                  worktreeRoot,
+                  prefix: "",
+                  isAtRepositoryRoot,
+                });
+              }
+              if (
+                currentListRefsGeneration(gitCommonDir) === refsGeneration &&
+                !(yield* Cache.has(repositoryPathsCache, cacheKey))
+              ) {
+                yield* Cache.set(repositoryPathsCache, cacheKey, {
+                  gitCommonDir,
+                  worktreeRoot,
+                  isAtRepositoryRoot,
+                });
+              }
+            }
+          }
+
+          const refName = native.branch;
+          const upstreamRef =
+            !native.upstreamRefExists && !native.isUnbornHead ? null : native.upstreamRef;
+          const defaultBranch = native.defaultBranch;
+          const isDefaultBranch =
+            refName !== null &&
+            (refName === defaultBranch ||
+              (defaultBranch === null && (refName === "main" || refName === "master")));
+          const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
+          const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
+          const [baseAheadCount, branchChanges] = yield* Effect.all(
+            [
+              refName !== null && (needsFallbackAhead || needsAheadOfDefault)
+                ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
+                : Effect.succeed(0),
+              options?.includeBranchChanges
+                ? readBranchChangeTotals(worktreeRoot ?? cwd, refName, {
+                    untrackedRoots: [...native.untrackedRoots],
+                    headOid: native.headOid,
+                    ...(indexPath ? { indexPath } : {}),
+                  }).pipe(Effect.orElseSucceed(() => undefined))
+                : Effect.undefined,
+            ],
+            { concurrency: "unbounded" },
+          );
+
+          const aheadCount = needsFallbackAhead
+            ? baseAheadCount
+            : includeDivergence
+              ? native.aheadCount
+              : 0;
+          const behindCount = needsFallbackAhead ? 0 : includeDivergence ? native.behindCount : 0;
+          const aheadOfDefaultCount = needsAheadOfDefault ? baseAheadCount : 0;
+          const files = [...native.files].toSorted((a, b) => a.path.localeCompare(b.path));
+
+          return {
+            isRepo: true,
+            hasOriginRemote: native.hasOriginRemote,
+            isDefaultBranch,
+            branch: refName,
+            upstreamRef,
+            hasWorkingTreeChanges: native.hasWorkingTreeChanges,
+            workingTree: {
+              ...(worktreeRoot ? { rootPath: worktreeRoot } : {}),
+              files,
+              insertions: native.insertions,
+              deletions: native.deletions,
+            },
+            ...(branchChanges ? { branchChanges } : {}),
+            hasUpstream: upstreamRef !== null,
+            aheadCount,
+            behindCount,
+            aheadOfDefaultCount,
+          };
+        }
+      }
+    }
+
+    if (!usedCachedMetadata && !discoveredAllFields) {
       const paths = yield* readPaths(
         "--path-format=absolute",
         "--git-dir",

@@ -3024,7 +3024,7 @@ export const makeVcsDriver = Effect.gen(function* () {
 });
 
 export const make = Effect.gen(function* () {
-  const git = yield* makeGitVcsDriverCore();
+  const git = yield* makeGitVcsDriverCore({ nativeGitWorkspace: true });
   return GitVcsDriver.of(git);
 });
 
