@@ -18,14 +18,19 @@ import {
 } from "@zerocode/contracts";
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
@@ -492,7 +497,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const entrypoint = h.path.resolve(process.argv[1]!);
         yield* Effect.scoped(
           Effect.gen(function* () {
-            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "zerocode-ag-environment-" });
+            const workspace = yield* h.fs.makeTempDirectoryScoped({
+              prefix: "zerocode-ag-environment-",
+            });
             const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
@@ -547,7 +554,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
         const error = yield* Effect.scoped(
           Effect.gen(function* () {
-            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "zerocode-ag-old-runtime-" });
+            const workspace = yield* h.fs.makeTempDirectoryScoped({
+              prefix: "zerocode-ag-old-runtime-",
+            });
             const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
@@ -737,7 +746,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         };
         const nativeSessionId = yield* Effect.scoped(
           Effect.gen(function* () {
-            const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "zerocode-ag-thought-" });
+            const workspace = yield* h.fs.makeTempDirectoryScoped({
+              prefix: "zerocode-ag-thought-",
+            });
             const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
               runtimeMode: "approval-required",
               interactionMode: "default",
@@ -860,5 +871,387 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(levelOf(yield* h.instance.snapshot.getSnapshot, "gemini-test-low")).toBe("high");
         yield* h.assertClosed;
       }),
+  );
+});
+
+const usageLayerDeps = ServerConfig.layerTest(process.cwd(), {
+  prefix: "zerocode-antigravity-driver-usage-",
+}).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(ServerSettings.layerTest({ backgroundActivity: { profile: "performance" } })),
+  Layer.provideMerge(
+    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+      shouldRunScopeWork: () => Effect.succeed(true),
+    }),
+  ),
+  Layer.provideMerge(
+    Layer.succeed(
+      ProviderEventLoggers.ProviderEventLoggers,
+      ProviderEventLoggers.NoOpProviderEventLoggers,
+    ),
+  ),
+  Layer.provideMerge(ModelManifest.layerTest),
+  Layer.provideMerge(IdAllocator.layer),
+  Layer.provideMerge(McpProviderSessions.layer),
+);
+const usageLayerTest = ProviderHostLive.layer.pipe(
+  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(usageLayerDeps),
+);
+
+it.layer(usageLayerTest)("AntigravityDriver usage limits", (it) => {
+  const makeUsagePayload = (remainingFraction: number) =>
+    JSON.stringify({
+      conversation_id: "",
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  id: "gemini-weekly",
+                  window: "weekly",
+                  remaining_fraction: remainingFraction,
+                  reset_time: "2026-12-03T11:11:37Z",
+                },
+                {
+                  id: "gemini-5h",
+                  window: "5h",
+                  remaining_fraction: remainingFraction,
+                  reset_time: "2026-11-29T18:17:47Z",
+                },
+              ],
+            },
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                {
+                  id: "3p-weekly",
+                  window: "weekly",
+                  remaining_fraction: 0,
+                  reset_time: "2026-12-02T22:32:20Z",
+                },
+                {
+                  id: "3p-5h",
+                  window: "5h",
+                  disabled: true,
+                  remaining_fraction: 1,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+
+  const makeUsageDriver = Effect.fn("AntigravityDriverTest.makeUsageDriver")(function* (options: {
+    readonly writeToken: boolean;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const instanceId = ProviderInstanceId.make(
+      `antigravity-usage-${options.writeToken ? "signed-in" : "signed-out"}`,
+    );
+    const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
+    if (options.writeToken) {
+      const acpDir = path.join(directories.profile, "antigravity-acp");
+      yield* fs.makeDirectory(acpDir, { recursive: true });
+      yield* fs.writeFileString(path.join(acpDir, "antigravity-oauth-token"), "oauth-token-body");
+    }
+
+    const spawnsRef = yield* Ref.make(0);
+    const resolvesRef = yield* Ref.make(0);
+    const acquisitionsRef = yield* Ref.make(0);
+    const fractions = [0.9, 0.4, 0.2, 0.1, 0.05];
+
+    const installationLayer = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+      managedDirectory: config.stateDir,
+      resolve: () =>
+        Ref.update(resolvesRef, (count) => count + 1).pipe(
+          Effect.as({
+            executablePath: "/mock/agy",
+            source: "managed" as const,
+            version: "1.5.20",
+            managedVersionDirectory: config.stateDir,
+          }),
+        ),
+      acquire: () =>
+        Ref.update(acquisitionsRef, (count) => count + 1).pipe(
+          Effect.as({
+            executablePath: "/mock/agy",
+            source: "managed" as const,
+            version: "1.5.20",
+            managedVersionDirectory: config.stateDir,
+          }),
+        ),
+    });
+
+    const mockSpawner = ChildProcessSpawner.make(() =>
+      Effect.gen(function* () {
+        const index = yield* Ref.getAndUpdate(spawnsRef, (count) => count + 1);
+        const fraction = fractions[index] ?? fractions.at(-1)!;
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(100 + index),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.encodeText(Stream.make(makeUsagePayload(fraction))),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }),
+    );
+
+    const instance = yield* AntigravityDriver.create({
+      instanceId,
+      displayName: "Antigravity Usage",
+      enabled: true,
+      config: AntigravityDriver.defaultConfig(),
+      environment: [],
+    }).pipe(
+      Effect.provide(installationLayer),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, mockSpawner),
+    );
+
+    return { instance, spawnsRef, resolvesRef, acquisitionsRef };
+  });
+
+  it.effect("does not spawn agy during periodic health checks or refresh when signed out", () =>
+    Effect.gen(function* () {
+      const { instance, spawnsRef, resolvesRef, acquisitionsRef } = yield* makeUsageDriver({
+        writeToken: false,
+      });
+      const stepMinute = Effect.gen(function* () {
+        const nextCheck = yield* instance.snapshot.streamChanges.pipe(
+          Stream.take(1),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("1 minute");
+        yield* Fiber.join(nextCheck);
+        yield* Effect.yieldNow;
+      });
+
+      const initialReady = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => snapshot.installed),
+        Stream.take(1),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* Effect.yieldNow;
+      yield* Fiber.join(initialReady);
+      yield* Effect.yieldNow;
+
+      yield* stepMinute;
+      yield* stepMinute;
+      yield* stepMinute;
+      const refreshed = yield* instance.snapshot.refresh;
+
+      expect(refreshed.usageLimits).toBeUndefined();
+      expect(yield* Ref.get(resolvesRef)).toBe(5);
+      expect(yield* Ref.get(spawnsRef)).toBe(0);
+      expect(yield* Ref.get(acquisitionsRef)).toBe(0);
+    }),
+  );
+
+  it.effect(
+    "caches /usage for 5 minutes across 1-minute health checks and invalidates on explicit refresh",
+    () =>
+      Effect.gen(function* () {
+        const { instance, spawnsRef, resolvesRef, acquisitionsRef } = yield* makeUsageDriver({
+          writeToken: true,
+        });
+        const stepMinute = Effect.gen(function* () {
+          const nextCheck = yield* instance.snapshot.streamChanges.pipe(
+            Stream.take(1),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("1 minute");
+          const result = yield* Fiber.join(nextCheck);
+          yield* Effect.yieldNow;
+          return result;
+        });
+
+        const waitForGeminiPercent = (expected: number) =>
+          Effect.gen(function* () {
+            const fiber = yield* instance.snapshot.streamChanges.pipe(
+              Stream.filter((snapshot) => {
+                const value = snapshot.usageLimits?.windows.find(
+                  (w) => w.id === "gemini-5h",
+                )?.usedPercent;
+                return value !== undefined && Math.abs(value - expected) < 0.001;
+              }),
+              Stream.take(1),
+              Stream.runHead,
+              Effect.forkChild,
+            );
+            yield* Effect.yieldNow;
+            return fiber;
+          });
+
+        const initialLimits = yield* waitForGeminiPercent(10);
+        const first = yield* Fiber.join(initialLimits);
+        yield* Effect.yieldNow;
+        expect(first._tag).toBe("Some");
+        if (first._tag === "Some") {
+          expect(first.value.usageLimits?.windows.find((w) => w.id === "3p-5h")?.usedPercent).toBe(
+            100,
+          );
+          expect(first.value.usageLimits?.credentialFingerprint).toMatch(/^[a-f0-9]{64}$/);
+        }
+        expect(yield* Ref.get(spawnsRef)).toBe(1);
+        expect(yield* Ref.get(acquisitionsRef)).toBe(1);
+
+        // Four consecutive 1-minute health checks run probe but hit the 5-minute TTL cache with zero spawns.
+        for (let minute = 0; minute < 4; minute += 1) {
+          yield* stepMinute;
+        }
+        expect(yield* Ref.get(resolvesRef)).toBe(5);
+        expect(yield* Ref.get(spawnsRef)).toBe(1);
+
+        // At 5 minutes the TTL expires and the next automatic check refreshes once.
+        const atFiveMinutes = yield* waitForGeminiPercent(60);
+        yield* TestClock.adjust("1 minute");
+        yield* Fiber.join(atFiveMinutes);
+        yield* Effect.yieldNow;
+        expect(yield* Ref.get(resolvesRef)).toBe(6);
+        expect(yield* Ref.get(spawnsRef)).toBe(2);
+        expect(
+          (yield* instance.snapshot.getSnapshot).usageLimits?.windows.find(
+            (w) => w.id === "gemini-5h",
+          )?.usedPercent,
+        ).toBeCloseTo(60, 6);
+
+        // User-triggered snapshot.refresh invalidates the cache immediately inside the TTL window.
+        const manualRefresh = yield* instance.snapshot.refresh;
+        expect(yield* Ref.get(spawnsRef)).toBe(3);
+        expect(
+          manualRefresh.usageLimits?.windows.find((w) => w.id === "gemini-5h")?.usedPercent,
+        ).toBeCloseTo(80, 6);
+
+        // refreshUsage also invalidates the cache immediately.
+        yield* instance.snapshot.refreshUsage!;
+        expect(yield* Ref.get(spawnsRef)).toBe(4);
+        expect(
+          (yield* instance.snapshot.getSnapshot).usageLimits?.windows.find(
+            (w) => w.id === "gemini-5h",
+          )?.usedPercent,
+        ).toBeCloseTo(90, 6);
+
+        // invalidateCaches clears the cache so the next check fetches fresh data.
+        const afterInvalidate = yield* waitForGeminiPercent(95);
+        yield* instance.invalidateCaches!;
+        yield* TestClock.adjust("1 minute");
+        yield* Fiber.join(afterInvalidate);
+        expect(yield* Ref.get(spawnsRef)).toBe(5);
+        expect(
+          (yield* instance.snapshot.getSnapshot).usageLimits?.windows.find(
+            (w) => w.id === "gemini-5h",
+          )?.usedPercent,
+        ).toBeCloseTo(95, 6);
+      }),
+  );
+
+  it.effect("coalesces concurrent usage limit probes into a single spawn", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const instanceId = ProviderInstanceId.make("antigravity-usage-coalesce");
+      const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
+      const acpDir = path.join(directories.profile, "antigravity-acp");
+      yield* fs.makeDirectory(acpDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(acpDir, "antigravity-oauth-token"),
+        "oauth-token-coalesce",
+      );
+
+      const probeStarted = yield* Deferred.make<void>();
+      const releaseProbe = yield* Deferred.make<void>();
+      const spawnsRef = yield* Ref.make(0);
+
+      const installationLayer = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+        managedDirectory: config.stateDir,
+        resolve: () =>
+          Effect.succeed({
+            executablePath: "/mock/agy",
+            source: "managed",
+            version: "1.5.20",
+            managedVersionDirectory: config.stateDir,
+          }),
+        acquire: () =>
+          Effect.succeed({
+            executablePath: "/mock/agy",
+            source: "managed",
+            version: "1.5.20",
+            managedVersionDirectory: config.stateDir,
+          }),
+      });
+
+      const mockSpawner = ChildProcessSpawner.make(() =>
+        Effect.gen(function* () {
+          yield* Ref.update(spawnsRef, (count) => count + 1);
+          yield* Deferred.succeed(probeStarted, undefined).pipe(Effect.ignore);
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(200),
+            exitCode: Deferred.await(releaseProbe).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.encodeText(Stream.make(makeUsagePayload(0.75))),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        }),
+      );
+
+      const instance = yield* AntigravityDriver.create({
+        instanceId,
+        displayName: "Antigravity Coalesce",
+        enabled: true,
+        config: AntigravityDriver.defaultConfig(),
+        environment: [],
+      }).pipe(
+        Effect.provide(installationLayer),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, mockSpawner),
+      );
+
+      // Startup probe has started and is blocked on releaseProbe; a concurrent periodic check
+      // waits and reuses the 5-minute TTL cache once the in-flight probe completes.
+      yield* Deferred.await(probeStarted);
+      const publishedLimits = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
+        Stream.take(1),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      const concurrentCheck = yield* Effect.forkChild(TestClock.adjust("1 minute"));
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(releaseProbe, undefined);
+      yield* Fiber.join(concurrentCheck);
+      const published = yield* Fiber.join(publishedLimits);
+
+      expect(yield* Ref.get(spawnsRef)).toBe(1);
+      expect(published._tag).toBe("Some");
+      if (published._tag === "Some") {
+        expect(
+          published.value.usageLimits?.windows.find((w) => w.id === "gemini-5h")?.usedPercent,
+        ).toBeCloseTo(25, 6);
+      }
+    }),
   );
 });

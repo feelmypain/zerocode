@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderSetupError,
   RuntimeMode,
+  type ServerProviderUsageLimits,
   settingsSecretLiteral,
 } from "@zerocode/contracts";
 import { writeFileStringAtomically } from "@zerocode/shared/atomicWrite";
@@ -13,23 +14,29 @@ import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
 } from "@zerocode/shared/nodeRuntime";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@zerocode/provider-core/server/ProviderHost";
+import { makeUnavailableUsageLimits } from "@zerocode/provider-core/server/usageLimits";
 import {
   isAntigravityTextGenerationAvailable,
   makeAntigravityTextGeneration,
@@ -38,6 +45,7 @@ import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import { probeAntigravityUsageLimits } from "../antigravityUsageLimits.ts";
 import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
@@ -97,6 +105,7 @@ const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
 const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
+const USAGE_PROBE_TTL_MS = Duration.toMillis(Duration.minutes(5));
 
 // Keep upstream diagnostics in cause; only recognized, fixed text reaches clients.
 function refreshFailureDetail(cause: unknown) {
@@ -570,10 +579,72 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    const usageCacheRef = yield* Ref.make<{
+      readonly generation: number;
+      readonly entry:
+        | { readonly limits: ServerProviderUsageLimits; readonly expiresAtMillis: number }
+        | undefined;
+    }>({ generation: 0, entry: undefined });
+    const usageProbeSemaphore = yield* Semaphore.make(1);
+
+    const invalidateUsageCache = Ref.update(usageCacheRef, (state) => ({
+      generation: state.generation + 1,
+      entry: undefined,
+    }));
+
+    const checkUsageLimits = Effect.gen(function* () {
+      if (!settings.enabled) {
+        const checkedAt = DateTime.formatIso(yield* DateTime.now);
+        return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+      }
+      const now = yield* Clock.currentTimeMillis;
+      const cached = yield* Ref.get(usageCacheRef);
+      if (cached.entry !== undefined && now < cached.entry.expiresAtMillis) {
+        return cached.entry.limits;
+      }
+      return yield* usageProbeSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const currentNow = yield* Clock.currentTimeMillis;
+          const before = yield* Ref.get(usageCacheRef);
+          if (before.entry !== undefined && currentNow < before.entry.expiresAtMillis) {
+            return before.entry.limits;
+          }
+          const limits = yield* probeAntigravityUsageLimits({
+            profileDirectory,
+            resolveExecutable: installation
+              .acquire(settings.binaryPath, processEnvironment)
+              .pipe(Effect.orElseSucceed(() => undefined)),
+            baseEnv: processEnvironment,
+            authMethod: auth.authMethod,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(Digest.Digest, digest),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+          // Skip caching missing-token checks so sign-in updates immediately without waiting for TTL.
+          if (limits.unavailable?.reason !== "unsupported") {
+            const completedAt = yield* Clock.currentTimeMillis;
+            yield* Ref.update(usageCacheRef, (state) =>
+              state.generation === before.generation
+                ? {
+                    generation: state.generation,
+                    entry: { limits, expiresAtMillis: completedAt + USAGE_PROBE_TTL_MS },
+                  }
+                : state,
+            );
+          }
+          return limits;
+        }),
+      );
+    });
+
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
       probe,
+      checkUsageLimits,
+      invalidateUsageCache,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
@@ -731,6 +802,7 @@ export const AntigravityDriver: ProviderDriver<
       accentColor,
       enabled,
       snapshot: provider.snapshot,
+      invalidateCaches: invalidateUsageCache,
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
