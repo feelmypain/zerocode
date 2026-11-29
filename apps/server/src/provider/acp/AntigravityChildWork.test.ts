@@ -1215,7 +1215,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
               kind: "tool",
               key: `${childId}:step:1:tool:0`,
               toolName: "read_file",
-              title: "read_file",
+              title: "Read README.md",
               input: { Path: "/repo/README.md" },
               output: "README contents",
               status: "completed",
@@ -1225,7 +1225,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
               kind: "tool",
               key: `${childId}:step:1:tool:1`,
               toolName: "run_command",
-              title: "run_command",
+              title: "Run pnpm lint",
               input: { CommandLine: "pnpm lint" },
               output: null,
               status: "running",
@@ -1234,7 +1234,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           ],
         });
 
-        // Second tool fails, plus an unpaired GENERIC step and final PLANNER_RESPONSE DONE.
+        // Second tool fails, plus an unpaired GENERIC step (must never become an assistant bubble) and final PLANNER_RESPONSE DONE.
         yield* writeFile(
           [childId, ".system_generated", "logs", "transcript.jsonl"],
           [
@@ -1312,7 +1312,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
               kind: "tool",
               key: `${childId}:step:1:tool:0`,
               toolName: "read_file",
-              title: "read_file",
+              title: "Read README.md",
               input: { Path: "/repo/README.md" },
               output: "README contents",
               status: "completed",
@@ -1322,18 +1322,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
               kind: "tool",
               key: `${childId}:step:1:tool:1`,
               toolName: "run_command",
-              title: "run_command",
+              title: "Run pnpm lint",
               input: { CommandLine: "pnpm lint" },
               output: "lint failed",
               status: "failed",
               createdAt: "2026-11-29T01:00:02Z",
-            },
-            {
-              kind: "assistant",
-              key: `${childId}:step:4:generic`,
-              text: "stray generic output",
-              status: "completed",
-              createdAt: "2026-11-29T01:00:03Z",
             },
             {
               kind: "assistant",
@@ -1361,6 +1354,283 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(withReport.snapshots.get("call_snap")?.result).toBe(
           "Final inbox report: README audited, lint failed.",
         );
+      }),
+  );
+
+  it.effect(
+    "preserves full multi-turn history past 256 KiB, formats tool titles, strips duplicated timestamps, and never turns orphaned GENERIC steps into assistant replies",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-agy-large-snap-" });
+        const writeFile = (segments: ReadonlyArray<string>, content: string) => {
+          const target = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(target), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(target, content)));
+        };
+        const childId = "10000000-0000-4000-8000-000000000020";
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${childId}.json`],
+          JSON.stringify({ conversationId: childId, state: "SUBAGENT_STATE_ALIVE" }),
+        );
+        yield* writeFile(
+          [childId, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            content: "Refactor large module",
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: "call_large", name: "invoke_subagent" },
+              },
+            },
+          }),
+        );
+
+        const duplicatedHeader =
+          "Created At: 2026-11-29T14:58:46+01:00\nCompleted At: 2026-11-29T14:58:47+01:00\n" +
+          "Created At: 2026-11-29T14:58:46+01:00\nCompleted At: 2026-11-29T14:58:47+01:00\n";
+        const longCommand =
+          "pnpm --filter @zerocode/server test run apps/server/src/provider/acp/AntigravityChildWork.test.ts --reporter=verbose";
+
+        // Exceed 256 KiB across 6 parallel read_file GENERIC results (~360 KiB) before turn 2.
+        const lines: Array<Record<string, unknown>> = [
+          {
+            step_index: 0,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content: `<SYSTEM_MESSAGE>${"p".repeat(5_000)}</SYSTEM_MESSAGE>`,
+          },
+          {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            model: "gemini-3-pro",
+            created_at: "2026-11-29T01:00:00Z",
+            tool_calls: Array.from({ length: 6 }, (_, index) => ({
+              name: "read_file",
+              args: { Path: JSON.stringify(`C:\\repo\\src\\file-${index}.ts`) },
+            })),
+          },
+          ...Array.from({ length: 6 }, (_, index) => ({
+            step_index: 2 + index,
+            type: "GENERIC",
+            status: "DONE",
+            created_at: `2026-11-29T01:00:0${index + 1}Z`,
+            content: `${duplicatedHeader}Showing lines 1-800 of 800\nfile-${index}:${"a".repeat(60_000)}`,
+          })),
+          {
+            step_index: 8,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-29T01:01:00Z",
+            tool_calls: [
+              { name: "edit_file", args: { Path: '"/repo/src/index.ts"' } },
+              { name: "write_file", args: { Path: '"C:/repo/src/helper.ts"' } },
+              {
+                name: "run_command",
+                args: { CommandLine: '"pnpm test"', toolSummary: '"Unit test execution"' },
+              },
+              { name: "run_command", args: { CommandLine: JSON.stringify(longCommand) } },
+              { name: "send_message", args: { Recipient: '"parent"', Message: '"All set"' } },
+              { name: "grep_search", args: { Query: '"needle"' } },
+            ],
+          },
+          {
+            step_index: 9,
+            type: "GENERIC",
+            status: "DONE",
+            content: `${duplicatedHeader}Edited index.ts`,
+            created_at: "2026-11-29T01:01:01Z",
+          },
+          {
+            step_index: 10,
+            type: "GENERIC",
+            status: "DONE",
+            content:
+              "Created At: 2026-11-29T15:01:02+01:00\nCompleted At: 2026-11-29T15:01:02+01:00\nWrote helper.ts",
+            created_at: "2026-11-29T01:01:02Z",
+          },
+          {
+            step_index: 11,
+            type: "GENERIC",
+            status: "DONE",
+            content: `${duplicatedHeader}Command exited with code 0.`,
+            created_at: "2026-11-29T01:01:03Z",
+          },
+          {
+            step_index: 12,
+            type: "GENERIC",
+            status: "DONE",
+            content: `${duplicatedHeader}All tests passed.`,
+            created_at: "2026-11-29T01:01:04Z",
+          },
+          {
+            step_index: 13,
+            type: "GENERIC",
+            status: "DONE",
+            content: `${duplicatedHeader}Message delivered.`,
+            created_at: "2026-11-29T01:01:05Z",
+          },
+          {
+            step_index: 14,
+            type: "GENERIC",
+            status: "DONE",
+            content: `${duplicatedHeader}index.ts:1: needle`,
+            created_at: "2026-11-29T01:01:06Z",
+          },
+          {
+            step_index: 15,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            model: "gemini-3-pro",
+            content: "Refactor finished.",
+            created_at: "2026-11-29T01:01:07Z",
+          },
+        ];
+        const rawTranscript = lines.map((line) => JSON.stringify(line)).join("\n") + "\n";
+        expect(Buffer.byteLength(rawTranscript)).toBeGreaterThan(360 * 1024);
+        yield* writeFile([childId, ".system_generated", "logs", "transcript.jsonl"], rawTranscript);
+
+        const statuses = yield* readAntigravityDetachedSubagentStatuses({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_large"],
+        });
+        expect(statuses.running).toEqual([]);
+        expect(statuses.settled.get("call_large")).toBe("completed");
+        const snap = statuses.snapshots.get("call_large");
+        expect(snap?.model).toBe("gemini-3-pro");
+        expect(snap?.result).toBe("Refactor finished.");
+
+        const tools = snap?.items.filter((item) => item.kind === "tool") ?? [];
+        const assistants = snap?.items.filter((item) => item.kind === "assistant") ?? [];
+        expect(assistants).toEqual([
+          {
+            kind: "assistant",
+            key: `${childId}:step:15:assistant`,
+            text: "Refactor finished.",
+            status: "completed",
+            createdAt: "2026-11-29T01:01:07Z",
+          },
+        ]);
+        expect(tools.map((tool) => [tool.toolName, tool.title])).toEqual([
+          ["read_file", "Read file-0.ts"],
+          ["read_file", "Read file-1.ts"],
+          ["read_file", "Read file-2.ts"],
+          ["read_file", "Read file-3.ts"],
+          ["read_file", "Read file-4.ts"],
+          ["read_file", "Read file-5.ts"],
+          ["edit_file", "Edit index.ts"],
+          ["write_file", "Write helper.ts"],
+          ["run_command", "Unit test execution"],
+          ["run_command", `Run ${longCommand.slice(0, 80)}…`],
+          ["send_message", "Send message"],
+          ["grep_search", "grep_search"],
+        ]);
+        expect(typeof tools[0]?.output).toBe("string");
+        expect(String(tools[0]?.output).startsWith("Showing lines 1-800 of 800\nfile-0:")).toBe(
+          true,
+        );
+        expect(String(tools[0]?.output)).not.toContain("Created At:");
+        expect(String(tools[0]?.output).length).toBe(4_001);
+        expect(tools[6]?.output).toBe("Edited index.ts");
+        expect(tools[7]?.output).toBe("Wrote helper.ts");
+        expect(tools[8]?.output).toBe("Command exited with code 0.");
+        expect(tools[11]?.output).toBe("index.ts:1: needle");
+
+        // Even past the 8 MiB scan bound where the tail lands directly on orphaned GENERIC lines,
+        // no GENERIC tool output may leak as an assistant bubble.
+        const largeChunk = JSON.stringify({
+          step_index: 1,
+          type: "GENERIC",
+          status: "DONE",
+          content: `${duplicatedHeader}${"z".repeat(128 * 1024)}`,
+        });
+        const overScanTranscript =
+          `${Array.from({ length: 70 }, () => largeChunk).join("\n")}\n` +
+          `${JSON.stringify({
+            step_index: 71,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            model: "gemini-3-flash",
+            content: "Final reply after 8 MiB.",
+            created_at: "2026-11-29T01:02:00Z",
+          })}\n`;
+        expect(Buffer.byteLength(overScanTranscript)).toBeGreaterThan(8 * 1024 * 1024);
+        yield* writeFile(
+          [childId, ".system_generated", "logs", "transcript.jsonl"],
+          overScanTranscript,
+        );
+
+        const overScan = yield* readAntigravityDetachedSubagentStatuses({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_large"],
+        });
+        expect(overScan.snapshots.get("call_large")).toEqual({
+          model: "gemini-3-flash",
+          result: "Final reply after 8 MiB.",
+          items: [
+            {
+              kind: "assistant",
+              key: `${childId}:step:71:assistant`,
+              text: "Final reply after 8 MiB.",
+              status: "completed",
+              createdAt: "2026-11-29T01:02:00Z",
+            },
+          ],
+        });
+      }),
+  );
+
+  it.effect(
+    "skips leading orphaned GENERIC steps when readAntigravityChildWork truncates a large transcript",
+    () =>
+      Effect.gen(function* () {
+        const orphanGeneric = (stepIndex: number) =>
+          JSON.stringify({
+            step_index: stepIndex,
+            type: "GENERIC",
+            status: "DONE",
+            content: `orphan-${stepIndex}:${"x".repeat(16_000)}`,
+          });
+        const prefix = Array.from({ length: 20 }, (_, index) => orphanGeneric(index + 1)).join(
+          "\n",
+        );
+        const planner = JSON.stringify({
+          step_index: 21,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          tool_calls: [{ name: "read_file", args: { Path: '"/project/README.md"' } }],
+        });
+        const pairedGeneric = JSON.stringify({
+          step_index: 22,
+          type: "GENERIC",
+          status: "DONE",
+          content: "paired result",
+        });
+
+        const { profile } = yield* makeProfile({
+          steps: autoApproved,
+          transcript: `${prefix}\n${planner}\n${pairedGeneric}\n`,
+        });
+        const [child] = yield* read(profile, `${ROOT}:1`);
+        expect(child?.truncated).toBe(true);
+        expect(child?.steps?.map((step) => [step.index, step.type])).toEqual([
+          [21, "PLANNER_RESPONSE"],
+          [22, "GENERIC"],
+        ]);
+
+        const onlyGenerics = yield* makeProfile({
+          steps: autoApproved,
+          transcript: `${prefix}\n`,
+        });
+        const [orphansOnly] = yield* read(onlyGenerics.profile, `${ROOT}:1`);
+        expect(orphansOnly?.truncated).toBe(true);
+        expect(orphansOnly?.steps).toEqual([]);
       }),
   );
 });

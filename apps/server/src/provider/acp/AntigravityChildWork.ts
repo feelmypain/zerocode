@@ -33,8 +33,11 @@ const MAX_SCAN_BYTES = 8 * 1024 * 1024;
 const MAX_CHILDREN = 16;
 const TRANSCRIPT_BYTE_CAP = 256 * 1024;
 const BATCH_TRANSCRIPT_BYTES = 512 * 1024;
+const TRANSCRIPT_READ_CHUNK_BYTES = 64 * 1024;
+const MAX_TRANSCRIPT_LINE_BYTES = 2 * 1024 * 1024;
 const STEP_TEXT_CAP = 4_000;
 const TOOL_INPUT_CAP = 1_000;
+const RUN_COMMAND_TITLE_CAP = 80;
 const MAX_MESSAGE_FILES = 1024;
 const MAX_DETACHED_CHILDREN = 512;
 
@@ -383,45 +386,100 @@ const toolArguments = (args: unknown) =>
       )
     : (args ?? {});
 
+// Copy truncated text so V8 releases the original large line string.
+function copyDetachedText(text: string): string {
+  return Buffer.from(text, "utf16le").toString("utf16le");
+}
+
 const capText = (value: string, limit: number) =>
-  value.length <= limit ? value : `${value.slice(0, limit)}…`;
+  value.length <= limit ? value : copyDetachedText(`${value.slice(0, limit)}…`);
 
 const nonEmptyTrimmed = (value: string | undefined): string | undefined =>
   value !== undefined && value.trim().length > 0 ? value : undefined;
+
+const ANTIGRAVITY_TOOL_TIMESTAMP_PREFIX =
+  /^(?:Created At: [^\r\n]*\r?\nCompleted At: [^\r\n]*(?:\r?\n|$))+/u;
+
+function stripAntigravityToolOutputTimestamps(text: string): string {
+  return text.replace(ANTIGRAVITY_TOOL_TIMESTAMP_PREFIX, "");
+}
+
+function compactDetachedTranscriptLine(parsed: ParsedTranscriptLine): ParsedTranscriptLine {
+  if (parsed.type === "SYSTEM_MESSAGE") {
+    return {
+      step_index: parsed.step_index,
+      type: parsed.type,
+      ...(parsed.status !== undefined ? { status: parsed.status } : {}),
+      ...(parsed.model !== undefined ? { model: parsed.model } : {}),
+      ...(parsed.created_at !== undefined ? { created_at: parsed.created_at } : {}),
+    };
+  }
+  const rawContent =
+    parsed.type === "GENERIC" && parsed.content !== undefined
+      ? stripAntigravityToolOutputTimestamps(parsed.content)
+      : parsed.content;
+  const content = rawContent !== undefined ? capText(rawContent, STEP_TEXT_CAP) : undefined;
+  const error = parsed.error !== undefined ? capText(parsed.error, STEP_TEXT_CAP) : undefined;
+  const thinking =
+    parsed.type === "GENERIC" || parsed.thinking === undefined
+      ? undefined
+      : capText(parsed.thinking, STEP_TEXT_CAP);
+  return {
+    step_index: parsed.step_index,
+    type: parsed.type,
+    ...(parsed.status !== undefined ? { status: parsed.status } : {}),
+    ...(content !== undefined ? { content } : {}),
+    ...(error !== undefined ? { error } : {}),
+    ...(thinking !== undefined ? { thinking } : {}),
+    ...(parsed.model !== undefined ? { model: parsed.model } : {}),
+    ...(parsed.created_at !== undefined ? { created_at: parsed.created_at } : {}),
+    ...(parsed.tool_calls !== undefined ? { tool_calls: parsed.tool_calls } : {}),
+  };
+}
 
 /** Skips the runtime's opening envelope around the launch prompt the view already shows. */
 function transcriptSteps(
   lines: ReadonlyArray<ParsedTranscriptLine>,
   prompt: string,
+  truncated = false,
 ): ReadonlyArray<OrchestrationV2NativeChildStep> {
   const launchPrompt = prompt.trim();
-  return lines.flatMap((step) =>
-    step.step_index === 0 &&
-    step.type === "SYSTEM_MESSAGE" &&
-    launchPrompt !== "" &&
-    step.content?.includes(launchPrompt) === true
-      ? []
-      : [
-          {
-            index: step.step_index,
-            type: step.type,
-            status: step.status ?? null,
-            text:
-              step.content !== undefined || step.error !== undefined
-                ? capText(step.content ?? step.error ?? "", STEP_TEXT_CAP)
-                : null,
-            thinking:
-              nonEmptyTrimmed(step.thinking) !== undefined
-                ? capText(step.thinking!, STEP_TEXT_CAP)
-                : null,
-            createdAt: step.created_at ?? null,
-            toolCalls: (step.tool_calls ?? []).map((call) => ({
-              name: call.name,
-              input: capText(JSON.stringify(toolArguments(call.args)), TOOL_INPUT_CAP),
-            })),
-          },
-        ],
-  );
+  let seenPlanner = false;
+  return lines.flatMap((step) => {
+    if (step.type === "PLANNER_RESPONSE") {
+      seenPlanner = true;
+    } else if (truncated && !seenPlanner && step.type === "GENERIC") {
+      return [];
+    }
+    if (
+      step.step_index === 0 &&
+      step.type === "SYSTEM_MESSAGE" &&
+      launchPrompt !== "" &&
+      step.content?.includes(launchPrompt) === true
+    ) {
+      return [];
+    }
+    return [
+      {
+        index: step.step_index,
+        type: step.type,
+        status: step.status ?? null,
+        text:
+          step.content !== undefined || step.error !== undefined
+            ? capText(step.content ?? step.error ?? "", STEP_TEXT_CAP)
+            : null,
+        thinking:
+          nonEmptyTrimmed(step.thinking) !== undefined
+            ? capText(step.thinking!, STEP_TEXT_CAP)
+            : null,
+        createdAt: step.created_at ?? null,
+        toolCalls: (step.tool_calls ?? []).map((call) => ({
+          name: call.name,
+          input: capText(JSON.stringify(toolArguments(call.args)), TOOL_INPUT_CAP),
+        })),
+      },
+    ];
+  });
 }
 
 async function openManagedTranscript(profileRoot: string, conversationId: string, logUri?: string) {
@@ -458,12 +516,13 @@ async function openManagedTranscript(profileRoot: string, conversationId: string
   }
 }
 
-/** Reads and decodes the bounded tail of a child's unlinked transcript file. */
+/** Reads and decodes the bounded tail of a child's unlinked transcript file, line by line. */
 async function readChildTranscriptTail(
   profileRoot: string,
   conversationId: string,
   byteCap: number,
   logUri?: string,
+  options?: { readonly compact?: boolean },
 ): Promise<
   | {
       readonly lines: ReadonlyArray<ParsedTranscriptLine>;
@@ -475,42 +534,119 @@ async function readChildTranscriptTail(
 > {
   const opened = await openManagedTranscript(profileRoot, conversationId, logUri);
   if (opened === undefined) return undefined;
+  const compact = options?.compact === true;
   try {
     const tailStart = Math.max(0, opened.size - byteCap);
     // One extra byte tells whether the retained tail starts on a line boundary.
     const readStart = Math.max(0, tailStart - 1);
-    const buffer = Buffer.alloc(opened.size - readStart);
-    const { bytesRead } = await opened.handle.read(buffer, 0, buffer.length, readStart);
-    const bytes = buffer.subarray(0, bytesRead);
-    let lineStart = 0;
-    if (tailStart > 0) {
-      const newline = bytes.indexOf(0x0a);
-      if (newline === -1) {
-        return { lines: [], lastStep: undefined, truncated: true, model: null };
-      }
-      lineStart = newline + 1;
-    }
-    const contents = bytes.toString("utf8", lineStart);
-    const trimmedEnd = contents.replace(/(?:\r?\n)+$/u, "");
-    if (trimmedEnd.length === 0) {
+    const totalToRead = opened.size - readStart;
+    if (totalToRead === 0) {
       return { lines: [], lastStep: undefined, truncated: tailStart > 0, model: null };
     }
-    const rawLines = trimmedEnd.split(/\r?\n/u);
+
     const lines: Array<ParsedTranscriptLine> = [];
     let model: string | null = null;
     let lastStep: ParsedTranscriptLine | undefined;
-    for (let index = 0; index < rawLines.length; index += 1) {
-      const parsed = Option.getOrUndefined(decodeTranscriptLine(rawLines[index]!));
-      if (index === rawLines.length - 1) {
-        lastStep = parsed;
+
+    const processLine = (rawLine: string) => {
+      if (rawLine.length === 0) return;
+      const decoded = Option.getOrUndefined(decodeTranscriptLine(rawLine));
+      if (decoded === undefined) {
+        lastStep = undefined;
+        return;
       }
-      if (parsed === undefined) continue;
-      lines.push(parsed);
-      const trimmedModel = parsed.model?.trim();
+      const trimmedModel = decoded.model?.trim();
       if (trimmedModel !== undefined && trimmedModel.length > 0) {
         model = trimmedModel;
       }
+      const stored = compact ? compactDetachedTranscriptLine(decoded) : decoded;
+      lastStep = stored;
+      lines.push(stored);
+    };
+
+    const chunkBuffer = Buffer.allocUnsafe(Math.min(TRANSCRIPT_READ_CHUNK_BYTES, totalToRead));
+    let position = readStart;
+    let remaining = totalToRead;
+    let skippingPartialFirstLine = tailStart > 0;
+    let pendingChunks: Array<Buffer> = [];
+    let pendingBytes = 0;
+    let pendingOversized = false;
+
+    const flushLineBytes = (segment: Buffer) => {
+      if (pendingOversized) {
+        lastStep = undefined;
+        pendingChunks = [];
+        pendingBytes = 0;
+        pendingOversized = false;
+        return;
+      }
+      let lineBytes: Buffer;
+      if (pendingChunks.length === 0) {
+        lineBytes = segment;
+      } else {
+        if (pendingBytes + segment.length > MAX_TRANSCRIPT_LINE_BYTES) {
+          lastStep = undefined;
+          pendingChunks = [];
+          pendingBytes = 0;
+          return;
+        }
+        pendingChunks.push(segment);
+        lineBytes = Buffer.concat(pendingChunks, pendingBytes + segment.length);
+        pendingChunks = [];
+        pendingBytes = 0;
+      }
+      const trimmed =
+        lineBytes.length > 0 && lineBytes[lineBytes.length - 1] === 0x0d
+          ? lineBytes.subarray(0, lineBytes.length - 1)
+          : lineBytes;
+      if (trimmed.length === 0) return;
+      processLine(trimmed.toString("utf8"));
+    };
+
+    while (remaining > 0) {
+      const toRead = Math.min(chunkBuffer.length, remaining);
+      const { bytesRead } = await opened.handle.read(chunkBuffer, 0, toRead, position);
+      if (bytesRead === 0) break;
+      position += bytesRead;
+      remaining -= bytesRead;
+      const chunk = chunkBuffer.subarray(0, bytesRead);
+      let offset = 0;
+
+      while (offset < chunk.length) {
+        const newline = chunk.indexOf(0x0a, offset);
+        if (skippingPartialFirstLine) {
+          if (newline === -1) {
+            offset = chunk.length;
+            break;
+          }
+          skippingPartialFirstLine = false;
+          offset = newline + 1;
+          continue;
+        }
+        if (newline !== -1) {
+          flushLineBytes(chunk.subarray(offset, newline));
+          offset = newline + 1;
+        } else {
+          const tail = chunk.subarray(offset);
+          if (!pendingOversized) {
+            if (pendingBytes + tail.length > MAX_TRANSCRIPT_LINE_BYTES) {
+              pendingChunks = [];
+              pendingBytes = 0;
+              pendingOversized = true;
+            } else {
+              pendingChunks.push(Buffer.from(tail));
+              pendingBytes += tail.length;
+            }
+          }
+          offset = chunk.length;
+        }
+      }
     }
+
+    if (!skippingPartialFirstLine && (pendingOversized || pendingBytes > 0)) {
+      flushLineBytes(Buffer.alloc(0));
+    }
+
     return { lines, lastStep, truncated: tailStart > 0, model };
   } finally {
     await opened.handle.close();
@@ -532,7 +668,7 @@ async function readChildTranscript(
   );
   if (tail === undefined) return undefined;
   return {
-    steps: transcriptSteps(tail.lines, prompt),
+    steps: transcriptSteps(tail.lines, prompt, tail.truncated),
     truncated: tail.truncated,
     model: tail.model,
   };
@@ -1082,6 +1218,51 @@ function snapshotStepStatus(
   return "running";
 }
 
+const stringArg = (args: unknown, key: string): string | undefined => {
+  if (!Predicate.isObject(args) || Array.isArray(args)) return undefined;
+  const value = args[key];
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+function toolPathLabel(rawPath: string): string {
+  const normalized = rawPath.replace(/[\\/]+$/u, "");
+  if (normalized.length === 0) return rawPath;
+  const slash = Math.max(normalized.lastIndexOf("/"), normalized.lastIndexOf("\\"));
+  const base = slash === -1 ? normalized : normalized.slice(slash + 1);
+  return base.length > 0 ? base : rawPath;
+}
+
+function formatDetachedToolTitle(name: string, args: unknown): string {
+  switch (name) {
+    case "read_file": {
+      const target = stringArg(args, "Path");
+      return target !== undefined ? `Read ${toolPathLabel(target)}` : name;
+    }
+    case "edit_file": {
+      const target = stringArg(args, "Path");
+      return target !== undefined ? `Edit ${toolPathLabel(target)}` : name;
+    }
+    case "write_file": {
+      const target = stringArg(args, "Path");
+      return target !== undefined ? `Write ${toolPathLabel(target)}` : name;
+    }
+    case "run_command": {
+      const summary = stringArg(args, "toolSummary");
+      if (summary !== undefined) return summary;
+      const command = stringArg(args, "CommandLine");
+      return command !== undefined
+        ? `Run ${capText(command.replace(/\s+/gu, " "), RUN_COMMAND_TITLE_CAP)}`
+        : name;
+    }
+    case "send_message":
+      return "Send message";
+    default:
+      return name;
+  }
+}
+
 function buildDetachedSubagentSnapshot(input: {
   readonly childId: string;
   readonly lines: ReadonlyArray<ParsedTranscriptLine>;
@@ -1091,91 +1272,77 @@ function buildDetachedSubagentSnapshot(input: {
 }): AntigravityDetachedSubagentSnapshot {
   const { childId, lines, model, reportContent, outcome } = input;
   const items: Array<AntigravityDetachedSubagentHistoryItem> = [];
-  const consumedIndices = new Set<number>();
   let lastPlannerContent: string | undefined;
 
   for (let index = 0; index < lines.length; index += 1) {
     const step = lines[index]!;
-    if (step.step_index === 0 && step.type === "SYSTEM_MESSAGE") continue;
-    if (step.type === "PLANNER_RESPONSE") {
-      const createdAt = step.created_at ?? null;
-      const stepHasError =
-        nonEmptyTrimmed(step.error) !== undefined || isTranscriptStepErrorStatus(step.status);
-      const stepStatus = snapshotStepStatus(step.status, stepHasError, outcome);
-      if (nonEmptyTrimmed(step.thinking) !== undefined) {
-        items.push({
-          kind: "reasoning",
-          key: `${childId}:step:${step.step_index}:thinking`,
-          text: capText(step.thinking!, STEP_TEXT_CAP),
-          status: stepStatus,
-          createdAt,
-        });
-      }
-      const calls = step.tool_calls ?? [];
-      const nextGeneric: Array<ParsedTranscriptLine> = [];
-      for (
-        let scan = index + 1;
-        scan < lines.length && nextGeneric.length < calls.length;
-        scan += 1
-      ) {
-        const candidate = lines[scan]!;
-        if (candidate.type !== "GENERIC") break;
-        nextGeneric.push(candidate);
-        consumedIndices.add(scan);
-      }
-      for (let callIndex = 0; callIndex < calls.length; callIndex += 1) {
-        const call = calls[callIndex]!;
-        const gen = nextGeneric[callIndex];
-        const genHasError =
-          nonEmptyTrimmed(gen?.error) !== undefined || isTranscriptStepErrorStatus(gen?.status);
-        const toolStatus: "running" | "completed" | "failed" =
-          genHasError || isTranscriptStepErrorStatus(step.status)
-            ? "failed"
-            : gen !== undefined || outcome !== undefined
-              ? "completed"
-              : "running";
-        const rawOutput = nonEmptyTrimmed(gen?.error) ?? gen?.content ?? null;
-        const output =
-          typeof rawOutput === "string" ? capText(rawOutput, STEP_TEXT_CAP) : rawOutput;
-        items.push({
-          kind: "tool",
-          key: `${childId}:step:${step.step_index}:tool:${callIndex}`,
-          toolName: call.name,
-          title: call.name,
-          input: toolArguments(call.args),
-          output,
-          status: toolStatus,
-          createdAt: gen?.created_at ?? createdAt,
-        });
-      }
-      if (nonEmptyTrimmed(step.content) !== undefined) {
-        lastPlannerContent = step.content!;
-      }
-      const assistantText = nonEmptyTrimmed(step.content) ?? nonEmptyTrimmed(step.error);
-      if (assistantText !== undefined) {
-        items.push({
-          kind: "assistant",
-          key: `${childId}:step:${step.step_index}:assistant`,
-          text: capText(assistantText, STEP_TEXT_CAP),
-          status: stepStatus,
-          createdAt,
-        });
-      }
-      continue;
+    // Only PLANNER_RESPONSE steps carry assistant replies and tool calls; unpaired GENERIC steps
+    // are orphaned tool results (for example after tail truncation) and must never become replies.
+    if (step.type !== "PLANNER_RESPONSE") continue;
+    const createdAt = step.created_at ?? null;
+    const stepHasError =
+      nonEmptyTrimmed(step.error) !== undefined || isTranscriptStepErrorStatus(step.status);
+    const stepStatus = snapshotStepStatus(step.status, stepHasError, outcome);
+    if (nonEmptyTrimmed(step.thinking) !== undefined) {
+      items.push({
+        kind: "reasoning",
+        key: `${childId}:step:${step.step_index}:thinking`,
+        text: capText(step.thinking!, STEP_TEXT_CAP),
+        status: stepStatus,
+        createdAt,
+      });
     }
-    if (step.type === "GENERIC" && !consumedIndices.has(index)) {
-      const genericText = nonEmptyTrimmed(step.content) ?? nonEmptyTrimmed(step.error);
-      if (genericText !== undefined) {
-        const hasError =
-          nonEmptyTrimmed(step.error) !== undefined || isTranscriptStepErrorStatus(step.status);
-        items.push({
-          kind: "assistant",
-          key: `${childId}:step:${step.step_index}:generic`,
-          text: capText(genericText, STEP_TEXT_CAP),
-          status: snapshotStepStatus(step.status, hasError, outcome),
-          createdAt: step.created_at ?? null,
-        });
-      }
+    const calls = step.tool_calls ?? [];
+    const nextGeneric: Array<ParsedTranscriptLine> = [];
+    for (
+      let scan = index + 1;
+      scan < lines.length && nextGeneric.length < calls.length;
+      scan += 1
+    ) {
+      const candidate = lines[scan]!;
+      if (candidate.type !== "GENERIC") break;
+      nextGeneric.push(candidate);
+    }
+    for (let callIndex = 0; callIndex < calls.length; callIndex += 1) {
+      const call = calls[callIndex]!;
+      const parsedArgs = toolArguments(call.args);
+      const gen = nextGeneric[callIndex];
+      const genHasError =
+        nonEmptyTrimmed(gen?.error) !== undefined || isTranscriptStepErrorStatus(gen?.status);
+      const toolStatus: "running" | "completed" | "failed" =
+        genHasError || isTranscriptStepErrorStatus(step.status)
+          ? "failed"
+          : gen !== undefined || outcome !== undefined
+            ? "completed"
+            : "running";
+      const rawOutput = nonEmptyTrimmed(gen?.error) ?? gen?.content ?? null;
+      const cleanedOutput =
+        typeof rawOutput === "string" ? stripAntigravityToolOutputTimestamps(rawOutput) : rawOutput;
+      const output =
+        typeof cleanedOutput === "string" ? capText(cleanedOutput, STEP_TEXT_CAP) : cleanedOutput;
+      items.push({
+        kind: "tool",
+        key: `${childId}:step:${step.step_index}:tool:${callIndex}`,
+        toolName: call.name,
+        title: formatDetachedToolTitle(call.name, parsedArgs),
+        input: parsedArgs,
+        output,
+        status: toolStatus,
+        createdAt: gen?.created_at ?? createdAt,
+      });
+    }
+    if (nonEmptyTrimmed(step.content) !== undefined) {
+      lastPlannerContent = step.content!;
+    }
+    const assistantText = nonEmptyTrimmed(step.content) ?? nonEmptyTrimmed(step.error);
+    if (assistantText !== undefined) {
+      items.push({
+        kind: "assistant",
+        key: `${childId}:step:${step.step_index}:assistant`,
+        text: capText(assistantText, STEP_TEXT_CAP),
+        status: stepStatus,
+        createdAt,
+      });
     }
   }
 
@@ -1307,7 +1474,9 @@ export const readAntigravityDetachedSubagentStatuses = Effect.fn(
       const transcriptTail = await readChildTranscriptTail(
         profileRoot,
         childId,
-        TRANSCRIPT_BYTE_CAP,
+        MAX_SCAN_BYTES,
+        undefined,
+        { compact: true },
       ).catch(() => undefined);
       if (outcome === undefined && reported.has(childId)) {
         if (!(await hasUnreadWakingInboxMessage(profileRoot, childId))) {
