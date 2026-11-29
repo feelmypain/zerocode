@@ -2606,6 +2606,7 @@
   "6f09f810d979df20": "Failed to wake thread",
   "e26ae432b56a2577": "Failed to pin thread",
   "b08fe4c9d5c1ef5f": "Failed to unpin thread",
+  "da01c1765b7f55c9": "Could not remove project",
   "ce12d88ccfbf1221": "Failed to reorder active threads",
   "bfbb62b05e014f62": "Failed to reorder pinned threads",
   "195a5029df504a1e": "Failed to snooze thread",
@@ -2720,6 +2721,7 @@
   "666f3ac177c116b6": "Filter by {project}",
   "1385e2d8bd696370": "Turn into project",
   "f83a8e1234105a07": "Move to project",
+  "aea16ac9524f5da9": "Manage projects…",
   "fcf482cda9bf739f": "Auto-settle behavior",
   "39eb35d54cacd314": "Follow settings",
   "65e3725b1c46b314": "Never",
@@ -3371,8 +3373,26 @@
   "890c34762a621a66": "Open parent thread: {title}",
   "7514746d2bd43a1c": "Thread title",
   "ab42a6d2ab6073d9": "Thread actions for {title}",
+  "218d3bfe1f8d7e1d": "{count, plural, one {Manage {count} additional project: {projects}} other {Manage {count} additional projects: {projects}}}",
   "cd8fd5a47060164b": [
     "New thread in ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "b827e6b66ee12606": [
+    "Managed projects: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Click to manage."
+  ],
+  "37a4ece1d1ee37cc": [
+    "Managed projects: ",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -4274,6 +4294,7 @@
   "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "4276743ee60a3c62": "{count, plural, one {{count} comment} other {{count} comments}}",
   "6cb3c5e8506f5c33": "Environment and worktree",
+  "ccbf577c36b201b0": "Managed projects",
   "40ba99d405583425": "Branch and pull request",
   "c0910cc360603b7c": "Changes",
   "b42b2e806ba09c36": "Servers",
@@ -4366,6 +4387,36 @@
   "70821a606b7a7b4f": "Stop entire workflow",
   "14172f88d51d8511": "Failed",
   "2a61b633ec5035a5": "No agents yet",
+  "ec84dc07d759986e": "Could not update managed projects.",
+  "b44b0bd34013ed5c": "Could not update managed projects",
+  "79d727bdbec3fcd4": "Search projects…",
+  "6ad5d5a635a11015": "Saving…",
+  "ce9438608fd47e03": "Save",
+  "1495805f2fd83f46": "Manage projects",
+  "bad2eddbdee4d90f": "Attach additional projects in this environment so this thread can work across them.",
+  "b538f50d091818f3": [
+    "Primary: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "eb68f92d5326aaf1": "No other projects in this environment.",
+  "507749e319dd6866": "Archived",
+  "33771b7d268f6899": [
+    "Maximum of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " additional projects selected. Uncheck one to select another."
+  ],
+  "ea133ba9753852aa": "Clear",
+  "6fd7d998e6522c32": "Remove {project} from thread",
+  "5a1ebe3088d98424": "Manage",
+  "9addadee92133163": "Remove project from thread",
   "c206140543c3ed2a": "Starting",
   "9c7fbfd113775555": "Running",
   "2761dfae1e729195": "Queued",
@@ -5355,7 +5406,6 @@
   "8a795e9e7df9e275": "Agent access",
   "5fbdaa6e6698e341": "Enable device hub",
   "c401c20a27311721": "Allow agents to control devices",
-  "6ad5d5a635a11015": "Saving…",
   "544caedd0b5c5f91": "Installing…",
   "fc66e2d7eef1df2a": "Installing device hub…",
   "196df6eadc1961c4": "Starting device hub…",
@@ -12113,6 +12163,7 @@
   "aa5c379423baace1": "New thread in current project: Shift+click",
   "31137eb0856b9091": "New Conversation",
   "9d9d32b401d2931a": "{count, plural, one {{count} terminal process running} other {{count} terminal processes running}}",
+  "15e683fee33e4fdf": "{count, plural, one {+{count} additional project} other {+{count} additional projects}}",
   "ade06f6723949b39": "Error occurred",
   "021fe65858278fe9": "Snooze thread",
   "e7c18f33bc1326f7": "Setting up",

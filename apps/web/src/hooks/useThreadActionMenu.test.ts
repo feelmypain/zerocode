@@ -20,7 +20,9 @@ function deferred<T>() {
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
+  canManageProjects: true,
   completed: deferred<void>(),
+  openManageProjects: vi.fn<(threadRef: unknown) => void>(),
   show: vi.fn<
     (
       items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -35,6 +37,12 @@ function recordEffect(action: string) {
 }
 
 vi.mock("../components/customSnoozeDialogState", () => ({ requestCustomSnooze: vi.fn() }));
+vi.mock("../components/chat/managedProjectsDialogState", () => ({
+  openManageProjectsDialog: (threadRef: unknown) => {
+    state.openManageProjects(threadRef);
+    recordEffect("manage-projects");
+  },
+}));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
@@ -120,7 +128,9 @@ vi.mock("./useSettings", () => ({
     }),
 }));
 vi.mock("./useThreadActions", () => ({
+  canManageThreadProjects: () => state.canManageProjects,
   canTurnThreadIntoProject: () => false,
+  getMoveToProjectTargets: () => [],
   useThreadActions: () =>
     Object.fromEntries(
       [
@@ -162,24 +172,45 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
+  state.canManageProjects = true;
   state.completed = deferred<void>();
+  state.openManageProjects.mockReset();
   state.show.mockReset().mockResolvedValue(null);
 });
 
 describe("thread menu permissions", () => {
-  it.each(["rename", "regenerate-title", "delete", "pin", "settle", "archive"] as const)(
-    "%s rechecks after the native menu closes",
-    async (action) => {
-      state.granted.add("secondary");
-      const choice = deferred<ThreadActionMenuId | null>();
-      state.show.mockReturnValue(choice.promise);
-      createMenu().openMenu(position);
-      state.granted.delete("secondary");
-      choice.resolve(action);
-      await state.completed.promise;
-      expect(state.effects).toEqual([]);
-    },
-  );
+  it.each([
+    "rename",
+    "regenerate-title",
+    "manage-projects",
+    "delete",
+    "pin",
+    "settle",
+    "archive",
+  ] as const)("%s rechecks after the native menu closes", async (action) => {
+    state.granted.add("secondary");
+    const choice = deferred<ThreadActionMenuId | null>();
+    state.show.mockReturnValue(choice.promise);
+    createMenu().openMenu(position);
+    state.granted.delete("secondary");
+    choice.resolve(action);
+    await state.completed.promise;
+    expect(state.effects).toEqual([]);
+  });
+
+  it("opens the manage projects dialog when manage-projects is selected with permission", async () => {
+    state.granted.add("secondary");
+    state.show.mockResolvedValue("manage-projects");
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    const items = state.show.mock.calls[0]![0];
+    expect(items.find((item) => item.id === "manage-projects")).toMatchObject({
+      id: "manage-projects",
+      label: "Manage projects…",
+      icon: "layers",
+    });
+    expect(state.openManageProjects).toHaveBeenCalledExactlyOnceWith(target);
+  });
 
   it("offers find only to a header that can open it, without task permission", async () => {
     createMenu().openMenu(position);

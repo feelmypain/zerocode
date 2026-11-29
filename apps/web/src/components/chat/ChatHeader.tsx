@@ -12,7 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@zerocode/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon, MessageCircleDashedIcon } from "lucide-react";
+import { ChevronDownIcon, LayersIcon, MessageCircleDashedIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -27,6 +27,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
+import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { useAtomValue } from "@effect/atom-react";
@@ -44,6 +45,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { openManageProjectsDialog } from "./managedProjectsDialogState";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -100,6 +102,26 @@ export const ChatHeader = memo(function ChatHeader({
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
   );
+  const activeThreadShell = useQuietThreadShell(isServerThread ? activeThreadRef : null);
+  const projects = useProjects();
+  const managedProjectNames =
+    isServerThread &&
+    activeThreadShell !== null &&
+    activeThreadShell.lineage.relationshipToParent !== "subagent" &&
+    activeThreadShell.managedProjectIds.length > 0
+      ? activeThreadShell.managedProjectIds.map((managedProjectId) => {
+          const project = projects.find(
+            (candidate) =>
+              candidate.environmentId === activeThreadEnvironmentId &&
+              candidate.id === managedProjectId,
+          );
+          return project
+            ? project.isScratch
+              ? gt("No project")
+              : project.title
+            : managedProjectId;
+        })
+      : [];
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -163,6 +185,7 @@ export const ChatHeader = memo(function ChatHeader({
     parentThreadLink,
     interfaceFont,
     isRenamingTitle,
+    managedProjectNames.length,
   ]);
   const renameCommittedRef = useRef(false);
   const startRename = () => {
@@ -394,6 +417,46 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
+          {renamingTitle === null && managedProjectNames.length > 0 ? (
+            <SharedTooltipTrigger
+              render={
+                <Badge
+                  variant="secondary"
+                  size="sm"
+                  data-testid="chat-header-managed-projects-badge"
+                  render={
+                    canOperateThread ? (
+                      <button
+                        type="button"
+                        aria-label={gt(
+                          "{count, plural, one {Manage {count} additional project: {projects}} other {Manage {count} additional projects: {projects}}}",
+                          {
+                            count: managedProjectNames.length,
+                            projects: managedProjectNames.join(", "),
+                          },
+                        )}
+                        onClick={() => openManageProjectsDialog(activeThreadRef)}
+                      />
+                    ) : undefined
+                  }
+                />
+              }
+              label={
+                canOperateThread ? (
+                  <T>
+                    Managed projects: <Var>{managedProjectNames.join(", ")}</Var>. Click to manage.
+                  </T>
+                ) : (
+                  <T>
+                    Managed projects: <Var>{managedProjectNames.join(", ")}</Var>
+                  </T>
+                )
+              }
+            >
+              <LayersIcon aria-hidden="true" />
+              <span>+{managedProjectNames.length}</span>
+            </SharedTooltipTrigger>
+          ) : null}
           {renamingTitle === null && activeThreadEphemeral ? (
             <SharedTooltipTrigger
               render={

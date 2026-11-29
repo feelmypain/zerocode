@@ -5,6 +5,20 @@ import { userEvent } from "vite-plus/test/browser";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
+const openManageProjects = vi.hoisted(() => vi.fn());
+const entitiesState = vi.hoisted(() => ({
+  shell: null as unknown,
+  projects: [] as Array<EnvironmentProject>,
+}));
+vi.mock(import("../../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useQuietThreadShell: (() => entitiesState.shell) as never,
+  useProjects: () => entitiesState.projects,
+}));
+vi.mock(import("./managedProjectsDialogState"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  openManageProjectsDialog: openManageProjects,
+}));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
@@ -180,4 +194,68 @@ it("updates project title and icon when the thread moves to another project", as
     .toBeVisible();
   await expect.element(screen.getByText("ZeroCode")).toBeVisible();
   await expect.element(screen.getByText("⚡")).toBeVisible();
+});
+
+it("shows an interactive managed projects badge for non-subagent server threads and opens the dialog on click", async () => {
+  const environmentId = EnvironmentId.make("environment");
+  const threadId = ThreadId.make("thread");
+  const apiProject: EnvironmentProject = {
+    id: ProjectId.make("api"),
+    environmentId,
+    title: "API",
+    workspaceRoot: "/work/api",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+  };
+  const webProject: EnvironmentProject = {
+    id: ProjectId.make("web"),
+    environmentId,
+    title: "Web",
+    workspaceRoot: "/work/web",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+  };
+  entitiesState.projects = [apiProject, webProject];
+  entitiesState.shell = {
+    id: threadId,
+    environmentId,
+    projectId: ProjectId.make("primary"),
+    managedProjectIds: [apiProject.id, webProject.id],
+    lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+  };
+  openManageProjects.mockClear();
+  using _reset = {
+    [Symbol.dispose]: () => {
+      entitiesState.shell = null;
+      entitiesState.projects = [];
+    },
+  };
+
+  await using screen = await render(header("Super thread"));
+  const badge = screen.getByTestId("chat-header-managed-projects-badge");
+  await expect.element(badge).toHaveTextContent("+2");
+  await badge.click();
+  expect(openManageProjects).toHaveBeenCalledExactlyOnceWith({ environmentId, threadId });
+
+  entitiesState.shell = {
+    id: threadId,
+    environmentId,
+    projectId: ProjectId.make("primary"),
+    managedProjectIds: [apiProject.id],
+    lineage: {
+      rootThreadId: ThreadId.make("parent"),
+      parentThreadId: ThreadId.make("parent"),
+      relationshipToParent: "subagent",
+    },
+  };
+  await screen.rerender(header("Subagent thread"));
+  await expect
+    .element(screen.getByTestId("chat-header-managed-projects-badge"))
+    .not.toBeInTheDocument();
 });

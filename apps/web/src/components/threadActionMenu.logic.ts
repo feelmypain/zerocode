@@ -12,6 +12,7 @@ export type ThreadActionMenuId =
   | "turn-into-project"
   | "move-to-project"
   | `move-to-project:${string}`
+  | "manage-projects"
   | "project-settings"
   | "pin"
   | "unpin"
@@ -141,6 +142,8 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   /** Other projects on the same environment this thread can move into. */
   readonly moveToProjectTargets?: ReadonlyArray<ThreadMoveToProjectTarget>;
+  /** Non-subagent threads that can attach or detach additional projects in the same environment. */
+  readonly canManageProjects?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -298,6 +301,15 @@ export function buildThreadActionMenuItems(
               ...(target.separatorBefore ? { separatorBefore: true } : {}),
               disabled: state.isRunning,
             })),
+          },
+        ]
+      : []),
+    ...(state.canManageProjects
+      ? [
+          {
+            id: "manage-projects" as const,
+            label: resolve(msg("Manage projects…")),
+            icon: "layers",
           },
         ]
       : []),

@@ -1,3 +1,4 @@
+import "~/index.css";
 import {
   EnvironmentId,
   ProjectId,
@@ -15,6 +16,8 @@ const state = vi.hoisted(() => ({
   workspaceRoot: "",
   folder: "",
   pullRequests: [] as unknown[],
+  managedProjectIds: [] as ProjectId[],
+  projects: [] as unknown[],
   configLoaded: true,
 }));
 
@@ -71,7 +74,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
           workspaceRoot: state.workspaceRoot,
           scripts: [],
         }) as never,
-  useProjects: (() => []) as never,
+  useProjects: (() => state.projects) as never,
   useQuietThreadShell: ((ref: unknown) =>
     ref === null
       ? null
@@ -82,6 +85,8 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
           worktreePath: state.folder,
           branch: null,
           pullRequests: state.pullRequests,
+          managedProjectIds: state.managedProjectIds,
+          lineage: { rootThreadId: "thread", parentThreadId: null, relationshipToParent: null },
         }) as never,
   useServerConfigs: (() =>
     new Map(
@@ -150,12 +155,16 @@ function setup(input: {
   workspaceRoot: string;
   folder: string;
   pullRequests?: ThreadPullRequestLink[];
+  managedProjectIds?: ProjectId[];
+  projects?: unknown[];
   configLoaded?: boolean;
 }) {
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
   state.pullRequests = input.pullRequests ?? [];
+  state.managedProjectIds = input.managedProjectIds ?? [];
+  state.projects = input.projects ?? [];
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
   const anchor = document.createElement("div");
   document.body.append(anchor);
@@ -314,4 +323,35 @@ it("lists the zerocode.json actions on disk when the actions menu opens again af
 
   await chooser.click();
   await expect.element(page.getByRole("menuitem", { name: /Dev 4200/ })).toBeVisible();
+});
+
+it("shows managed projects in Thread Details and includes their repositories", async () => {
+  const apiId = ProjectId.make("api");
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    managedProjectIds: [apiId],
+    projects: [
+      {
+        id: ProjectId.make("project"),
+        environmentId: EnvironmentId.make("environment"),
+        title: "plain",
+        workspaceRoot: "/work/plain",
+        scripts: [],
+      },
+      {
+        id: apiId,
+        environmentId: EnvironmentId.make("environment"),
+        title: "API Repo",
+        workspaceRoot: "/work/api-repo",
+        scripts: [],
+      },
+    ],
+  });
+  await using _screen = await render(<Panel fixture={fixture} />);
+  const managedRegion = page.getByRole("region", { name: "Managed projects" });
+  await expect.element(managedRegion).toBeVisible();
+  await expect.element(managedRegion.getByText("API Repo")).toBeVisible();
+  await expect.element(managedRegion.getByText("/work/api-repo")).toBeVisible();
+  await expect.element(page.getByRole("group", { name: "Repository API Repo" })).toBeVisible();
 });

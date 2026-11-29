@@ -34,6 +34,7 @@ import {
   type ContextMenuSource,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type ProjectId,
   type ScopedThreadRef,
 } from "@zerocode/contracts";
 
@@ -49,11 +50,14 @@ import {
   CircleDotDashedIcon,
   ClockIcon,
   FolderGit2Icon,
+  FolderIcon,
   GitBranchIcon,
+  LayersIcon,
   MessageCircleDashedIcon,
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
+  PlusIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
   TerminalIcon,
@@ -127,7 +131,7 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "../Sidebar.snooze";
-import { useThreadShell } from "../../state/entities";
+import { useProjects, useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
@@ -372,6 +376,18 @@ function SidebarThreadTooltip({
           <div className="flex min-w-0 items-center gap-2">
             {project ? <ProjectFavicon project={project} className="size-3 shrink-0" /> : null}
             <div className="min-w-0 truncate text-foreground/75">{projectDisplayName}</div>
+          </div>
+        ) : null}
+        {thread.lineage.relationshipToParent !== "subagent" &&
+        thread.managedProjectIds.length > 0 ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <LayersIcon className="size-3 shrink-0 stroke-muted-foreground" />
+            <div className="min-w-0 truncate text-foreground/75">
+              {gt(
+                "{count, plural, one {+{count} additional project} other {+{count} additional projects}}",
+                { count: thread.managedProjectIds.length },
+              )}
+            </div>
           </div>
         ) : null}
         {environmentLabel ? (
@@ -727,7 +743,115 @@ type SidebarThreadRowProps = {
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
+  onDetachManagedProject?: ((threadRef: ScopedThreadRef, projectId: ProjectId) => void) | undefined;
+  onManageProjects?: ((threadRef: ScopedThreadRef) => void) | undefined;
 };
+
+function SidebarManagedProjectsList(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly threadKey: string;
+  readonly managedProjectIds: ReadonlyArray<ProjectId>;
+  readonly canOperate: boolean;
+  readonly inFolder: boolean;
+  readonly onThreadActivate: (threadRef: ScopedThreadRef) => void;
+  readonly onDetachManagedProject?:
+    | ((threadRef: ScopedThreadRef, projectId: ProjectId) => void)
+    | undefined;
+  readonly onManageProjects?: ((threadRef: ScopedThreadRef) => void) | undefined;
+}) {
+  const gt = useGT();
+  const projects = useProjects();
+  const projectById = new Map(
+    projects
+      .filter((project) => project.environmentId === props.threadRef.environmentId)
+      .map((project) => [project.id, project] as const),
+  );
+  return (
+    <div
+      data-testid="sidebar-managed-projects"
+      onPointerDown={(event) => event.stopPropagation()}
+      className={cn(
+        "mt-0.5 mb-1 ml-4 flex flex-col gap-0.5 border-l border-sidebar-border/60 pl-2",
+        props.inFolder && "ml-8",
+      )}
+    >
+      {props.managedProjectIds.map((projectId) => {
+        const project = projectById.get(projectId) ?? null;
+        const displayName = project
+          ? project.isScratch
+            ? gt("No project")
+            : project.title
+          : projectId;
+        return (
+          <div
+            key={projectId}
+            data-testid="sidebar-managed-project-row"
+            data-managed-project-id={projectId}
+            className="group/managed-project flex h-6 min-w-0 items-center gap-1 rounded-sm pr-0.5 text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+          >
+            <button
+              type="button"
+              data-sidebar-action-for={props.threadKey}
+              onClick={(event) => {
+                event.stopPropagation();
+                props.onThreadActivate(props.threadRef);
+              }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (props.canOperate) props.onManageProjects?.(props.threadRef);
+              }}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              {project ? (
+                <ProjectFavicon project={project} className="size-3.5 shrink-0" />
+              ) : (
+                <FolderIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              )}
+              <span className="min-w-0 flex-1 truncate">{displayName}</span>
+            </button>
+            {props.canOperate && props.onDetachManagedProject ? (
+              <SharedTooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    data-sidebar-action-for={props.threadKey}
+                    aria-label={gt("Remove {project} from thread", { project: displayName })}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      props.onDetachManagedProject?.(props.threadRef, projectId);
+                    }}
+                    className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/managed-project:opacity-100 group-focus-within/managed-project:opacity-100"
+                  />
+                }
+                label={<T>Remove project from thread</T>}
+              >
+                <XIcon aria-hidden className="size-3" />
+              </SharedTooltipTrigger>
+            ) : null}
+          </div>
+        );
+      })}
+      {props.canOperate && props.onManageProjects ? (
+        <button
+          type="button"
+          data-sidebar-action-for={props.threadKey}
+          data-testid="sidebar-manage-projects-trigger"
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onManageProjects?.(props.threadRef);
+          }}
+          className="flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-1.5 text-left text-2xs font-medium text-muted-foreground/80 outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <PlusIcon aria-hidden className="size-3 shrink-0" />
+          <span className="truncate">
+            <T>Manage projects</T>
+          </span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 // Mounted only while renaming, so each rename starts uncommitted.
 function ThreadRenameInput(props: {
@@ -779,8 +903,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     onCancelRename,
     onCommitRename,
     onContextMenu,
+    onDetachManagedProject,
     onAcknowledgeWoke,
     onFileDropThreads,
+    onManageProjects,
     onRenameTitleChange,
     onSettle,
     onActionSweepStart,
@@ -1460,6 +1586,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     </span>
   ) : null;
 
+  const hasManagedProjects =
+    thread.lineage.relationshipToParent !== "subagent" && thread.managedProjectIds.length > 0;
+
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
@@ -1469,8 +1598,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
-          metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          "list-none [content-visibility:auto]",
+          !hasManagedProjects && "[contain-intrinsic-size:auto_--spacing(9)]",
+          !hasManagedProjects &&
+            metaLine !== null &&
+            multiline &&
+            "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1673,6 +1806,18 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
+        {hasManagedProjects ? (
+          <SidebarManagedProjectsList
+            threadRef={threadRef}
+            threadKey={threadKey}
+            managedProjectIds={thread.managedProjectIds}
+            canOperate={canOperateThread}
+            inFolder={inFolder}
+            onThreadActivate={onThreadActivate}
+            onDetachManagedProject={onDetachManagedProject}
+            onManageProjects={onManageProjects}
+          />
+        ) : null}
       </li>
     );
   }
@@ -1685,8 +1830,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_78px]",
-        metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
+        "list-none py-0.5 [content-visibility:auto]",
+        !hasManagedProjects && "[contain-intrinsic-size:auto_78px]",
+        !hasManagedProjects && metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
         sortable?.isDragging && "relative z-20",
       )}
     >
@@ -1897,6 +2043,18 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
+      {hasManagedProjects ? (
+        <SidebarManagedProjectsList
+          threadRef={threadRef}
+          threadKey={threadKey}
+          managedProjectIds={thread.managedProjectIds}
+          canOperate={canOperateThread}
+          inFolder={false}
+          onThreadActivate={onThreadActivate}
+          onDetachManagedProject={onDetachManagedProject}
+          onManageProjects={onManageProjects}
+        />
+      ) : null}
     </li>
   );
 });

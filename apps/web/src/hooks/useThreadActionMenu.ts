@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@zerocode/client-runtime/errors";
 import { scopeProjectRef } from "@zerocode/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogState";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
+import { openManageProjectsDialog } from "../components/chat/managedProjectsDialogState";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -54,6 +55,7 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import {
+  canManageThreadProjects,
   canTurnThreadIntoProject,
   getMoveToProjectTargets,
   useThreadActions,
@@ -161,6 +163,7 @@ export function useThreadActionMenu(input: {
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
       moveToProjectTargets: getMoveToProjectTargets(threadRef, projects),
+      canManageProjects: canManageThreadProjects(threadRef, projects),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -321,6 +324,9 @@ export function useThreadActionMenu(input: {
           return;
         case "share-guest":
           openGuestShareDialog(threadRef);
+          return;
+        case "manage-projects":
+          openManageProjectsDialog(threadRef);
           return;
         case "turn-into-project": {
           const result = await turnThreadIntoProject(threadRef);

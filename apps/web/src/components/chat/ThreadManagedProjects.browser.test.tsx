@@ -1,0 +1,294 @@
+import "~/index.css";
+import { RegistryContext } from "@effect/atom-react";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@zerocode/client-runtime/state/shell";
+import {
+  EnvironmentId,
+  ProjectId,
+  THREAD_MANAGED_PROJECTS_MAX,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@zerocode/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+const state = vi.hoisted(() => ({
+  projects: [] as Array<EnvironmentProject>,
+  thread: null as EnvironmentThreadShell | null,
+  canOperate: true,
+  setManagedProjects:
+    vi.fn<
+      (payload: {
+        environmentId: EnvironmentId;
+        input: { threadId: ThreadId; managedProjectIds: ReadonlyArray<ProjectId> };
+      }) => Promise<AsyncResult.AsyncResult<void, unknown>>
+    >(),
+}));
+
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  useProjects: () => state.projects,
+  useThreadShell: () => state.thread,
+  useQuietThreadShell: () => state.thread,
+  useServerConfigs: () =>
+    new Map([[EnvironmentId.make("env-1"), { scratchWorkspaceRoot: "/scratch" } as never]]),
+}));
+
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => state.canOperate,
+  readEnvironmentScope: () => state.canOperate,
+}));
+
+vi.mock(import("~/state/use-orchestration-command"), async (original) => ({
+  ...(await original()),
+  useOrchestrationCommand: (() => state.setManagedProjects) as never,
+}));
+
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { makeThreadFixture } from "~/test-fixtures";
+import { act, render } from "../../../test/render";
+import { openManageProjectsDialog } from "./managedProjectsDialogState";
+import { ThreadManagedProjectsDialogHost } from "./ThreadManagedProjectsDialog";
+import { ThreadManagedProjectsSection } from "./ThreadManagedProjectsSection";
+
+const ENV_ID = EnvironmentId.make("env-1");
+const OTHER_ENV_ID = EnvironmentId.make("env-2");
+const PRIMARY_PROJECT_ID = ProjectId.make("proj-primary");
+const THREAD_ID = ThreadId.make("thread-1");
+const THREAD_REF: ScopedThreadRef = { environmentId: ENV_ID, threadId: THREAD_ID };
+
+function makeProject(
+  id: string,
+  title: string,
+  overrides: Partial<EnvironmentProject> = {},
+): EnvironmentProject {
+  return {
+    id: ProjectId.make(id),
+    environmentId: ENV_ID,
+    title,
+    workspaceRoot: `/workspace/org/${id}`,
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+    ...overrides,
+  };
+}
+
+function setup(
+  input: {
+    projects: Array<EnvironmentProject>;
+    managedProjectIds?: ReadonlyArray<ProjectId>;
+    subagent?: boolean;
+    canOperate?: boolean;
+  },
+  options: { readonly resetRegistry?: boolean } = {},
+) {
+  state.projects = input.projects;
+  state.canOperate = input.canOperate ?? true;
+  state.thread = makeThreadFixture({
+    environmentId: ENV_ID,
+    id: THREAD_ID,
+    projectId: PRIMARY_PROJECT_ID,
+    managedProjectIds: [...(input.managedProjectIds ?? [])],
+    lineage: input.subagent
+      ? {
+          rootThreadId: ThreadId.make("parent-1"),
+          parentThreadId: ThreadId.make("parent-1"),
+          relationshipToParent: "subagent",
+        }
+      : {
+          rootThreadId: THREAD_ID,
+          parentThreadId: null,
+          relationshipToParent: null,
+        },
+  });
+  state.setManagedProjects.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  if (options.resetRegistry !== false) {
+    appAtomRegistry.reset();
+  }
+}
+
+async function openDialog(input: Parameters<typeof setup>[0]) {
+  setup(input);
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => appAtomRegistry.reset());
+  const screen = stack.use(
+    await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ThreadManagedProjectsDialogHost />
+      </RegistryContext.Provider>,
+    ),
+  );
+  await act(() => openManageProjectsDialog(THREAD_REF));
+  const owned = stack.move();
+  return {
+    ...screen,
+    [Symbol.asyncDispose]: () => owned.disposeAsync(),
+  };
+}
+
+it("filters eligible projects, allows detaching archived projects, searches, clears, and saves", async () => {
+  const primary = makeProject("proj-primary", "Primary App");
+  const api = makeProject("proj-api", "API Service", { workspaceRoot: "/work/backend/api" });
+  const web = makeProject("proj-web", "Web App", { workspaceRoot: "/work/frontend/web" });
+  const archivedAttached = makeProject("proj-old", "Legacy Core", {
+    archivedAt: "2026-01-02T00:00:00.000Z",
+  });
+  const archivedUnattached = makeProject("proj-hidden", "Hidden Archive", {
+    archivedAt: "2026-01-02T00:00:00.000Z",
+  });
+  const otherEnv = makeProject("proj-remote", "Remote Repo", { environmentId: OTHER_ENV_ID });
+
+  await using _dialog = await openDialog({
+    projects: [primary, api, web, archivedAttached, archivedUnattached, otherEnv],
+    managedProjectIds: [archivedAttached.id],
+  });
+
+  await expect.element(page.getByText("Primary: Primary App")).toBeVisible();
+  await expect.element(page.getByTestId("managed-projects-count")).toHaveTextContent("1 / 16");
+  await expect.element(page.getByRole("checkbox", { name: /Legacy Core/ })).toBeChecked();
+  await expect.element(page.getByRole("checkbox", { name: /API Service/ })).not.toBeChecked();
+  await expect.element(page.getByRole("checkbox", { name: /Primary App/ })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("checkbox", { name: /Hidden Archive/ }))
+    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("checkbox", { name: /Remote Repo/ })).not.toBeInTheDocument();
+
+  const search = page.getByRole("searchbox", { name: "Search projects" });
+  await search.fill("backend");
+  await expect.element(page.getByRole("checkbox", { name: /API Service/ })).toBeVisible();
+  await expect.element(page.getByRole("checkbox", { name: /Web App/ })).not.toBeInTheDocument();
+
+  await page.getByRole("checkbox", { name: /API Service/ }).click();
+  await expect.element(page.getByTestId("managed-projects-count")).toHaveTextContent("2 / 16");
+
+  await search.fill("");
+  await page.getByRole("checkbox", { name: /Legacy Core/ }).click();
+  await expect.element(page.getByTestId("managed-projects-count")).toHaveTextContent("1 / 16");
+
+  await page.getByRole("button", { name: "Save" }).click();
+  expect(state.setManagedProjects).toHaveBeenCalledExactlyOnceWith({
+    environmentId: ENV_ID,
+    input: {
+      threadId: THREAD_ID,
+      managedProjectIds: [api.id],
+    },
+  });
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("enforces THREAD_MANAGED_PROJECTS_MAX and supports Clear to return to a single-project thread", async () => {
+  const primary = makeProject("proj-primary", "Primary");
+  const extras = Array.from({ length: THREAD_MANAGED_PROJECTS_MAX + 1 }, (_, index) =>
+    makeProject(`proj-${index + 1}`, `Project ${String(index + 1).padStart(2, "0")}`),
+  );
+  const initialSelected = extras.slice(0, THREAD_MANAGED_PROJECTS_MAX).map((p) => p.id);
+  const overflow = extras[THREAD_MANAGED_PROJECTS_MAX]!;
+
+  await using _dialog = await openDialog({
+    projects: [primary, ...extras],
+    managedProjectIds: initialSelected,
+  });
+
+  await expect
+    .element(page.getByTestId("managed-projects-count"))
+    .toHaveTextContent(`${THREAD_MANAGED_PROJECTS_MAX} / ${THREAD_MANAGED_PROJECTS_MAX}`);
+  await expect
+    .element(page.getByRole("checkbox", { name: new RegExp(overflow.title) }))
+    .toBeDisabled();
+
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect.element(page.getByTestId("managed-projects-count")).toHaveTextContent("0 / 16");
+  await expect
+    .element(page.getByRole("checkbox", { name: new RegExp(overflow.title) }))
+    .not.toBeDisabled();
+
+  await page.getByRole("button", { name: "Save" }).click();
+  expect(state.setManagedProjects).toHaveBeenCalledExactlyOnceWith({
+    environmentId: ENV_ID,
+    input: {
+      threadId: THREAD_ID,
+      managedProjectIds: [],
+    },
+  });
+});
+
+it("keeps the dialog open and shows an error when saving fails, and refuses to open for subagents", async () => {
+  const primary = makeProject("proj-primary", "Primary");
+  const api = makeProject("proj-api", "API Service");
+
+  await using _dialog = await openDialog({
+    projects: [primary, api],
+  });
+  state.setManagedProjects.mockResolvedValueOnce(
+    AsyncResult.failure(Cause.fail(new Error("Managed project update rejected"))),
+  );
+
+  await page.getByRole("checkbox", { name: /API Service/ }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Managed project update rejected");
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+  setup({ projects: [primary, api], subagent: true }, { resetRegistry: false });
+  await act(() => openManageProjectsDialog(THREAD_REF));
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("lists and detaches managed projects in ThreadManagedProjectsSection and opens dialog from empty state", async () => {
+  const primary = makeProject("proj-primary", "Primary");
+  const api = makeProject("proj-api", "API Service", { workspaceRoot: "/work/team/api" });
+  const web = makeProject("proj-web", "Web Client", { workspaceRoot: "/work/team/web" });
+
+  setup({ projects: [primary, api, web], managedProjectIds: [api.id, web.id] });
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ThreadManagedProjectsSection
+        environmentId={ENV_ID}
+        threadId={THREAD_ID}
+        projectId={PRIMARY_PROJECT_ID}
+      />
+      <ThreadManagedProjectsDialogHost />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByText("API Service")).toBeVisible();
+  await expect.element(screen.getByText("Web Client")).toBeVisible();
+  await expect.element(screen.getByText("…/team/api")).toBeVisible();
+
+  await screen.getByRole("button", { name: "Remove API Service from thread" }).click();
+  expect(state.setManagedProjects).toHaveBeenCalledExactlyOnceWith({
+    environmentId: ENV_ID,
+    input: {
+      threadId: THREAD_ID,
+      managedProjectIds: [web.id],
+    },
+  });
+
+  // Empty state with another eligible project shows compact Manage projects trigger.
+  setup({ projects: [primary, api], managedProjectIds: [] }, { resetRegistry: false });
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ThreadManagedProjectsSection
+        environmentId={ENV_ID}
+        threadId={THREAD_ID}
+        projectId={PRIMARY_PROJECT_ID}
+      />
+      <ThreadManagedProjectsDialogHost />
+    </RegistryContext.Provider>,
+  );
+  await screen.getByTestId("thread-details-manage-projects-button").click();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+});

@@ -27,6 +27,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPaletteHost";
 import { finishCustomSnooze, useCustomSnoozeRequest } from "../components/customSnoozeDialogState";
 import { guestShareDialogThreadAtom } from "../components/chat/guestShareDialogState";
+import { manageProjectsDialogThreadAtom } from "../components/chat/managedProjectsDialogState";
 import { otherAppDialogRequestAtom } from "../components/mcp/useInAnotherAppDialogState";
 import { useAddProjectToMachineRequest } from "../components/addProjectToMachineState";
 import { readConfirmDialogState, subscribeConfirmDialogHost } from "../confirmDialog";
@@ -114,6 +115,11 @@ const LazyCustomSnoozeDialogHost = lazy(() =>
 const LazyGuestShareDialogHost = lazy(() =>
   import("../components/chat/GuestShareControls").then((module) => ({
     default: module.GuestShareDialogHost,
+  })),
+);
+const LazyThreadManagedProjectsDialogHost = lazy(() =>
+  import("../components/chat/ThreadManagedProjectsDialog").then((module) => ({
+    default: module.ThreadManagedProjectsDialogHost,
   })),
 );
 const LazyAddProjectToMachineDialogHost = lazy(() =>
@@ -216,6 +222,15 @@ function LazyGuestShareDialogHostGate() {
   return active ? (
     <Suspense fallback={null}>
       <LazyGuestShareDialogHost />
+    </Suspense>
+  ) : null;
+}
+
+function LazyThreadManagedProjectsDialogHostGate() {
+  const active = useAtomValue(manageProjectsDialogThreadAtom) !== null;
+  return active ? (
+    <Suspense fallback={null}>
+      <LazyThreadManagedProjectsDialogHost />
     </Suspense>
   ) : null;
 }
@@ -383,6 +398,7 @@ function RootRouteBranch() {
       <LazyWorktreeLayoutApprovalDialogHostGate />
       <LazyCustomSnoozeDialogHostGate />
       <LazyGuestShareDialogHostGate />
+      <LazyThreadManagedProjectsDialogHostGate />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <LazyAddProjectToMachineDialogHostGate />

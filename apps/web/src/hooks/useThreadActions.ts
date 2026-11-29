@@ -367,6 +367,31 @@ export function getMoveToProjectTargets(
   });
 }
 
+export function canManageThreadProjects(
+  threadRef: ScopedThreadRef,
+  projects: ReadonlyArray<EnvironmentProject>,
+): boolean {
+  const thread = readThreadShell(threadRef);
+  if (
+    thread === null ||
+    thread.archivedAt != null ||
+    thread.lineage?.relationshipToParent === "subagent"
+  ) {
+    return false;
+  }
+  if ((thread.managedProjectIds?.length ?? 0) > 0) {
+    return true;
+  }
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
+  return projects.some(
+    (candidate) =>
+      candidate.environmentId === threadRef.environmentId &&
+      candidate.id !== thread.projectId &&
+      candidate.archivedAt == null &&
+      !isScratchProject(candidate, config?.scratchWorkspaceRoot),
+  );
+}
+
 function threadOperationFailure(target: ScopedThreadRef) {
   return readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)
     ? null
@@ -418,6 +443,10 @@ export function useThreadActions() {
   const reorderActiveThreadMutation = useOrchestrationCommand(threadEnvironment.reorderActive, {
     reportFailure: false,
   });
+  const setThreadManagedProjectsMutation = useOrchestrationCommand(
+    threadEnvironment.setManagedProjects,
+    { reportFailure: false },
+  );
   const snoozeThreadMutation = useOrchestrationCommand(
     threadEnvironment.snooze,
     { reportFailure: false },
@@ -1176,6 +1205,21 @@ export function useThreadActions() {
     return result;
   };
 
+  const setThreadManagedProjects = async (
+    target: ScopedThreadRef,
+    managedProjectIds: ReadonlyArray<ProjectId>,
+  ) => {
+    const permissionFailure = threadOperationFailure(target);
+    if (permissionFailure) return permissionFailure;
+    return setThreadManagedProjectsMutation({
+      environmentId: target.environmentId,
+      input: {
+        threadId: target.threadId,
+        managedProjectIds: [...managedProjectIds],
+      },
+    });
+  };
+
   return {
     archiveThread,
     unarchiveThread,
@@ -1199,5 +1243,6 @@ export function useThreadActions() {
         input: { threadId: target.threadId },
       }),
     moveThreadToProject,
+    setThreadManagedProjects,
   };
 }

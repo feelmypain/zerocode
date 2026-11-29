@@ -602,6 +602,7 @@ export async function deleteSelectedThreadEntries<
 export function filterSidebarV2VisibleThreads<
   T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
     projectId: string;
+    managedProjectIds?: ReadonlyArray<string> | undefined;
     ephemeral?: boolean | undefined;
   },
 >(
@@ -619,7 +620,10 @@ export function filterSidebarV2VisibleThreads<
         delegatedUnderParent,
       ) &&
       (scopedProjectKeys === null ||
-        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`) ||
+        thread.managedProjectIds?.some((projectId) =>
+          scopedProjectKeys.has(`${thread.environmentId}:${projectId}`),
+        ) === true),
   );
 }
 

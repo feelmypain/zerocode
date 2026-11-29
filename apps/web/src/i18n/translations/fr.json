@@ -2606,6 +2606,7 @@
   "6f09f810d979df20": "Échec du réveil du fil",
   "e26ae432b56a2577": "Échec de l’épinglage du fil",
   "b08fe4c9d5c1ef5f": "Échec du désépinglage du fil",
+  "da01c1765b7f55c9": "Impossible de retirer le projet",
   "ce12d88ccfbf1221": "Échec du réordonnancement des fils actifs",
   "bfbb62b05e014f62": "Échec du réordonnancement des fils épinglés",
   "195a5029df504a1e": "Échec du report du fil",
@@ -2720,6 +2721,7 @@
   "666f3ac177c116b6": "Filtrer par {project}",
   "1385e2d8bd696370": "Transformer en projet",
   "f83a8e1234105a07": "Déplacer vers un projet",
+  "aea16ac9524f5da9": "Gérer les projets…",
   "fcf482cda9bf739f": "Comportement de la clôture automatique",
   "39eb35d54cacd314": "Suivre les paramètres",
   "65e3725b1c46b314": "Jamais",
@@ -3371,8 +3373,26 @@
   "890c34762a621a66": "Ouvrir le fil parent : {title}",
   "7514746d2bd43a1c": "Titre du fil",
   "ab42a6d2ab6073d9": "Actions du fil {title}",
+  "218d3bfe1f8d7e1d": "{count, plural, one {Gérer {count} projet supplémentaire : {projects}} other {Gérer {count} projets supplémentaires : {projects}}}",
   "cd8fd5a47060164b": [
     "Nouveau fil dans ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "b827e6b66ee12606": [
+    "Projets gérés : ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Cliquer pour gérer."
+  ],
+  "37a4ece1d1ee37cc": [
+    "Projets gérés : ",
     {
       "i": 1,
       "k": "_gt_value_1",
@@ -4273,6 +4293,7 @@
   "02d9667ff2c8e0b8": "Ticket {key} : {title}",
   "4276743ee60a3c62": "{count, plural, one {{count} commentaire} other {{count} commentaires}}",
   "6cb3c5e8506f5c33": "Environnement et worktree",
+  "ccbf577c36b201b0": "Projets gérés",
   "40ba99d405583425": "Branche et pull request",
   "c0910cc360603b7c": "Modifications",
   "b42b2e806ba09c36": "Serveurs",
@@ -4365,6 +4386,36 @@
   "70821a606b7a7b4f": "Arrêter tout le workflow",
   "14172f88d51d8511": "Échec",
   "2a61b633ec5035a5": "Pas encore d’agent",
+  "ec84dc07d759986e": "Impossible de mettre à jour les projets gérés.",
+  "b44b0bd34013ed5c": "Impossible de mettre à jour les projets gérés",
+  "79d727bdbec3fcd4": "Rechercher des projets…",
+  "6ad5d5a635a11015": "Enregistrement…",
+  "ce9438608fd47e03": "Enregistrer",
+  "1495805f2fd83f46": "Gérer les projets",
+  "bad2eddbdee4d90f": "Associez des projets supplémentaires dans cet environnement pour que ce fil puisse travailler sur chacun d'eux.",
+  "b538f50d091818f3": [
+    "Principal : ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "eb68f92d5326aaf1": "Aucun autre projet dans cet environnement.",
+  "507749e319dd6866": "Archivé",
+  "33771b7d268f6899": [
+    "Maximum de ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " projets supplémentaires sélectionnés. Décochez-en un pour en sélectionner un autre."
+  ],
+  "ea133ba9753852aa": "Effacer",
+  "6fd7d998e6522c32": "Retirer {project} du fil",
+  "5a1ebe3088d98424": "Gérer",
+  "9addadee92133163": "Retirer le projet du fil",
   "c206140543c3ed2a": "Démarrage",
   "9c7fbfd113775555": "En cours",
   "2761dfae1e729195": "En file d’attente",
@@ -5354,7 +5405,6 @@
   "8a795e9e7df9e275": "Accès des agents",
   "5fbdaa6e6698e341": "Activer le hub d’appareils",
   "c401c20a27311721": "Autoriser les agents à contrôler les appareils",
-  "6ad5d5a635a11015": "Enregistrement…",
   "544caedd0b5c5f91": "Installation…",
   "fc66e2d7eef1df2a": "Installation du hub d’appareils…",
   "196df6eadc1961c4": "Démarrage du hub d’appareils…",
@@ -12103,6 +12153,7 @@
   "aa5c379423baace1": "Nouveau fil dans le projet actuel : Shift+clic",
   "31137eb0856b9091": "Nouvelle conversation",
   "9d9d32b401d2931a": "{count, plural, one {{count} processus de terminal en cours} other {{count} processus de terminal en cours}}",
+  "15e683fee33e4fdf": "{count, plural, one {+{count} projet supplémentaire} other {+{count} projets supplémentaires}}",
   "ade06f6723949b39": "Une erreur s’est produite",
   "021fe65858278fe9": "Reporter le fil",
   "e7c18f33bc1326f7": "Configuration",

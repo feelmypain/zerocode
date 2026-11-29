@@ -1,10 +1,11 @@
-import type {
-  EditorId,
-  EnvironmentId,
-  ProjectId,
-  ProjectScript,
-  ResolvedKeybindingsConfig,
-  ThreadId,
+import {
+  normalizeManagedProjectIds,
+  type EditorId,
+  type EnvironmentId,
+  type ProjectId,
+  type ProjectScript,
+  type ResolvedKeybindingsConfig,
+  type ThreadId,
 } from "@zerocode/contracts";
 
 import { scopeProjectRef } from "@zerocode/client-runtime/environment";
@@ -25,8 +26,9 @@ import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
+import { ThreadManagedProjectsSection } from "./ThreadManagedProjectsSection";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
-import { ThreadRepositorySections } from "./ThreadRepositorySections";
+import { ThreadRepositorySections, type ThreadManagedRepository } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
   ThreadDetailsContext,
@@ -36,7 +38,12 @@ import {
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import { resolveThreadDetailsVisibility, THREAD_DETAILS_ITEMS } from "./threadDetailsItems";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useProject, useServerConfigs } from "../../state/entities";
+import {
+  useProject,
+  useProjects,
+  useQuietThreadShell,
+  useServerConfigs,
+} from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
@@ -106,8 +113,41 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
+  const thread = useQuietThreadShell(props.isServerThread ? activeThreadRef : null);
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
+  const projects = useProjects();
   const serverConfig = useServerConfigs().get(props.environmentId);
+  const isSubagentThread = thread?.lineage?.relationshipToParent === "subagent";
+  const managedProjectIds =
+    props.isServerThread && !isSubagentThread
+      ? normalizeManagedProjectIds(thread?.managedProjectIds, props.projectId)
+      : [];
+  const managedRepositories: Array<ThreadManagedRepository> = managedProjectIds.flatMap(
+    (managedId) => {
+      const candidate = projects.find(
+        (entry) => entry.environmentId === props.environmentId && entry.id === managedId,
+      );
+      if (
+        candidate === undefined ||
+        candidate.workspaceRoot.trim().length === 0 ||
+        isScratchProject(candidate, serverConfig?.scratchWorkspaceRoot)
+      ) {
+        return [];
+      }
+      const candidateTracked = candidate.trackedFolders ?? [];
+      // A plain umbrella folder has no repository of its own; surface its tracked repos directly.
+      const skipPlainRoot = candidate.repositoryIdentity === null && candidateTracked.length > 0;
+      return [
+        ...(skipPlainRoot
+          ? []
+          : [{ repositoryPath: candidate.workspaceRoot, name: candidate.title }]),
+        ...candidateTracked.map((folder) => ({
+          repositoryPath: folder.path,
+          name: folder.name,
+        })),
+      ];
+    },
+  );
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
@@ -197,8 +237,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             props.activeProjectName !== undefined &&
             (folderIsRepo || (!tracksFolders && taskFolder === null)) &&
             (visible.gitActions || (visible.changes && folderIsRepo)),
-          // Also for a project that tracks nothing: a thread can change a submodule.
-          repositories: offersGit && density !== "essential" && visible.gitActions,
+          // Also for a project that tracks nothing: a thread can change a submodule or manage other projects.
+          repositories:
+            (offersGit || managedRepositories.length > 0) &&
+            density !== "essential" &&
+            visible.gitActions,
         };
         return (
           <>
@@ -256,6 +299,18 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 </ThreadDetailsSection>
               ) : null}
 
+              {density !== "essential" &&
+              props.isServerThread &&
+              !props.draftId &&
+              visible.managedProjects &&
+              !isSubagentThread ? (
+                <ThreadManagedProjectsSection
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  projectId={props.projectId}
+                />
+              ) : null}
+
               {show.branch || show.pullRequests || show.git || show.repositories ? (
                 <ThreadDetailsSection
                   headingId="thread-details-version-control-heading"
@@ -301,6 +356,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                         onTaskFolderChange={taskFolderQuery.refresh}
                         explainsEmpty={!folderIsRepo}
                         showActions={visible.gitActions}
+                        managedRepositories={managedRepositories}
                       />
                     ) : null}
                   </div>

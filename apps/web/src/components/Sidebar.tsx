@@ -129,6 +129,7 @@ import {
   useThreadSelectionStore,
 } from "../threadSelectionStore";
 import {
+  canManageThreadProjects,
   canTurnThreadIntoProject,
   getMoveToProjectTargets,
   useAcknowledgeThreadWoke,
@@ -170,6 +171,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
+import { openManageProjectsDialog } from "./chat/managedProjectsDialogState";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -957,6 +959,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setThreadAutoSettle,
     turnThreadIntoProject,
     moveThreadToProject,
+    setThreadManagedProjects,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,
@@ -1960,6 +1963,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
+  const handleManageThreadProjects = useStableCallback((threadRef: ScopedThreadRef) => {
+    openManageProjectsDialog(threadRef);
+  });
+  const attemptDetachManagedProject = useStableCallback(
+    (threadRef: ScopedThreadRef, projectId: ProjectId) => {
+      void (async () => {
+        const currentThread = readThreadShell(threadRef);
+        if (!currentThread) return;
+        const nextIds = currentThread.managedProjectIds.filter((id) => id !== projectId);
+        const result = await setThreadManagedProjects(threadRef, nextIds);
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt("Could not remove project"),
+              description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+            }),
+          );
+        }
+      })();
+    },
+  );
 
   const handleThreadDragStart = (event: DragStartEvent) => {
     const activeKey = String(event.active.id);
@@ -2747,6 +2773,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               moveToProjectTargets: getMoveToProjectTargets(threadRef, projects),
+              canManageProjects: canManageThreadProjects(threadRef, projects),
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -2929,6 +2956,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
+            return;
+          case "manage-projects":
+            openManageProjectsDialog(threadRef);
             return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;
@@ -3659,6 +3689,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onUnpin={attemptUnpin}
                           onAcknowledgeWoke={acknowledgeWoke}
                           onFileDropThreads={handleThreadFileDrop}
+                          onDetachManagedProject={attemptDetachManagedProject}
+                          onManageProjects={handleManageThreadProjects}
                         />
                       );
                     };

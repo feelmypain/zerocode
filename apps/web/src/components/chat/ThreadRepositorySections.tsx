@@ -20,6 +20,7 @@ import type {
   TaskFolder,
   ThreadId,
 } from "@zerocode/contracts";
+import { normalizeProjectPathForComparison } from "@zerocode/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ChevronDownIcon,
@@ -50,6 +51,11 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
 
+export interface ThreadManagedRepository {
+  readonly repositoryPath: string;
+  readonly name: string;
+}
+
 interface ThreadRepositorySectionsProps {
   environmentId: EnvironmentId;
   threadId: ThreadId;
@@ -68,6 +74,8 @@ interface ThreadRepositorySectionsProps {
   /** Says so when no repository is listed, instead of leaving the section blank. */
   explainsEmpty: boolean;
   showActions: boolean;
+  /** Additional projects managed by this thread, shown alongside tracked and changed repositories. */
+  managedRepositories?: ReadonlyArray<ThreadManagedRepository> | undefined;
 }
 
 const RepositorySection = memo(function RepositorySection(props: {
@@ -250,14 +258,43 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
   const gt = useGT();
 
   const { taskFolder } = props;
-  const sections = threadRepositorySections({
+  const baseSections = threadRepositorySections({
     changed: structure === null ? [] : threadChangedRepositories(structure.projection),
     pinned,
     threadCwd: props.threadCwd,
-    showAll,
+    showAll: true,
     taskFolder,
     reachesTracked: props.reachesTracked,
   });
+  const baseList = baseSections.visible;
+  const managedRepositories = props.managedRepositories ?? [];
+  const combinedSections: ThreadRepositorySection[] = [...baseList];
+  if (managedRepositories.length > 0) {
+    const seenPaths = new Set<string>(
+      [
+        ...(props.threadCwd === null ? [] : [props.threadCwd]),
+        ...baseList.flatMap((section) => [section.key, section.cwd]),
+      ].map(normalizeProjectPathForComparison),
+    );
+    for (const repository of managedRepositories) {
+      const normalized = normalizeProjectPathForComparison(repository.repositoryPath);
+      if (seenPaths.has(normalized)) continue;
+      seenPaths.add(normalized);
+      combinedSections.push({
+        key: repository.repositoryPath,
+        name: repository.name,
+        cwd: repository.repositoryPath,
+        origin: "changed",
+      });
+    }
+  }
+  const sections: RepositorySections =
+    showAll || combinedSections.length <= THREAD_REPOSITORY_SECTIONS_VISIBLE
+      ? { visible: combinedSections, hidden: [] }
+      : {
+          visible: combinedSections.slice(0, THREAD_REPOSITORY_SECTIONS_VISIBLE),
+          hidden: combinedSections.slice(THREAD_REPOSITORY_SECTIONS_VISIBLE),
+        };
   const addWorktree = async (repository: { repositoryPath: string; name: string }) => {
     if (addingName !== null) return;
     setAddingName(repository.name);

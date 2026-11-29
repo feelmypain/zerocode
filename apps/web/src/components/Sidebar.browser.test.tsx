@@ -35,6 +35,7 @@ import {
 } from "../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { projectEnvironment } from "../state/projects";
+import { threadEnvironment } from "../state/threads";
 import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -46,6 +47,7 @@ import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
+import { openManageProjectsDialog } from "./chat/managedProjectsDialogState";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
@@ -57,6 +59,7 @@ vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
+vi.mock("./chat/managedProjectsDialogState", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../state/use-atom-command", { spy: true });
@@ -658,6 +661,122 @@ describe("sidebar thread menu", () => {
     expect(moveThreadSpy).toHaveBeenCalledWith({
       environmentId,
       input: { threadId: thread.id, projectId: beta.id },
+    });
+  });
+
+  it("renders nested managed projects under a thread row, detaches them, and opens Manage projects from trigger and context menu", async () => {
+    using stack = new DisposableStack();
+    const environmentId = EnvironmentId.make("local");
+    const alpha = { ...project("alpha"), title: "Alpha" };
+    const beta = { ...project("beta"), title: "Beta" };
+    const gamma = { ...project("gamma"), title: "Gamma" };
+    const thread = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("super-thread"),
+      projectId: alpha.id,
+      title: "Cross-repo feature",
+      managedProjectIds: [beta.id, gamma.id],
+    });
+    const threadRef = { environmentId, threadId: thread.id };
+
+    const previousReadShell = vi.mocked(readThreadShell).getMockImplementation();
+    const previousReadScope = vi.mocked(readEnvironmentScope).getMockImplementation();
+    const previousUseScope = vi.mocked(useEnvironmentScope).getMockImplementation();
+    const writableServerConfigsAtom = environmentServerConfigsAtom as unknown as Atom.Writable<
+      ReadonlyMap<EnvironmentId, EnvironmentServerConfig>
+    >;
+    const previousConfigs = appAtomRegistry.get(writableServerConfigsAtom);
+    const serverConfigs = new Map([
+      [
+        environmentId,
+        {
+          environment: { capabilities: {} },
+          scratchWorkspaceRoot: null,
+          shellThreadFamilies: false,
+        } as unknown as EnvironmentServerConfig,
+      ],
+    ]);
+    const actualUseOrchestrationCommand = await vi.importActual<
+      typeof import("../state/use-orchestration-command")
+    >("../state/use-orchestration-command");
+    const setManagedProjectsSpy = vi.fn().mockResolvedValue({ _tag: "Success", value: undefined });
+
+    vi.mocked(useProjects).mockReturnValue([alpha, beta, gamma]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId, projectId: alpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+    vi.mocked(readThreadShell).mockReturnValue(thread);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useServerConfigs).mockReturnValue(serverConfigs);
+    appAtomRegistry.set(writableServerConfigsAtom, serverConfigs);
+    vi.mocked(openManageProjectsDialog).mockClear();
+    vi.mocked(useOrchestrationCommand).mockImplementation(((
+      command: unknown,
+      options?: unknown,
+      permitted?: unknown,
+    ) => {
+      if (command === threadEnvironment.setManagedProjects) {
+        return setManagedProjectsSpy as never;
+      }
+      return actualUseOrchestrationCommand.useOrchestrationCommand(
+        command as never,
+        options as never,
+        permitted as never,
+      ) as never;
+    }) as never);
+    stack.defer(() => {
+      vi.mocked(useOrchestrationCommand).mockImplementation(
+        actualUseOrchestrationCommand.useOrchestrationCommand,
+      );
+      appAtomRegistry.set(writableServerConfigsAtom, previousConfigs);
+      if (previousReadShell) vi.mocked(readThreadShell).mockImplementation(previousReadShell);
+      if (previousReadScope) vi.mocked(readEnvironmentScope).mockImplementation(previousReadScope);
+      if (previousUseScope) vi.mocked(useEnvironmentScope).mockImplementation(previousUseScope);
+    });
+
+    const show = vi.fn().mockResolvedValueOnce("manage-projects");
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const managedList = screen.getByTestId("sidebar-managed-projects");
+    await expect.element(managedList).toBeVisible();
+    expect(managedList.element().closest("[data-thread-item]")).not.toBeNull();
+    await expect.element(screen.getByText("Beta")).toBeVisible();
+    await expect.element(screen.getByText("Gamma")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Remove Beta from thread" }).click();
+    await vi.waitFor(() =>
+      expect(setManagedProjectsSpy).toHaveBeenCalledExactlyOnceWith({
+        environmentId,
+        input: { threadId: thread.id, managedProjectIds: [gamma.id] },
+      }),
+    );
+
+    await screen.getByTestId("sidebar-manage-projects-trigger").click();
+    expect(openManageProjectsDialog).toHaveBeenCalledTimes(1);
+    expect(openManageProjectsDialog).toHaveBeenLastCalledWith(threadRef);
+
+    await userEvent.click(screen.getByText("Cross-repo feature").first(), { button: "right" });
+    await vi.waitFor(() => expect(openManageProjectsDialog).toHaveBeenCalledTimes(2));
+    const items = show.mock.calls[0]?.[0] as ReadonlyArray<ContextMenuItem<string>>;
+    expect(items.find((item) => item.id === "manage-projects")).toMatchObject({
+      id: "manage-projects",
+      label: "Manage projects…",
+      icon: "layers",
     });
   });
 });

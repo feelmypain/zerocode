@@ -913,6 +913,29 @@ describe("filterSidebarV2VisibleThreads", () => {
 
     expect(visible.map((thread) => thread.id)).toEqual([normalThread.id, promotedThread.id]);
   });
+
+  it("includes threads whose managedProjectIds match the active project scope", () => {
+    const primaryProjectId = ProjectId.make("project-primary");
+    const managedProjectId = ProjectId.make("project-managed");
+    const unrelatedProjectId = ProjectId.make("project-other");
+    const superThread = makeThread({
+      id: ThreadId.make("thread-super"),
+      projectId: primaryProjectId,
+      managedProjectIds: [managedProjectId],
+    });
+    const unrelatedThread = makeThread({
+      id: ThreadId.make("thread-unrelated"),
+      projectId: unrelatedProjectId,
+    });
+
+    const visible = filterSidebarV2VisibleThreads(
+      [superThread, unrelatedThread],
+      new Set([`${localEnvironmentId}:${managedProjectId}`]),
+      new Set(),
+    );
+
+    expect(visible.map((thread) => thread.id)).toEqual([superThread.id]);
+  });
 });
 
 describe("sortSidebarV2ProjectGroups", () => {

@@ -138,4 +138,35 @@ describe("buildThreadActionMenuItems", () => {
     expect(readOnlyMoveMenu?.disabled).toBe(true);
     expect(readOnlyMoveMenu?.children?.every((child) => child.disabled)).toBe(true);
   });
+
+  it("includes manage-projects next to move-to-project when allowed and disables it without operate scope", () => {
+    expect(
+      buildThreadActionMenuItems({ ...baseState, canManageProjects: false }).some(
+        (item) => item.id === "manage-projects",
+      ),
+    ).toBe(false);
+
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      isRunning: true,
+      moveToProjectTargets: [{ projectId: "project-b", label: "Beta", icon: "folder" }],
+      canManageProjects: true,
+    });
+    const moveIndex = items.findIndex((item) => item.id === "move-to-project");
+    const manageIndex = items.findIndex((item) => item.id === "manage-projects");
+    expect(manageIndex).toBe(moveIndex + 1);
+    expect(items[manageIndex]).toMatchObject({
+      id: "manage-projects",
+      label: "Manage projects…",
+      icon: "layers",
+    });
+    expect(items[manageIndex]?.disabled).not.toBe(true);
+
+    const readOnly = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canManageProjects: true,
+    });
+    expect(readOnly.find((item) => item.id === "manage-projects")?.disabled).toBe(true);
+  });
 });
