@@ -1,6 +1,7 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
   clampedPositiveInt,
+  ManagedProjectIds,
   NonNegativeInt,
   ModelSelection,
   TrimmedNonEmptyString,
@@ -131,10 +132,14 @@ const ProjectCloneTool = Tool.make("zerocode_project_clone", {
 const ThreadLaunchTool = Tool.make("zerocode_thread_launch", {
   ...shared,
   description:
-    "Create a top-level thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); modes cannot exceed yours. On error or lost reply, reuse `clientRequestId`. Follow it with `zerocode_thread_read` or `zerocode_thread_wait`. Mention it with its `link`.",
+    "Create a top-level thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); modes cannot exceed yours. Pass `managedProjectIds` (max 16) to manage additional projects alongside the primary project. On error or lost reply, reuse `clientRequestId`. Follow it with `zerocode_thread_read` or `zerocode_thread_wait`. Mention it with its `link`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
+    managedProjectIds: Schema.optional(ManagedProjectIds).annotate({
+      description:
+        "Additional projectIds this thread manages alongside the primary project (max 16).",
+    }),
     scratch: Schema.optional(
       Schema.Boolean.annotate({
         description:
@@ -173,6 +178,7 @@ const ThreadLaunchTool = Tool.make("zerocode_thread_launch", {
     threadId: ThreadId,
     link: Schema.optional(Schema.String),
     projectId: ProjectId,
+    managedProjectIds: Schema.optional(Schema.Array(ProjectId)),
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),

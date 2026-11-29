@@ -1,20 +1,25 @@
 import {
+  CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
+  normalizeManagedProjectIds,
   ORCHESTRATION_V2_WS_METHODS,
   ProviderInstanceId,
   ProviderInteractionMode,
   RuntimeMode,
+  THREAD_MANAGED_PROJECTS_MAX,
   ThreadId,
   type ModelSelection,
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
+  type ProjectId,
   type ProviderApprovalDecision,
   type ServerConfig,
   type ServerProvider,
 } from "@zerocode/contracts";
 import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -264,6 +269,302 @@ function matchProjectForTarget(
   return best ?? projects[0] ?? null;
 }
 
+function normalizeTuiPath(value: string): string {
+  const slashes = value.replaceAll("\\", "/").replace(/\/+$/, "");
+  return slashes.length === 0 ? "/" : slashes;
+}
+
+function isTuiPathLike(value: string): boolean {
+  return (
+    value === "." ||
+    value === ".." ||
+    value.startsWith("./") ||
+    value.startsWith(".\\") ||
+    value.startsWith("../") ||
+    value.startsWith("..\\") ||
+    value.startsWith("~/") ||
+    value.startsWith("~\\") ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    /^[a-zA-Z]:/.test(value)
+  );
+}
+
+export type TuiProjectMatchResult =
+  | { readonly ok: true; readonly project: OrchestrationProjectShell }
+  | { readonly ok: false; readonly reason: "not-found" }
+  | {
+      readonly ok: false;
+      readonly reason: "ambiguous";
+      readonly matches: ReadonlyArray<OrchestrationProjectShell>;
+    };
+
+function resolveTuiProject(
+  projects: ReadonlyArray<OrchestrationProjectShell>,
+  identifier: string,
+  baseDir: string,
+): TuiProjectMatchResult {
+  const trimmed = identifier.trim();
+  const byId = projects.find((project) => project.id === trimmed);
+  if (byId !== undefined) return { ok: true, project: byId };
+
+  if (!isTuiPathLike(trimmed)) {
+    const exactTitle = projects.filter((project) => project.title === trimmed);
+    if (exactTitle.length === 1) return { ok: true, project: exactTitle[0]! };
+    if (exactTitle.length > 1) return { ok: false, reason: "ambiguous", matches: exactTitle };
+
+    const needle = trimmed.toLowerCase();
+    const insensitiveTitle = projects.filter((project) => project.title.toLowerCase() === needle);
+    if (insensitiveTitle.length === 1) return { ok: true, project: insensitiveTitle[0]! };
+    if (insensitiveTitle.length > 1) {
+      return { ok: false, reason: "ambiguous", matches: insensitiveTitle };
+    }
+    return { ok: false, reason: "not-found" };
+  }
+
+  const normalizedBase = normalizeTuiPath(baseDir);
+  const rawNormalized = normalizeTuiPath(trimmed);
+  const isAbsolute =
+    rawNormalized.startsWith("/") || /^[a-zA-Z]:/.test(rawNormalized) || trimmed.startsWith("~");
+  const candidate = isAbsolute
+    ? rawNormalized
+    : normalizeTuiPath(
+        rawNormalized === "."
+          ? normalizedBase
+          : `${normalizedBase}/${rawNormalized.replace(/^\.\//, "")}`,
+      );
+  let best: OrchestrationProjectShell | null = null;
+  for (const project of projects) {
+    const root = normalizeTuiPath(project.workspaceRoot);
+    if (candidate === root || candidate.startsWith(`${root}/`)) {
+      if (!best || root.length > normalizeTuiPath(best.workspaceRoot).length) {
+        best = project;
+      }
+    }
+  }
+  return best === null ? { ok: false, reason: "not-found" } : { ok: true, project: best };
+}
+
+export type SuperSlashPlan =
+  | {
+      readonly kind: "notice";
+      readonly level: LocalNotice["level"];
+      readonly title: string;
+      readonly body: string;
+      readonly markdown?: boolean;
+    }
+  | {
+      readonly kind: "update";
+      readonly managedProjectIds: ReadonlyArray<ProjectId>;
+      readonly statusMessage: string;
+      readonly noticeTitle: string;
+      readonly noticeBody: string;
+    };
+
+export function planSuperSlashCommand(input: {
+  readonly rest: string;
+  readonly projects: ReadonlyArray<OrchestrationProjectShell>;
+  readonly activeProject: OrchestrationProjectShell | null;
+  readonly activeThreadId: string | null;
+  readonly threadProjectId: ProjectId | null;
+  readonly managedProjectIds: ReadonlyArray<ProjectId>;
+  readonly baseDir: string;
+}): SuperSlashPlan {
+  const trimmed = input.rest.trim();
+  const firstSpace = trimmed.search(/\s/);
+  const sub = (firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace)).toLowerCase() || "list";
+  const targetArg = firstSpace === -1 ? "" : trimmed.slice(firstSpace).trim();
+  const projectsById = new Map(input.projects.map((project) => [project.id, project]));
+  const primaryId = input.threadProjectId ?? input.activeProject?.id ?? null;
+  const primaryProject =
+    (primaryId === null ? undefined : projectsById.get(primaryId)) ?? input.activeProject;
+
+  if (sub === "list") {
+    const lines: Array<string> = [];
+    lines.push(
+      primaryProject
+        ? `- **Primary**: **${primaryProject.title}** \`${primaryProject.workspaceRoot}\` (\`${primaryProject.id}\`)`
+        : "- **Primary**: _None selected_",
+    );
+    if (input.managedProjectIds.length === 0) {
+      lines.push("- **Managed**: _None_");
+    } else {
+      lines.push(
+        `- **Managed (${input.managedProjectIds.length}/${THREAD_MANAGED_PROJECTS_MAX})**:`,
+      );
+      for (const id of input.managedProjectIds) {
+        const project = projectsById.get(id);
+        lines.push(
+          project
+            ? `  - **${project.title}** \`${project.workspaceRoot}\` (\`${project.id}\`)`
+            : `  - \`${id}\``,
+        );
+      }
+    }
+    const managedSet = new Set<ProjectId>(input.managedProjectIds);
+    const available = input.projects.filter(
+      (project) => project.id !== primaryId && !managedSet.has(project.id),
+    );
+    if (available.length > 0) {
+      lines.push(
+        `- **Available to add**: ${available.map((project) => `\`${project.title}\``).join(", ")}`,
+      );
+    }
+    if (input.activeThreadId === null) {
+      lines.push("\n_Start or open a thread first to attach additional projects._");
+    }
+    lines.push("\nUsage: `/super add <project>`, `/super remove <project>`, `/super clear`");
+    return {
+      kind: "notice",
+      level: "info",
+      title: "Super Projects",
+      body: lines.join("\n"),
+      markdown: true,
+    };
+  }
+
+  if (input.activeThreadId === null || primaryId === null) {
+    return {
+      kind: "notice",
+      level: "warning",
+      title: "No active thread",
+      body: "Open or start a thread before modifying super-project folders.",
+    };
+  }
+
+  if (sub === "clear") {
+    if (input.managedProjectIds.length === 0) {
+      return {
+        kind: "notice",
+        level: "info",
+        title: "Super Projects",
+        body: "This thread has no additional managed projects to clear.",
+      };
+    }
+    return {
+      kind: "update",
+      managedProjectIds: [],
+      statusMessage: "Cleared super projects",
+      noticeTitle: "Super Projects Updated",
+      noticeBody: "Cleared all managed projects from this thread.",
+    };
+  }
+
+  if (sub === "add") {
+    if (!targetArg) {
+      return {
+        kind: "notice",
+        level: "info",
+        title: "Add Super Project",
+        body: "Usage: `/super add <project-id|title|path>`",
+        markdown: true,
+      };
+    }
+    const resolved = resolveTuiProject(input.projects, targetArg, input.baseDir);
+    if (!resolved.ok) {
+      return {
+        kind: "notice",
+        level: "error",
+        title: resolved.reason === "ambiguous" ? "Ambiguous project" : "Project not found",
+        body:
+          resolved.reason === "ambiguous"
+            ? `"${targetArg}" matches multiple projects: ${resolved.matches.map((p) => `${p.title} (${p.id})`).join(", ")}. Use a project id or path.`
+            : `No project matching "${targetArg}". Run \`/super list\` to see available projects.`,
+        markdown: resolved.reason === "not-found",
+      };
+    }
+    if (resolved.project.id === primaryId) {
+      return {
+        kind: "notice",
+        level: "info",
+        title: "Already primary project",
+        body: `**${resolved.project.title}** is already this thread's primary project.`,
+        markdown: true,
+      };
+    }
+    if (input.managedProjectIds.includes(resolved.project.id)) {
+      return {
+        kind: "notice",
+        level: "info",
+        title: "Already attached",
+        body: `**${resolved.project.title}** is already managed by this thread.`,
+        markdown: true,
+      };
+    }
+    const nextIds = normalizeManagedProjectIds(
+      [...input.managedProjectIds, resolved.project.id],
+      primaryId,
+    );
+    if (nextIds.length > THREAD_MANAGED_PROJECTS_MAX) {
+      return {
+        kind: "notice",
+        level: "error",
+        title: "Limit reached",
+        body: `Threads can manage at most ${THREAD_MANAGED_PROJECTS_MAX} additional projects.`,
+      };
+    }
+    return {
+      kind: "update",
+      managedProjectIds: nextIds,
+      statusMessage: `Super project added: ${resolved.project.title}`,
+      noticeTitle: "Super Projects Updated",
+      noticeBody: `Attached **${resolved.project.title}** (\`${resolved.project.workspaceRoot}\`).`,
+    };
+  }
+
+  if (sub === "remove") {
+    if (!targetArg) {
+      return {
+        kind: "notice",
+        level: "info",
+        title: "Remove Super Project",
+        body: "Usage: `/super remove <project-id|title|path>`",
+        markdown: true,
+      };
+    }
+    const resolved = resolveTuiProject(input.projects, targetArg, input.baseDir);
+    let targetId: ProjectId | undefined;
+    let label = targetArg;
+    if (resolved.ok) {
+      targetId = resolved.project.id;
+      label = resolved.project.title;
+    } else if (resolved.reason === "ambiguous") {
+      return {
+        kind: "notice",
+        level: "error",
+        title: "Ambiguous project",
+        body: `"${targetArg}" matches multiple projects: ${resolved.matches.map((p) => `${p.title} (${p.id})`).join(", ")}. Use a project id or path.`,
+      };
+    } else {
+      targetId = input.managedProjectIds.find((id) => id === targetArg);
+    }
+    if (targetId === undefined || !input.managedProjectIds.includes(targetId)) {
+      return {
+        kind: "notice",
+        level: "warning",
+        title: "Project not attached",
+        body: `"${targetArg}" is not currently managed by this thread.`,
+      };
+    }
+    const nextIds = input.managedProjectIds.filter((id) => id !== targetId);
+    return {
+      kind: "update",
+      managedProjectIds: nextIds,
+      statusMessage: `Super project removed: ${label}`,
+      noticeTitle: "Super Projects Updated",
+      noticeBody: `Detached **${label}** from this thread.`,
+    };
+  }
+
+  return {
+    kind: "notice",
+    level: "warning",
+    title: "Unknown /super action",
+    body: `Unknown action \`${sub}\`. Usage: \`/super [list|add <project>|remove <project>|clear]\`.`,
+    markdown: true,
+  };
+}
+
 function titleFromPrompt(text: string): string {
   const firstLine = text.trim().split("\n")[0]?.trim() ?? "New thread";
   return firstLine.length > 72 ? `${firstLine.slice(0, 71)}…` : firstLine || "New thread";
@@ -277,6 +578,7 @@ function clockHhMm(ms: number): string {
 /** Runs the full-screen interactive ZeroCode CLI session until the user exits. */
 export const runInteractiveTui = Effect.fn("cli.tui.run")(function* (options: TuiAppOptions) {
   const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
   const scope = yield* Scope.Scope;
   const terminal = options.terminal ?? createStdioTerminal();
   const screen = new ScreenBuffer();
@@ -575,6 +877,56 @@ export const runInteractiveTui = Effect.fn("cli.tui.run")(function* (options: Tu
           overlay: { kind: "projects", query: rest, selectedIndex: 0 },
         };
         return;
+
+      case "/super": {
+        const activeThreadShell = state.threads.find((t) => t.id === state.activeThreadId);
+        const threadProjectId =
+          state.activeProjection?.thread.projectId ??
+          activeThreadShell?.projectId ??
+          state.activeProject?.id ??
+          null;
+        const currentManagedIds =
+          state.activeProjection?.thread.managedProjectIds ??
+          activeThreadShell?.managedProjectIds ??
+          [];
+        const plan = planSuperSlashCommand({
+          rest,
+          projects: state.projects,
+          activeProject: state.activeProject,
+          activeThreadId: state.activeThreadId,
+          threadProjectId,
+          managedProjectIds: currentManagedIds,
+          baseDir: state.activeProject?.workspaceRoot ?? options.targetWorkspacePath,
+        });
+        if (plan.kind === "notice") {
+          pushNotice(plan.level, plan.title, plan.body, nowMs, plan.markdown ?? false);
+          return;
+        }
+        const threadId = ThreadId.make(state.activeThreadId!);
+        const commandId = CommandId.make(yield* random.uuidV4());
+        state = { ...state, statusMessage: plan.statusMessage };
+        yield* forkAction(
+          options.connection.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.managed-projects.set",
+            commandId,
+            threadId,
+            managedProjectIds: plan.managedProjectIds,
+          }).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                offer({
+                  kind: "notice",
+                  level: "success",
+                  title: plan.noticeTitle,
+                  body: plan.noticeBody,
+                  markdown: true,
+                });
+              }),
+            ),
+          ),
+        );
+        return;
+      }
 
       case "/model":
       case "/models": {

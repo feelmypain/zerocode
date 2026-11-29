@@ -17,7 +17,10 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorDispatchError,
+  OrchestratorRuntimeModeAboveCeilingError,
+} from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -50,6 +53,7 @@ import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../t
 import { ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+const isDispatchError = Schema.is(OrchestratorDispatchError);
 
 function projectFailure(error: Project.ProjectServiceError) {
   if (error._tag === "ProjectOperationError") return unavailable();
@@ -473,6 +477,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           commandId,
           threadId,
           projectId,
+          ...(input.managedProjectIds === undefined
+            ? {}
+            : { managedProjectIds: input.managedProjectIds }),
           title: input.title,
           ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
           ...(input.generateTitle === true ? {} : { titleRenamed: true }),
@@ -521,6 +528,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 message: error.cause.message,
               });
             }
+            if (
+              error._tag === "ThreadLaunchError" &&
+              isDispatchError(error.cause) &&
+              typeof error.cause.cause === "string"
+            ) {
+              return new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: error.cause.cause,
+              });
+            }
             return unavailable();
           }),
         );
@@ -530,6 +547,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           threadId: thread.id,
           link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),
           projectId: thread.projectId,
+          ...(thread.managedProjectIds === undefined
+            ? {}
+            : { managedProjectIds: thread.managedProjectIds }),
           modelSelection: thread.modelSelection,
           runId: run?.id ?? null,
           status: run?.status ?? null,

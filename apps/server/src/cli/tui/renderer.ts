@@ -40,6 +40,12 @@ const SLASH_COMMANDS: ReadonlyArray<SlashCommandMeta> = [
   { name: "/new", args: "[title]", description: "Start a fresh thread in the current project" },
   { name: "/threads", description: "Switch threads (Ctrl+G)" },
   { name: "/project", description: "Switch or add project (Ctrl+P)" },
+  {
+    name: "/super",
+    args: "[list|add|remove|clear]",
+    description:
+      "Manage super-project folders for this thread (/super [list|add <p>|remove <p>|clear])",
+  },
   { name: "/model", args: "[slug]", description: "Choose provider & model (Ctrl+M)" },
   {
     name: "/mode",
@@ -1235,15 +1241,24 @@ export function renderTuiFrame(state: TuiViewState, rows: number, cols: number):
     : state.reconnecting
       ? theme.fg("warning", "◐ reconnecting")
       : theme.fg("error", "○ offline");
+  const activeThreadShell = state.threads.find((t) => t.id === state.activeThreadId);
+  const managedCount = (
+    state.activeProjection?.thread.managedProjectIds ??
+    activeThreadShell?.managedProjectIds ??
+    []
+  ).length;
   const projectPart = state.activeProject ? state.activeProject.title : "no project";
+  const superBadge =
+    managedCount > 0
+      ? ` ${theme.fg("accent", `(+${managedCount} ${managedCount === 1 ? "project" : "projects"})`)}`
+      : "";
   const threadTitle =
-    state.activeProjection?.thread.title ??
-    state.threads.find((t) => t.id === state.activeThreadId)?.title ??
-    "new thread";
+    state.activeProjection?.thread.title ?? activeThreadShell?.title ?? "new thread";
   const branch = state.activeProjection?.thread.branch;
   const leftTitle =
     `${theme.bold("accent", "ZeroCode")} ${theme.dimText(`v${state.version}`)} ` +
     `${theme.fg("border", "·")} ${theme.bold("text", truncateAnsi(projectPart, 20))}` +
+    superBadge +
     (branch ? ` ${theme.fg("muted", `(${truncateAnsi(branch, 18)})`)}` : "") +
     ` ${theme.fg("border", "›")} ${theme.fg("text", truncateAnsi(threadTitle, Math.max(12, cols - 54)))}`;
   lines.push(horizontalBoxTop(cols, leftTitle, connBadge, theme, false));

@@ -1,4 +1,5 @@
 import {
+  normalizeManagedProjectIds,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
@@ -6,7 +7,9 @@ import {
   OrchestratorMcpThreadWaitResult,
   ProjectId,
   RunId,
+  THREAD_MANAGED_PROJECTS_MAX,
   ThreadId,
+  ThreadMetadataMcpUpdateResult,
   TrimmedNonEmptyString,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListItem,
@@ -112,7 +115,7 @@ export class ThreadProjectNotFoundError extends Schema.TaggedError<ThreadProject
 ) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
-    return `No ZeroCode project matches '${this.identifier}'. Pass a project id or a path inside a project.`;
+    return `No ZeroCode project matches '${this.identifier}'. Pass a project id, title, or a path inside a project.`;
   }
 }
 
@@ -187,6 +190,7 @@ const ProjectListResult = Schema.Struct({
 const ThreadLaunchResult = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
+  managedProjectIds: Schema.optional(Schema.Array(ProjectId)),
   runId: Schema.NullOr(RunId),
 });
 
@@ -353,28 +357,67 @@ const listGitCheckouts = Effect.fn("cli.thread.listGitCheckouts")(function* (dir
   });
 });
 
-/**
- * A project id, or a path inside a project's folder (deepest project wins).
- * A path inside a git worktree resolves as the same path in the repository's
- * other checkouts.
- */
-export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
-  tools: ThreadTools,
+type ListedProject = (typeof ProjectListResult.Type)["projects"][number];
+
+const isExplicitPath = (value: string, pathService: Path.Path) =>
+  value === "." ||
+  value === ".." ||
+  value === "~" ||
+  value.startsWith("~/") ||
+  value.startsWith("~\\") ||
+  value.startsWith("./") ||
+  value.startsWith(".\\") ||
+  value.startsWith("../") ||
+  value.startsWith("..\\") ||
+  value.includes("/") ||
+  value.includes("\\") ||
+  pathService.isAbsolute(value);
+
+const resolveProjectFromList = Effect.fn("cli.thread.resolveProjectFromList")(function* (
+  projects: ReadonlyArray<ListedProject>,
   identifier: string,
 ) {
-  const projects = yield* listAllProjects(tools);
   const byId = projects.find((project) => project.id === identifier);
   if (byId !== undefined) return byId;
 
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
+  const explicitPath = isExplicitPath(identifier, path);
+  if (!explicitPath) {
+    const exactTitleMatches = projects.filter((project) => project.title === identifier);
+    if (exactTitleMatches.length === 1) return exactTitleMatches[0]!;
+    if (exactTitleMatches.length > 1) {
+      const names = exactTitleMatches.map((project) => `${project.title} (${project.id})`);
+      return yield* new ThreadUsageError({
+        detail: `'${identifier}' matches several projects: ${names.join(", ")}. Pass a project id or path instead.`,
+      });
+    }
+    const needle = identifier.toLowerCase();
+    const insensitiveMatches = projects.filter((project) => project.title.toLowerCase() === needle);
+    if (insensitiveMatches.length === 1) return insensitiveMatches[0]!;
+    if (insensitiveMatches.length > 1) {
+      const names = insensitiveMatches.map((project) => `${project.title} (${project.id})`);
+      return yield* new ThreadUsageError({
+        detail: `'${identifier}' matches several projects: ${names.join(", ")}. Pass a project id or path instead.`,
+      });
+    }
+  }
+
   // Stored roots keep the path the project was added with, which may pass
   // through a symlink (macOS /tmp), so both sides compare as real paths.
   const realPath = (value: string) =>
     fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
-  const target = yield* realPath(
-    path.resolve(yield* HostProcess.WorkingDirectory, yield* expandHomePath(identifier)),
+  const candidatePath = path.resolve(
+    yield* HostProcess.WorkingDirectory,
+    yield* expandHomePath(identifier),
   );
+  if (
+    !explicitPath &&
+    !(yield* fileSystem.exists(candidatePath).pipe(Effect.orElseSucceed(() => false)))
+  ) {
+    return yield* new ThreadProjectNotFoundError({ identifier });
+  }
+  const target = yield* realPath(candidatePath);
   const roots = yield* Effect.forEach(projects, (project) =>
     Effect.map(realPath(project.workspaceRoot), (root) => ({ project, root })),
   );
@@ -406,7 +449,7 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     return yield* new ThreadProjectNotFoundError({ identifier });
   }
   const relative = path.relative(ownCheckout, target);
-  const matches = new Map<ProjectId, (typeof projects)[number]>();
+  const matches = new Map<ProjectId, ListedProject>();
   for (const checkout of listed) {
     if (checkout === ownCheckout) continue;
     const project = deepestContaining(path.join(checkout, relative));
@@ -423,6 +466,87 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     });
   }
   return match;
+});
+
+/**
+ * A project id, title, or a path inside a project's folder (deepest project wins).
+ * A path inside a git worktree resolves as the same path in the repository's
+ * other checkouts.
+ */
+export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
+  tools: ThreadTools,
+  identifier: string,
+) {
+  const projects = yield* listAllProjects(tools);
+  return yield* resolveProjectFromList(projects, identifier);
+});
+
+const resolveManagedProjectIds = Effect.fn("cli.thread.resolveManagedProjectIds")(function* (
+  projects: ReadonlyArray<ListedProject>,
+  primaryProjectId: ProjectId,
+  identifiers: ReadonlyArray<string>,
+) {
+  const resolvedIds: Array<ProjectId> = [];
+  for (const identifier of identifiers) {
+    const matched = yield* resolveProjectFromList(projects, identifier);
+    resolvedIds.push(matched.id);
+  }
+  const normalized = normalizeManagedProjectIds(resolvedIds, primaryProjectId);
+  if (normalized.length > THREAD_MANAGED_PROJECTS_MAX) {
+    return yield* new ThreadUsageError({
+      detail: `Threads can manage at most ${THREAD_MANAGED_PROJECTS_MAX} additional projects.`,
+    });
+  }
+  return normalized;
+});
+
+const formatProjectEntry = (
+  projectId: ProjectId,
+  projectsById: ReadonlyMap<ProjectId, ListedProject>,
+) => {
+  const project = projectsById.get(projectId);
+  return project === undefined
+    ? { id: projectId, title: "(unknown)", workspaceRoot: "" }
+    : { id: project.id, title: project.title, workspaceRoot: project.workspaceRoot };
+};
+
+const formatProjectLine = (project: {
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+}) =>
+  project.workspaceRoot.length > 0
+    ? `  ${project.title}  ${project.workspaceRoot}  (${project.id})`
+    : `  ${project.title}  (${project.id})`;
+
+const printThreadProjects = Effect.fn("cli.thread.printThreadProjects")(function* (input: {
+  readonly threadId: ThreadId;
+  readonly primaryProjectId: ProjectId;
+  readonly managedProjectIds: ReadonlyArray<ProjectId>;
+  readonly projects: ReadonlyArray<ListedProject>;
+  readonly json: boolean;
+}) {
+  const projectsById = new Map(input.projects.map((project) => [project.id, project]));
+  const primaryProject = formatProjectEntry(input.primaryProjectId, projectsById);
+  const managedProjects = input.managedProjectIds.map((id) => formatProjectEntry(id, projectsById));
+  if (input.json) {
+    return yield* printJson({
+      threadId: input.threadId,
+      primaryProject,
+      managedProjects,
+      managedProjectIds: [...input.managedProjectIds],
+    });
+  }
+  yield* Console.log("Primary Project:");
+  yield* Console.log(formatProjectLine(primaryProject));
+  if (managedProjects.length === 0) {
+    yield* Console.log("Managed Projects: (none)");
+    return;
+  }
+  yield* Console.log("Managed Projects:");
+  for (const project of managedProjects) {
+    yield* Console.log(formatProjectLine(project));
+  }
 });
 
 /** Every item on a timeline view, oldest first. */
@@ -880,7 +1004,9 @@ const decodeThreadId = (value: string) =>
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
   project: Flag.String("project").pipe(
-    Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
+    Flag.withDescription(
+      "Project id, title, or a path inside the project. Defaults to this directory.",
+    ),
     Flag.withDefault("."),
   ),
   json: jsonFlag,
@@ -905,10 +1031,19 @@ const threadListCommand = Command.make("list", {
           cursor = page.nextCursor;
         }
         if (flags.json) {
-          return yield* printJson(threads);
+          return yield* printJson(
+            threads.map((thread) => ({
+              ...thread,
+              managedProjectIds: thread.managedProjectIds ?? [],
+            })),
+          );
         }
         for (const thread of threads) {
-          yield* Console.log(`${thread.threadId}  ${thread.status.padEnd(11)}  ${thread.title}`);
+          const managedCount = thread.managedProjectIds?.length ?? 0;
+          const projectIndicator = managedCount > 0 ? `  ${project.title} (+${managedCount})` : "";
+          yield* Console.log(
+            `${thread.threadId}  ${thread.status.padEnd(11)}${projectIndicator}  ${thread.title}`,
+          );
         }
       }),
     ).pipe(reportThreadErrors),
@@ -918,7 +1053,7 @@ const threadListCommand = Command.make("list", {
 const threadStartCommand = Command.make("start", {
   ...projectLocationFlags,
   project: Argument.String("project").pipe(
-    Argument.withDescription("Project id or a path inside the project, such as ."),
+    Argument.withDescription("Project id, title, or a path inside the project, such as ."),
   ),
   message: messageArgument,
   title: Flag.String("title").pipe(
@@ -930,6 +1065,12 @@ const threadStartCommand = Command.make("start", {
       "Generate the thread's title from the message. Until it's ready, the thread shows --title or the first line.",
     ),
     Flag.withDefault(false),
+  ),
+  manageProject: Flag.String("manage-project").pipe(
+    Flag.withDescription(
+      "Additional project id, title, or path to manage alongside the primary project. Repeat for more (max 16).",
+    ),
+    Flag.atLeast(0),
   ),
   provider: Flag.String("provider").pipe(
     Flag.withDescription("Provider instance id. Pass with --model."),
@@ -972,11 +1113,17 @@ const threadStartCommand = Command.make("start", {
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.start")(function* (tools) {
-          const project = yield* resolveProject(tools, flags.project);
+          const projects = yield* listAllProjects(tools);
+          const project = yield* resolveProjectFromList(projects, flags.project);
+          const managedProjectIds =
+            flags.manageProject.length === 0
+              ? []
+              : yield* resolveManagedProjectIds(projects, project.id, flags.manageProject);
           const launched = yield* tools.call(
             "zerocode_thread_launch",
             {
               projectId: project.id,
+              ...(managedProjectIds.length === 0 ? {} : { managedProjectIds }),
               title,
               ...(flags.generateTitle ? { generateTitle: true } : {}),
               message,
@@ -1066,6 +1213,7 @@ const threadShowCommand = Command.make("show", {
             threadId,
             flags.messages,
           );
+          const managedProjectIds = thread.managedProjectIds ?? [];
           const messages = yield* Effect.forEach(latest, (item) =>
             readFullText(tools, threadId, item).pipe(
               Effect.map((text) => ({
@@ -1082,7 +1230,11 @@ const threadShowCommand = Command.make("show", {
           );
           const error = yield* latestRunError(tools, thread);
           if (flags.json) {
-            return yield* printJson({ thread, messages, error });
+            return yield* printJson({
+              thread: { ...thread, managedProjectIds },
+              messages,
+              error,
+            });
           }
           yield* Console.log(thread.title);
           yield* Console.log(
@@ -1092,6 +1244,14 @@ const threadShowCommand = Command.make("show", {
           );
           if (thread.worktreePath !== null) {
             yield* Console.log(`${thread.branch ?? "(no branch)"}  ${thread.worktreePath}`);
+          }
+          if (managedProjectIds.length > 0) {
+            const projects = yield* listAllProjects(tools).pipe(Effect.orElseSucceed(() => []));
+            const projectsById = new Map(projects.map((project) => [project.id, project]));
+            yield* Console.log("Managed Projects:");
+            for (const managedId of managedProjectIds) {
+              yield* Console.log(formatProjectLine(formatProjectEntry(managedId, projectsById)));
+            }
           }
           if (thread.pendingRequestCount > 0) {
             yield* Console.log(`Waiting for ${thread.pendingRequestCount} answer(s).`);
@@ -1108,6 +1268,227 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const readThreadDetail = Effect.fn("cli.thread.readThreadDetail")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+) {
+  const { thread } = yield* tools.call(
+    "zerocode_thread_read",
+    { threadId, limit: 1, runLimit: 1 },
+    OrchestratorMcpThreadReadResult,
+  );
+  return thread;
+});
+
+const threadProjectsListCommand = Command.make("list", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("List a thread's primary and managed projects."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.projects.list")(function* (tools) {
+          const [thread, projects] = yield* Effect.all([
+            readThreadDetail(tools, threadId),
+            listAllProjects(tools),
+          ]);
+          yield* printThreadProjects({
+            threadId,
+            primaryProjectId: thread.projectId,
+            managedProjectIds: thread.managedProjectIds ?? [],
+            projects,
+            json: flags.json,
+          });
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadProjectsAddCommand = Command.make("add", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  projects: Argument.String("project").pipe(
+    Argument.withDescription("Project id, title, or path to manage alongside the primary project."),
+    Argument.atLeast(1),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Add one or more managed projects to a thread."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.projects.add")(function* (tools) {
+          const [thread, allProjects] = yield* Effect.all([
+            readThreadDetail(tools, threadId),
+            listAllProjects(tools),
+          ]);
+          const addedIds: Array<ProjectId> = [];
+          for (const identifier of flags.projects) {
+            const matched = yield* resolveProjectFromList(allProjects, identifier);
+            addedIds.push(matched.id);
+          }
+          const nextManaged = normalizeManagedProjectIds(
+            [...(thread.managedProjectIds ?? []), ...addedIds],
+            thread.projectId,
+          );
+          if (nextManaged.length > THREAD_MANAGED_PROJECTS_MAX) {
+            return yield* new ThreadUsageError({
+              detail: `Threads can manage at most ${THREAD_MANAGED_PROJECTS_MAX} additional projects.`,
+            });
+          }
+          const updated = yield* tools.call(
+            "zerocode_thread_update",
+            {
+              threadId,
+              action: "set_managed_projects",
+              managedProjectIds: nextManaged,
+            },
+            ThreadMetadataMcpUpdateResult,
+          );
+          yield* printThreadProjects({
+            threadId,
+            primaryProjectId: thread.projectId,
+            managedProjectIds: updated.managedProjectIds ?? nextManaged,
+            projects: allProjects,
+            json: flags.json,
+          });
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadProjectsRemoveCommand = Command.make("remove", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  projects: Argument.String("project").pipe(
+    Argument.withDescription("Project id, title, or path to detach from the thread."),
+    Argument.atLeast(1),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Remove one or more managed projects from a thread."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.projects.remove")(function* (tools) {
+          const [thread, allProjects] = yield* Effect.all([
+            readThreadDetail(tools, threadId),
+            listAllProjects(tools),
+          ]);
+          const currentManaged = thread.managedProjectIds ?? [];
+          const removeIds = new Set<ProjectId>();
+          for (const identifier of flags.projects) {
+            const matchedId = yield* resolveProjectFromList(allProjects, identifier).pipe(
+              Effect.map((project) => project.id),
+              Effect.catchTags({
+                ThreadProjectNotFoundError: (error) => {
+                  const existing = currentManaged.find((id) => id === identifier);
+                  return existing === undefined ? Effect.fail(error) : Effect.succeed(existing);
+                },
+              }),
+            );
+            removeIds.add(matchedId);
+          }
+          const nextManaged = currentManaged.filter((id) => !removeIds.has(id));
+          const updated = yield* tools.call(
+            "zerocode_thread_update",
+            {
+              threadId,
+              action: "set_managed_projects",
+              managedProjectIds: nextManaged,
+            },
+            ThreadMetadataMcpUpdateResult,
+          );
+          yield* printThreadProjects({
+            threadId,
+            primaryProjectId: thread.projectId,
+            managedProjectIds: updated.managedProjectIds ?? nextManaged,
+            projects: allProjects,
+            json: flags.json,
+          });
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadProjectsSetCommand = Command.make("set", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  projects: Argument.String("project").pipe(
+    Argument.withDescription(
+      "Project ids, titles, or paths to manage. Omit or pass --clear to clear all.",
+    ),
+    Argument.atLeast(0),
+  ),
+  clear: Flag.Boolean("clear").pipe(
+    Flag.withDescription("Clear all managed projects from the thread."),
+    Flag.withDefault(false),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Replace a thread's managed projects."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      if (flags.clear && flags.projects.length > 0) {
+        return yield* new ThreadUsageError({
+          detail: "--clear cannot be combined with project arguments.",
+        });
+      }
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.projects.set")(function* (tools) {
+          const [thread, allProjects] = yield* Effect.all([
+            readThreadDetail(tools, threadId),
+            listAllProjects(tools),
+          ]);
+          const nextManaged =
+            flags.clear || flags.projects.length === 0
+              ? []
+              : yield* resolveManagedProjectIds(allProjects, thread.projectId, flags.projects);
+          const updated = yield* tools.call(
+            "zerocode_thread_update",
+            {
+              threadId,
+              action: "set_managed_projects",
+              managedProjectIds: nextManaged,
+            },
+            ThreadMetadataMcpUpdateResult,
+          );
+          yield* printThreadProjects({
+            threadId,
+            primaryProjectId: thread.projectId,
+            managedProjectIds: updated.managedProjectIds ?? nextManaged,
+            projects: allProjects,
+            json: flags.json,
+          });
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadProjectsCommand = Command.make("projects").pipe(
+  Command.withDescription("Inspect and manage additional Super Project folders on a thread."),
+  Command.withSubcommands([
+    threadProjectsListCommand,
+    threadProjectsAddCommand,
+    threadProjectsRemoveCommand,
+    threadProjectsSetCommand,
+  ]),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1115,5 +1496,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadProjectsCommand,
   ]),
 );

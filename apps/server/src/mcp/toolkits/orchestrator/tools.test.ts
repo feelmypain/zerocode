@@ -23,7 +23,25 @@ it("refuses a zerocode_thread_update whose fields do not fit its action", () => 
   );
   expect(Exit.isFailure(decode({ action: "rename" }))).toBe(true);
   expect(Exit.isFailure(decode({ action: "regenerate_title", title: "New" }))).toBe(true);
+  expect(Exit.isFailure(decode({ action: "set_managed_projects" }))).toBe(true);
+  expect(
+    Exit.isFailure(decode({ action: "set_managed_projects", title: "New", managedProjectIds: [] })),
+  ).toBe(true);
   expect(Exit.isSuccess(decode({ action: "rename", title: "New", environmentId: undefined }))).toBe(
     true,
   );
+  expect(
+    Exit.isSuccess(
+      decode({
+        action: "set_managed_projects",
+        managedProjectIds: ["project-2"],
+        environmentId: undefined,
+      }),
+    ),
+  ).toBe(true);
+  expect(
+    Exit.isSuccess(
+      decode({ action: "set_managed_projects", managedProjectIds: [], environmentId: undefined }),
+    ),
+  ).toBe(true);
 });

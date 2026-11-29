@@ -6,14 +6,18 @@ import {
   ProjectId,
   ProviderInstanceId,
   RuntimeRequestId,
+  THREAD_MANAGED_PROJECTS_MAX,
   ThreadId,
   TurnItemId,
+  type OrchestrationProjectShell,
+  type OrchestrationV2ThreadShell,
 } from "@zerocode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { planSuperSlashCommand } from "./app.ts";
 import { TerminalInputParser } from "./input.ts";
 import { renderDiffSnippet, renderMarkdown } from "./markdown.ts";
 import {
@@ -330,5 +334,195 @@ describe("TUI renderer and ScreenBuffer diff", () => {
     const approvalPlain = approvalFrame.lines.map(stripAnsi).join("\n");
     assert.include(approvalPlain, "Approval Required");
     assert.include(approvalPlain, "Run rm -rf dist?");
+  });
+
+  it("renders /super autocomplete and header badge for managed projects", () => {
+    const matches = filterSlashCommands("/su");
+    assert.deepEqual(
+      matches.map((cmd) => cmd.name),
+      ["/super"],
+    );
+
+    const threadId = ThreadId.make("thread-super");
+    const twoProjectsFrame = renderTuiFrame(
+      baseState({
+        activeThreadId: threadId,
+        threads: [
+          {
+            id: threadId,
+            projectId: ProjectId.make("proj-1"),
+            managedProjectIds: [ProjectId.make("proj-2"), ProjectId.make("proj-3")],
+            title: "Cross-repo task",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claude"),
+              model: "claude-sonnet-4-6",
+            },
+            updatedAt: "2026-04-20T00:00:00.000Z",
+            pendingRuntimeRequest: null,
+            activeRunId: null,
+          } as unknown as OrchestrationV2ThreadShell,
+        ],
+      }),
+      24,
+      120,
+    );
+    const headerLineTwo = stripAnsi(twoProjectsFrame.lines[0] ?? "");
+    assert.include(headerLineTwo, "(+2 projects)");
+
+    const oneProjectFrame = renderTuiFrame(
+      baseState({
+        activeThreadId: threadId,
+        threads: [
+          {
+            id: threadId,
+            projectId: ProjectId.make("proj-1"),
+            managedProjectIds: [ProjectId.make("proj-2")],
+            title: "Cross-repo task",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claude"),
+              model: "claude-sonnet-4-6",
+            },
+            updatedAt: "2026-04-20T00:00:00.000Z",
+            pendingRuntimeRequest: null,
+            activeRunId: null,
+          } as unknown as OrchestrationV2ThreadShell,
+        ],
+      }),
+      24,
+      120,
+    );
+    const headerLineOne = stripAnsi(oneProjectFrame.lines[0] ?? "");
+    assert.include(headerLineOne, "(+1 project)");
+
+    const emptyFrame = renderTuiFrame(baseState(), 24, 120);
+    assert.notInclude(stripAnsi(emptyFrame.lines[0] ?? ""), "(+");
+  });
+});
+
+describe("TUI /super slash command planner", () => {
+  const makeProject = (id: string, title: string, workspaceRoot: string) =>
+    ({
+      id: ProjectId.make(id),
+      title,
+      workspaceRoot,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-04-20T00:00:00.000Z",
+      updatedAt: "2026-04-20T00:00:00.000Z",
+    }) as unknown as OrchestrationProjectShell;
+
+  const web = makeProject("proj-web", "Web App", "/workspace/web");
+  const api = makeProject("proj-api", "Backend API", "/workspace/api");
+  const docs = makeProject("proj-docs", "Docs", "/workspace/docs");
+  const projects = [web, api, docs];
+
+  it("lists primary, managed, and available projects for /super and /super list", () => {
+    const plan = planSuperSlashCommand({
+      rest: "",
+      projects,
+      activeProject: web,
+      activeThreadId: "thread-1",
+      threadProjectId: web.id,
+      managedProjectIds: [api.id],
+      baseDir: web.workspaceRoot,
+    });
+    assert.equal(plan.kind, "notice");
+    if (plan.kind === "notice") {
+      assert.include(plan.body, "Web App");
+      assert.include(plan.body, "Backend API");
+      assert.include(plan.body, "Docs");
+    }
+  });
+
+  it("adds by title, path, or id, removes, clears, and enforces limits", () => {
+    const addedByTitle = planSuperSlashCommand({
+      rest: "add Backend API",
+      projects,
+      activeProject: web,
+      activeThreadId: "thread-1",
+      threadProjectId: web.id,
+      managedProjectIds: [],
+      baseDir: web.workspaceRoot,
+    });
+    assert.equal(addedByTitle.kind, "update");
+    if (addedByTitle.kind === "update") {
+      assert.deepEqual(addedByTitle.managedProjectIds, [api.id]);
+    }
+
+    const addedByPath = planSuperSlashCommand({
+      rest: "add /workspace/docs",
+      projects,
+      activeProject: web,
+      activeThreadId: "thread-1",
+      threadProjectId: web.id,
+      managedProjectIds: [api.id],
+      baseDir: web.workspaceRoot,
+    });
+    assert.equal(addedByPath.kind, "update");
+    if (addedByPath.kind === "update") {
+      assert.deepEqual(addedByPath.managedProjectIds, [api.id, docs.id]);
+    }
+
+    const removed = planSuperSlashCommand({
+      rest: "remove Backend API",
+      projects,
+      activeProject: web,
+      activeThreadId: "thread-1",
+      threadProjectId: web.id,
+      managedProjectIds: [api.id, docs.id],
+      baseDir: web.workspaceRoot,
+    });
+    assert.equal(removed.kind, "update");
+    if (removed.kind === "update") {
+      assert.deepEqual(removed.managedProjectIds, [docs.id]);
+    }
+
+    const cleared = planSuperSlashCommand({
+      rest: "clear",
+      projects,
+      activeProject: web,
+      activeThreadId: "thread-1",
+      threadProjectId: web.id,
+      managedProjectIds: [api.id],
+      baseDir: web.workspaceRoot,
+    });
+    assert.equal(cleared.kind, "update");
+    if (cleared.kind === "update") {
+      assert.deepEqual(cleared.managedProjectIds, []);
+    }
+
+    const noThread = planSuperSlashCommand({
+      rest: "add Backend API",
+      projects,
+      activeProject: web,
+      activeThreadId: null,
+      threadProjectId: null,
+      managedProjectIds: [],
+      baseDir: web.workspaceRoot,
+    });
+    assert.equal(noThread.kind, "notice");
+    if (noThread.kind === "notice") {
+      assert.equal(noThread.level, "warning");
+    }
+
+    const extraProjects = Array.from({ length: THREAD_MANAGED_PROJECTS_MAX + 1 }, (_, index) =>
+      makeProject(`proj-${index}`, `Proj ${index}`, `/workspace/p-${index}`),
+    );
+    const overLimit = planSuperSlashCommand({
+      rest: `add proj-${THREAD_MANAGED_PROJECTS_MAX}`,
+      projects: [web, ...extraProjects],
+      activeProject: web,
+      activeThreadId: "thread-1",
+      threadProjectId: web.id,
+      managedProjectIds: extraProjects
+        .slice(0, THREAD_MANAGED_PROJECTS_MAX)
+        .map((project) => project.id),
+      baseDir: web.workspaceRoot,
+    });
+    assert.equal(overLimit.kind, "notice");
+    if (overLimit.kind === "notice") {
+      assert.equal(overLimit.level, "error");
+      assert.include(overLimit.body, `${THREAD_MANAGED_PROJECTS_MAX}`);
+    }
   });
 });

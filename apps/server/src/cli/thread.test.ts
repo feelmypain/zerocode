@@ -774,3 +774,415 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+const superCliTestLayer = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ZEROCODE_PORT: "3773" } })),
+);
+
+const threadDetailFixture = (overrides: Record<string, unknown> = {}) => ({
+  threadId,
+  projectId: ProjectId.make("project-web"),
+  managedProjectIds: [] as Array<ProjectId>,
+  title: "Super Thread",
+  createdBy: "user",
+  creationSource: "web",
+  status: "idle",
+  latestRunId: null,
+  activeRunId: null,
+  providerInstanceId: "codex",
+  model: "gpt-5.4",
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  linkedPullRequest: null,
+  titleRegeneration: null,
+  branch: null,
+  worktreePath: null,
+  parentThreadId: null,
+  relationshipToParent: null,
+  runCount: 0,
+  itemCount: 0,
+  pendingRequestCount: 0,
+  archived: false,
+  settled: false,
+  settledAt: null,
+  snoozed: false,
+  snoozedUntil: null,
+  createdAt: "2026-04-20T00:00:00.000Z",
+  updatedAt: "2026-04-20T00:00:00.000Z",
+  ...overrides,
+});
+
+it.effect(
+  "start resolves repeatable --manage-project by id, title, and path and rejects unknown projects",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs
+        .makeTempDirectoryScoped({ prefix: "zerocode-thread-super-start-" })
+        .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+      const baseDir = path.join(root, "state");
+      const webRoot = path.join(root, "web");
+      const apiRoot = path.join(root, "api");
+      const docsRoot = path.join(root, "docs");
+      yield* fs.makeDirectory(webRoot, { recursive: true });
+      yield* fs.makeDirectory(apiRoot, { recursive: true });
+      yield* fs.makeDirectory(docsRoot, { recursive: true });
+      yield* persistServerRuntimeState({
+        path: path.join(baseDir, "userdata", "server-runtime.json"),
+        state: yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: 3_773,
+        }),
+      });
+      const projects = [
+        { id: ProjectId.make("project-web"), title: "Web App", workspaceRoot: webRoot },
+        { id: ProjectId.make("project-api"), title: "Backend API", workspaceRoot: apiRoot },
+        { id: ProjectId.make("project-docs"), title: "Docs Site", workspaceRoot: docsRoot },
+      ];
+      const launchCalls: Array<Record<string, unknown>> = [];
+      using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+        Effect.succeed({
+          call: (tool, args) => {
+            if (tool === "zerocode_project_list") {
+              return Effect.succeed({ structuredContent: { projects, nextCursor: null } });
+            }
+            if (tool === "zerocode_thread_launch") {
+              launchCalls.push(args);
+              return Effect.succeed({
+                structuredContent: {
+                  threadId,
+                  projectId: args.projectId,
+                  managedProjectIds: args.managedProjectIds ?? [],
+                  runId: null,
+                },
+              });
+            }
+            return Effect.die(`unexpected ${tool} call`);
+          },
+        }),
+      );
+
+      yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "start",
+        ".",
+        "Ship full-stack feature",
+        "--manage-project",
+        "Backend API",
+        "--manage-project",
+        docsRoot,
+        "--manage-project",
+        "project-web",
+        "--manage-project",
+        "project-api",
+        "--json",
+        "--base-dir",
+        baseDir,
+      ]).pipe(Effect.provideService(HostProcess.WorkingDirectory, webRoot));
+
+      assert.deepStrictEqual(launchCalls[0]?.managedProjectIds, [
+        ProjectId.make("project-api"),
+        ProjectId.make("project-docs"),
+      ]);
+      const output = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as {
+        readonly managedProjectIds: ReadonlyArray<string>;
+      };
+      assert.deepStrictEqual(output.managedProjectIds, ["project-api", "project-docs"]);
+
+      const missingError = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "start",
+        ".",
+        "Ship feature",
+        "--manage-project",
+        "does-not-exist",
+        "--base-dir",
+        baseDir,
+      ]).pipe(Effect.provideService(HostProcess.WorkingDirectory, webRoot), Effect.flip);
+      assert.strictEqual(missingError._tag, "ThreadProjectNotFoundError");
+    }).pipe(Effect.scoped, Effect.provide(superCliTestLayer)),
+);
+
+it.effect("projects list, add, remove, and set manage thread super-project folders", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs
+      .makeTempDirectoryScoped({ prefix: "zerocode-thread-projects-" })
+      .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+    const baseDir = path.join(root, "state");
+    const webRoot = path.join(root, "web");
+    const apiRoot = path.join(root, "api");
+    const docsRoot = path.join(root, "docs");
+    yield* fs.makeDirectory(webRoot, { recursive: true });
+    yield* fs.makeDirectory(apiRoot, { recursive: true });
+    yield* fs.makeDirectory(docsRoot, { recursive: true });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const projects = [
+      { id: ProjectId.make("project-web"), title: "Web App", workspaceRoot: webRoot },
+      { id: ProjectId.make("project-api"), title: "Backend API", workspaceRoot: apiRoot },
+      { id: ProjectId.make("project-docs"), title: "Docs Site", workspaceRoot: docsRoot },
+    ];
+    let currentManaged: Array<ProjectId> = [];
+    const updateCalls: Array<Record<string, unknown>> = [];
+
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          if (tool === "zerocode_project_list") {
+            return Effect.succeed({ structuredContent: { projects, nextCursor: null } });
+          }
+          if (tool === "zerocode_thread_read") {
+            return Effect.succeed({
+              structuredContent: {
+                thread: threadDetailFixture({ managedProjectIds: [...currentManaged] }),
+                recentRuns: [],
+                items: [],
+                nextPosition: null,
+                hasMore: false,
+              },
+            });
+          }
+          if (tool === "zerocode_thread_update") {
+            updateCalls.push(args);
+            currentManaged = [...(args.managedProjectIds as Array<ProjectId>)];
+            return Effect.succeed({
+              structuredContent: {
+                threadId,
+                action: "set_managed_projects",
+                commandId: "cmd-1",
+                sequence: updateCalls.length,
+                title: "Super Thread",
+                managedProjectIds: [...currentManaged],
+                titleRegeneration: null,
+                linkedPullRequest: null,
+                updatedAt: "2026-04-20T00:00:00.000Z",
+              },
+            });
+          }
+          return Effect.die(`unexpected ${tool} call`);
+        },
+      }),
+    );
+
+    const run = (args: ReadonlyArray<string>) =>
+      Command.runWith(threadCommand, { version: "0.0.0" })([...args, "--base-dir", baseDir]).pipe(
+        Effect.provideService(HostProcess.WorkingDirectory, webRoot),
+      );
+
+    yield* run(["projects", "add", threadId, "Backend API", docsRoot, "project-web", "--json"]);
+    assert.deepStrictEqual(updateCalls.at(-1), {
+      threadId,
+      action: "set_managed_projects",
+      managedProjectIds: ["project-api", "project-docs"],
+    });
+    const added = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as {
+      readonly managedProjectIds: ReadonlyArray<string>;
+      readonly primaryProject: { readonly id: string; readonly title: string };
+    };
+    assert.strictEqual(added.primaryProject.id, "project-web");
+    assert.deepStrictEqual(added.managedProjectIds, ["project-api", "project-docs"]);
+
+    const beforeListCount = (yield* TestConsole.logLines).length;
+    yield* run(["projects", "list", threadId]);
+    const listOutput = (yield* TestConsole.logLines).slice(beforeListCount).join("\n");
+    assert.include(listOutput, "Primary Project:");
+    assert.include(listOutput, `Web App  ${webRoot}  (project-web)`);
+    assert.include(listOutput, "Managed Projects:");
+    assert.include(listOutput, `Backend API  ${apiRoot}  (project-api)`);
+    assert.include(listOutput, `Docs Site  ${docsRoot}  (project-docs)`);
+
+    yield* run(["projects", "remove", threadId, "Backend API", "--json"]);
+    assert.deepStrictEqual(updateCalls.at(-1), {
+      threadId,
+      action: "set_managed_projects",
+      managedProjectIds: ["project-docs"],
+    });
+
+    yield* run(["projects", "set", threadId, "project-api", "--json"]);
+    assert.deepStrictEqual(updateCalls.at(-1), {
+      threadId,
+      action: "set_managed_projects",
+      managedProjectIds: ["project-api"],
+    });
+
+    yield* run(["projects", "set", threadId, "--clear", "--json"]);
+    assert.deepStrictEqual(updateCalls.at(-1), {
+      threadId,
+      action: "set_managed_projects",
+      managedProjectIds: [],
+    });
+
+    const badClear = yield* run(["projects", "set", threadId, "--clear", "project-api"]).pipe(
+      Effect.flip,
+    );
+    assert.strictEqual(badClear._tag, "ThreadUsageError");
+  }).pipe(Effect.scoped, Effect.provide(superCliTestLayer)),
+);
+
+it.effect("show and list surface managed projects in both text and json modes", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs
+      .makeTempDirectoryScoped({ prefix: "zerocode-thread-super-view-" })
+      .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+    const baseDir = path.join(root, "state");
+    const webRoot = path.join(root, "web");
+    const apiRoot = path.join(root, "api");
+    const docsRoot = path.join(root, "docs");
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const projects = [
+      { id: ProjectId.make("project-web"), title: "Web App", workspaceRoot: webRoot },
+      { id: ProjectId.make("project-api"), title: "Backend API", workspaceRoot: apiRoot },
+      { id: ProjectId.make("project-docs"), title: "Docs Site", workspaceRoot: docsRoot },
+    ];
+    const managedIds = [ProjectId.make("project-api"), ProjectId.make("project-docs")];
+
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool) => {
+          if (tool === "zerocode_project_list") {
+            return Effect.succeed({ structuredContent: { projects, nextCursor: null } });
+          }
+          if (tool === "zerocode_thread_list") {
+            return Effect.succeed({
+              structuredContent: {
+                projectId: "project-web",
+                currentThreadId: null,
+                threads: [
+                  {
+                    threadId: "thread-super",
+                    projectId: "project-web",
+                    managedProjectIds: managedIds,
+                    title: "Cross-repo work",
+                    createdBy: "user",
+                    creationSource: "web",
+                    status: "idle",
+                    latestRunId: null,
+                    providerInstanceId: "codex",
+                    model: "gpt-5.4",
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    linkedPullRequest: null,
+                    settled: false,
+                    settledAt: null,
+                    snoozed: false,
+                    snoozedUntil: null,
+                    parentThreadId: null,
+                    relationshipToParent: null,
+                    itemCount: 0,
+                    createdAt: "2026-04-20T00:00:00.000Z",
+                    updatedAt: "2026-04-20T00:00:00.000Z",
+                  },
+                  {
+                    threadId: "thread-plain",
+                    projectId: "project-web",
+                    title: "Single-repo work",
+                    createdBy: "user",
+                    creationSource: "web",
+                    status: "idle",
+                    latestRunId: null,
+                    providerInstanceId: "codex",
+                    model: "gpt-5.4",
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                    linkedPullRequest: null,
+                    settled: false,
+                    settledAt: null,
+                    snoozed: false,
+                    snoozedUntil: null,
+                    parentThreadId: null,
+                    relationshipToParent: null,
+                    itemCount: 0,
+                    createdAt: "2026-04-20T00:00:00.000Z",
+                    updatedAt: "2026-04-20T00:00:00.000Z",
+                  },
+                ],
+                nextCursor: null,
+                total: 2,
+              },
+            });
+          }
+          if (tool === "zerocode_thread_read") {
+            return Effect.succeed({
+              structuredContent: {
+                thread: threadDetailFixture({ managedProjectIds: managedIds }),
+                recentRuns: [],
+                items: [],
+                nextPosition: null,
+                hasMore: false,
+              },
+            });
+          }
+          return Effect.die(`unexpected ${tool} call`);
+        },
+      }),
+    );
+
+    const beforeList = (yield* TestConsole.logLines).length;
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "list",
+      "--project",
+      "project-web",
+      "--base-dir",
+      baseDir,
+    ]);
+    const listLines = (yield* TestConsole.logLines).slice(beforeList).map(String);
+    assert.include(listLines[0]!, "Web App (+2)");
+    assert.notInclude(listLines[1]!, "(+");
+
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "list",
+      "--project",
+      "project-web",
+      "--json",
+      "--base-dir",
+      baseDir,
+    ]);
+    const listJson = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<{
+      readonly threadId: string;
+      readonly managedProjectIds: ReadonlyArray<string>;
+    }>;
+    assert.deepStrictEqual(listJson[0]?.managedProjectIds, ["project-api", "project-docs"]);
+    assert.deepStrictEqual(listJson[1]?.managedProjectIds, []);
+
+    const beforeShow = (yield* TestConsole.logLines).length;
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "show",
+      threadId,
+      "--base-dir",
+      baseDir,
+    ]);
+    const showText = (yield* TestConsole.logLines).slice(beforeShow).join("\n");
+    assert.include(showText, "Managed Projects:");
+    assert.include(showText, `Backend API  ${apiRoot}  (project-api)`);
+    assert.include(showText, `Docs Site  ${docsRoot}  (project-docs)`);
+
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "show",
+      threadId,
+      "--json",
+      "--base-dir",
+      baseDir,
+    ]);
+    const showJson = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as {
+      readonly thread: { readonly managedProjectIds: ReadonlyArray<string> };
+    };
+    assert.deepStrictEqual(showJson.thread.managedProjectIds, ["project-api", "project-docs"]);
+  }).pipe(Effect.scoped, Effect.provide(superCliTestLayer)),
+);

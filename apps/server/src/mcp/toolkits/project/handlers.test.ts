@@ -32,7 +32,10 @@ import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as DocumentText from "../../../provider/DocumentText.ts";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorDispatchError,
+  OrchestratorRuntimeModeAboveCeilingError,
+} from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -162,6 +165,9 @@ const clientLaunchHarness = (input: {
             thread: {
               id: launch.threadId,
               projectId: launch.projectId,
+              ...(launch.managedProjectIds === undefined
+                ? {}
+                : { managedProjectIds: launch.managedProjectIds }),
               title: launch.title,
               modelSelection: launch.modelSelection,
             },
@@ -921,7 +927,9 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     for (const source of ["setting", "zerocode.json"] as const) {
-      const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-launch-env-mode-" });
+      const repo = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "zerocode-launch-env-mode-",
+      });
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
       const { projectId, dependencies } = clientLaunchHarness({
         runtimeModeCeiling: "auto",
@@ -1280,7 +1288,10 @@ it.effect("an agent's clone is not cut off while git is still transferring", () 
     );
 
     const clone = yield* toolkit
-      .handle("zerocode_project_clone", { remoteUrl: "https://example.test/repo.git", destinationPath })
+      .handle("zerocode_project_clone", {
+        remoteUrl: "https://example.test/repo.git",
+        destinationPath,
+      })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(repositories), Effect.forkChild);
     yield* Deferred.await(started);
     // A large repository over a slow link; agents' MCP calls get a far longer budget.
@@ -1465,5 +1476,72 @@ it.effect("a project update or create that is refused tells the agent why", () =
       })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
     expect(dropped.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+  }),
+);
+
+it.effect("zerocode_thread_launch forwards managedProjectIds and surfaces validation errors", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const managedA = ProjectId.make("project:managed-a");
+    const managedB = ProjectId.make("project:managed-b");
+    const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(harness.dependencies),
+        ),
+      ),
+    );
+
+    const created = yield* toolkit
+      .handle("zerocode_thread_launch", {
+        projectId: harness.projectId,
+        managedProjectIds: [managedA, managedB],
+        title: "Super project",
+        message: "Coordinate changes across repos",
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(harness.dependencies));
+
+    expect(launched[0]?.managedProjectIds).toEqual([managedA, managedB]);
+    expect(created.at(-1)?.result).toMatchObject({
+      projectId: harness.projectId,
+      managedProjectIds: [managedA, managedB],
+    });
+
+    const failingDeps = Layer.merge(
+      harness.dependencies,
+      Layer.mock(ThreadLaunch.ThreadLaunchService)({
+        checkWorktreeBase: () => Effect.void,
+        launch: (launch) =>
+          Effect.fail(
+            new ThreadLaunch.ThreadLaunchError({
+              operation: "create-thread",
+              commandId: launch.commandId,
+              projectId: launch.projectId,
+              cause: new OrchestratorDispatchError({
+                commandId: launch.commandId,
+                commandType: "thread.create",
+                cause: "Managed project project:missing was not found.",
+              }),
+            }),
+          ),
+      }),
+    );
+    const failingToolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(failingDeps)),
+      ),
+    );
+    const rejected = yield* failingToolkit
+      .handle("zerocode_thread_launch", {
+        projectId: harness.projectId,
+        managedProjectIds: [ProjectId.make("project:missing")],
+        title: "Missing managed",
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(failingDeps));
+    expect(rejected.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: "Managed project project:missing was not found.",
+    });
   }),
 );

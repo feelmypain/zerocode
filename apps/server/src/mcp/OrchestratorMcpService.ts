@@ -1024,6 +1024,7 @@ function listItemFromShell(
   return {
     threadId: shell.id,
     projectId: shell.projectId,
+    managedProjectIds: shell.managedProjectIds ?? [],
     title: shell.title,
     link: threadLinkFor(scope, shell.id, shell.title),
     createdBy: shell.createdBy,
@@ -1063,6 +1064,7 @@ function threadDetail(
   return {
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
+    managedProjectIds: projection.thread.managedProjectIds ?? [],
     title: projection.thread.title,
     link: threadLinkFor(scope, projection.thread.id, projection.thread.title),
     createdBy: projection.thread.createdBy,
@@ -3418,6 +3420,9 @@ const make = Effect.gen(function* () {
                   commandId,
                   threadId,
                   projectId: parent.thread.projectId,
+                  ...(request.managedProjectIds === undefined
+                    ? {}
+                    : { managedProjectIds: request.managedProjectIds }),
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
                   modelSelection: target.modelSelection,

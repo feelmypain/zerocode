@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { threadNotFound } from "./threadAccess.ts";
 
@@ -63,7 +64,10 @@ function metadataCommand(input: {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly update: ThreadMetadataMcpUpdateInput;
-}): Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }> {
+}): Extract<
+  OrchestrationV2Command,
+  { readonly type: "thread.metadata.update" | "thread.managed-projects.set" }
+> {
   switch (input.update.action) {
     case "rename":
       return {
@@ -79,6 +83,13 @@ function metadataCommand(input: {
         threadId: input.threadId,
         regenerateTitle: true,
       };
+    case "set_managed_projects":
+      return {
+        type: "thread.managed-projects.set",
+        commandId: input.commandId,
+        threadId: input.threadId,
+        managedProjectIds: input.update.managedProjectIds!,
+      };
   }
 }
 
@@ -88,7 +99,7 @@ function resultFromThread(input: {
   readonly sequence: number;
   readonly thread: Pick<
     OrchestrationV2AppThread,
-    "id" | "title" | "titleRegeneration" | "linkedPullRequest" | "updatedAt"
+    "id" | "title" | "managedProjectIds" | "titleRegeneration" | "linkedPullRequest" | "updatedAt"
   >;
 }): ThreadMetadataMcpUpdateResult {
   return {
@@ -97,6 +108,7 @@ function resultFromThread(input: {
     commandId: input.commandId,
     sequence: input.sequence,
     title: input.thread.title,
+    managedProjectIds: input.thread.managedProjectIds ?? [],
     titleRegeneration:
       input.thread.titleRegeneration === undefined || input.thread.titleRegeneration === null
         ? null
@@ -169,17 +181,20 @@ const make = Effect.gen(function* () {
         Effect.mapError((error) =>
           failure(
             "orchestration_error",
-            `Unable to ${input.action} for thread ${threadId}: ${errorMessage(error)}`,
+            `Unable to ${input.action} for thread ${threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
           ),
         ),
       );
-    const metadataEvent = dispatched.storedEvents.find(
-      (stored) => stored.event.type === "thread.metadata-updated",
+    const updatedEvent = dispatched.storedEvents.find(
+      (stored) =>
+        stored.event.type === "thread.metadata-updated" ||
+        stored.event.type === "thread.managed-projects-updated",
     );
-    // Retries may find stored events compacted away; answer from the projection.
+    // Retries and no-op updates may produce no stored events; answer from the projection.
     const thread =
-      metadataEvent?.event.type === "thread.metadata-updated"
-        ? metadataEvent.event.payload
+      updatedEvent?.event.type === "thread.metadata-updated" ||
+      updatedEvent?.event.type === "thread.managed-projects-updated"
+        ? updatedEvent.event.payload
         : yield* threadManagement
             .getThreadShell(threadId)
             .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));

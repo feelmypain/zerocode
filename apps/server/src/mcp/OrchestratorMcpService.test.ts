@@ -6109,3 +6109,248 @@ describe("OrchestratorMcpService thread stop", () => {
     }),
   );
 });
+
+describe("OrchestratorMcpService managedProjectIds", () => {
+  const primaryProjectId = ProjectId.make("project:super-primary");
+  const managedA = ProjectId.make("project:super-managed-a");
+  const managedB = ProjectId.make("project:super-managed-b");
+  const superThreadId = ThreadId.make("thread:super-mcp");
+  const parentThreadId = ThreadId.make("thread:super-parent");
+  const now = DateTime.makeUnsafe("2026-04-20T00:00:00Z");
+  const client: McpInvocationScope = {
+    environmentId: EnvironmentId.make("environment:super"),
+    requestNamespace: "client:super",
+    thread: undefined,
+    client: { sessionId: "super", label: "Claude Code", access: "full-access" },
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
+
+  it.effect(
+    "returns managedProjectIds in listThreads and readThread and forwards them in createThreads",
+    () =>
+      Effect.gen(function* () {
+        const superShell: OrchestrationV2ThreadShell = {
+          ...liveThreadShell(superThreadId),
+          projectId: primaryProjectId,
+          managedProjectIds: [managedA, managedB],
+        };
+        const parentShell: OrchestrationV2ThreadShell = {
+          ...liveThreadShell(parentThreadId),
+          projectId: primaryProjectId,
+          managedProjectIds: [],
+        };
+        const dispatchedCommands: Array<OrchestrationV2ServerCommand> = [];
+        const createdById = new Map<ThreadId, OrchestrationV2ThreadShell>();
+        const makeThread = (shell: OrchestrationV2ThreadShell) => ({
+          id: shell.id,
+          projectId: shell.projectId,
+          managedProjectIds: shell.managedProjectIds,
+          title: shell.title,
+          providerInstanceId: shell.providerInstanceId,
+          modelSelection: shell.modelSelection,
+          runtimeMode: shell.runtimeMode,
+          interactionMode: shell.interactionMode,
+          branch: shell.branch,
+          worktreePath: shell.worktreePath,
+          linkedPullRequest: null,
+          activeProviderThreadId: null,
+          lineage: shell.lineage,
+          forkedFrom: null,
+          createdBy: shell.createdBy,
+          creationSource: shell.creationSource,
+          createdAt: shell.createdAt,
+          updatedAt: shell.updatedAt,
+          archivedAt: null,
+          deletedAt: null,
+        });
+
+        const serviceLayer = layerOrchestratorService.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              ServerSettings.layerTest(),
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.succeed([
+                  {
+                    instanceId: parentShell.providerInstanceId,
+                    driver: ProviderDriverKind.make("codex"),
+                    enabled: true,
+                    installed: true,
+                    version: "test",
+                    status: "ready",
+                    auth: { status: "authenticated" },
+                    checkedAt: "2026-04-20T00:00:00.000Z",
+                    models: [
+                      {
+                        slug: parentShell.modelSelection.model,
+                        name: parentShell.modelSelection.model,
+                        isCustom: false,
+                        capabilities: null,
+                      },
+                    ],
+                    slashCommands: [],
+                    skills: [],
+                  },
+                ]),
+                refreshInstance: () => Effect.succeed([]),
+              }),
+              Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+                list: () => Effect.succeed([parentShell.providerInstanceId]),
+                get: () =>
+                  Effect.succeed({
+                    instanceId: parentShell.providerInstanceId,
+                  } as never),
+              }),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: (id) =>
+                  id === primaryProjectId || id === managedA || id === managedB
+                    ? Effect.succeedSome({
+                        id,
+                        title: id,
+                        workspaceRoot: `/projects/${id}`,
+                        defaultModelSelection: null,
+                        scripts: [],
+                        createdAt: "2026-04-20T00:00:00.000Z",
+                        updatedAt: "2026-04-20T00:00:00.000Z",
+                        deletedAt: null,
+                      })
+                    : Effect.succeedNone,
+              }),
+              Layer.mock(SecretRequests.SecretRequests)({}),
+              Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+              Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+              Layer.mock(ThreadManagementService.ThreadManagementService)({
+                listProjectThreads: () => Effect.succeed([superShell]),
+                getShellSnapshot: () =>
+                  Effect.succeed({
+                    threads: [superShell],
+                  } as never),
+                getThreadShell: (id) =>
+                  Effect.succeed(
+                    id === superThreadId
+                      ? superShell
+                      : id === parentThreadId
+                        ? parentShell
+                        : (createdById.get(id) ?? null),
+                  ),
+                getProjectThreadRecords: (input) => {
+                  const found =
+                    input.threadId === superThreadId
+                      ? superShell
+                      : createdById.get(input.threadId)!;
+                  return Effect.succeed({
+                    thread: makeThread(found),
+                    runs: [],
+                    runtimeRequests: [],
+                    providerTurns: [],
+                    messages: [],
+                    turnItems: [],
+                    subagents: [],
+                    contextTransfers: [],
+                  } as never);
+                },
+                getRunCount: () => Effect.succeed(0),
+                getThreadRecords: (id) => {
+                  if (id === parentThreadId) {
+                    return Effect.succeed({
+                      thread: makeThread(parentShell),
+                      runs: [
+                        {
+                          id: RunId.make("run:parent-active"),
+                          threadId: parentThreadId,
+                          ordinal: 1,
+                          status: "running",
+                          providerInstanceId: parentShell.providerInstanceId,
+                          modelSelection: parentShell.modelSelection,
+                          rootNodeId: NodeId.make("node:parent-root"),
+                          userMessageId: MessageId.make("msg:parent"),
+                          providerThreadId: null,
+                          activeAttemptId: null,
+                          requestedAt: now,
+                          startedAt: now,
+                          completedAt: null,
+                        },
+                      ],
+                      runtimeRequests: [],
+                      providerTurns: [],
+                      messages: [],
+                      turnItems: [],
+                      subagents: [],
+                      contextTransfers: [],
+                    } as never);
+                  }
+                  const found = id === superThreadId ? superShell : createdById.get(id)!;
+                  return Effect.succeed({
+                    thread: makeThread(found),
+                    runs: [],
+                    runtimeRequests: [],
+                    providerTurns: [],
+                    messages: [],
+                    turnItems: [],
+                    subagents: [],
+                    contextTransfers: [],
+                  } as never);
+                },
+                getTimelinePage: () =>
+                  Effect.succeed({
+                    items: [],
+                    totalItems: 0,
+                    hasMore: false,
+                    hasEarlier: false,
+                  }),
+                hasReceipt: () => Effect.succeed(false),
+                assertProviderInstanceEnabled: () => Effect.void,
+                dispatch: (command) => {
+                  dispatchedCommands.push(command);
+                  if (command.type === "thread.create") {
+                    createdById.set(command.threadId, {
+                      ...liveThreadShell(command.threadId),
+                      projectId: command.projectId,
+                      managedProjectIds: [...(command.managedProjectIds ?? [])],
+                      title: command.title,
+                    });
+                  }
+                  return Effect.succeed({ sequence: dispatchedCommands.length, storedEvents: [] });
+                },
+              }),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const listed = yield* mcp.listThreads(client, { projectId: primaryProjectId });
+          assert.deepStrictEqual(listed.threads[0]?.managedProjectIds, [managedA, managedB]);
+
+          const detail = yield* mcp.readThread(client, { threadId: superThreadId });
+          assert.deepStrictEqual(detail.thread.managedProjectIds, [managedA, managedB]);
+
+          const parentScope: McpInvocationScope = {
+            environmentId: client.environmentId,
+            requestNamespace: "thread:super-parent",
+            thread: {
+              threadId: parentThreadId,
+              providerSessionId: "provider-session:super-parent",
+              providerInstanceId: parentShell.providerInstanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 1,
+          };
+          yield* mcp.createThreads(parentScope, {
+            threads: [{ title: "Created super", managedProjectIds: [managedA, managedB] }],
+            clientRequestId: "super-create-1",
+          });
+          const createCommand = dispatchedCommands.find(
+            (command) => command.type === "thread.create",
+          );
+          assert.isDefined(createCommand);
+          if (createCommand?.type === "thread.create") {
+            assert.deepStrictEqual(createCommand.managedProjectIds, [managedA, managedB]);
+          }
+        }).pipe(Effect.provide(serviceLayer));
+      }),
+  );
+});
