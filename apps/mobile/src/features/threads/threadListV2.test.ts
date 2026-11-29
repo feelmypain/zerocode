@@ -274,6 +274,12 @@ describe("threadListV2RowAccessibilityLabel", () => {
         snoozeWakeLabel: "in 2h",
       }),
     ).toBe("Fix login, in 2h, Codex");
+    expect(
+      threadListV2RowAccessibilityLabel({
+        ...row,
+        managedProjectsCount: 2,
+      }),
+    ).toBe("Fix login, 5m, +2 projects, Codex");
   });
 });
 
@@ -639,6 +645,33 @@ describe("buildThreadListV2Items", () => {
     });
 
     expect(items.map((item) => item.thread.id)).toEqual(["local", "remote"]);
+  });
+
+  it("includes threads whose managedProjectIds match the active project filter", () => {
+    const primaryProjectId = ProjectId.make("project-primary");
+    const managedProjectId = ProjectId.make("project-managed");
+    const unrelatedProjectId = ProjectId.make("project-other");
+    const { items } = buildThreadListV2Items({
+      threads: [
+        makeThread({
+          id: ThreadId.make("super-project-thread"),
+          projectId: primaryProjectId,
+          managedProjectIds: [managedProjectId],
+          title: "Coordinate release",
+        }),
+        makeThread({
+          id: ThreadId.make("unrelated-thread"),
+          projectId: unrelatedProjectId,
+          title: "Other work",
+        }),
+      ],
+      environmentId: null,
+      projectRefs: [{ environmentId, projectId: managedProjectId }],
+      searchQuery: "",
+      now: NOW,
+    });
+
+    expect(items.map((item) => item.thread.id)).toEqual(["super-project-thread"]);
   });
 });
 

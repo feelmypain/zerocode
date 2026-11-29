@@ -107,6 +107,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   NewTaskRepositories: msg("Repositories"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
+  ThreadManagedProjects: msg("Managed projects"),
   WorkflowRun: msg("Run", { $context: "noun, page title for one workflow run" }),
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg("Set up {product}", { product: "ZeroCode Connect" }),
@@ -1072,6 +1073,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
         ).ThreadGuestShareSheet;
       },
       options: sheetRoute({ detent: 0.5 }),
+    }),
+    ThreadManagedProjects: createNativeStackScreen({
+      get screen(): typeof import("./features/threads/ThreadManagedProjectsSheet").ThreadManagedProjectsSheet {
+        return (
+          require("./features/threads/ThreadManagedProjectsSheet") as typeof import("./features/threads/ThreadManagedProjectsSheet")
+        ).ThreadManagedProjectsSheet;
+      },
+      options: SEARCH_SHEET_ROUTE,
     }),
     GitOverview: createNativeStackScreen({
       get screen(): typeof import("./features/threads/git/GitOverviewSheet").GitOverviewSheet {

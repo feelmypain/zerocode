@@ -19,10 +19,12 @@ import {
 import {
   AuthFilesystemReadScope,
   type EnvironmentId,
+  type OrchestrationProjectShell,
   type ProjectId,
   type ScopedThreadRef,
   type TaskFolder,
 } from "@zerocode/contracts";
+import { managedProjectRepositorySections } from "./managedProjectRepositories";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { memo, useState } from "react";
 
@@ -162,6 +164,7 @@ export function ThreadRepositoryRows(props: {
   readonly onTaskFolderChange: () => void;
   /** Says so when no repository is listed, instead of leaving the section blank. */
   readonly explainsEmpty: boolean;
+  readonly managedProjects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly onOpen: (section: ThreadRepositorySection) => void;
 }) {
   const { threadRef, taskFolder } = props;
@@ -179,14 +182,27 @@ export function ThreadRepositoryRows(props: {
   });
   const [addingName, setAddingName] = useState<string | null>(null);
 
-  const sections = threadRepositorySections({
+  const baseSections = threadRepositorySections({
     changed: structure === null ? [] : threadChangedRepositories(structure.projection),
     pinned,
     threadCwd: props.threadCwd,
-    showAll,
+    showAll: true,
     taskFolder,
     reachesTracked: props.reachesTracked,
   });
+  const extraManagedSections = managedProjectRepositorySections({
+    managedProjects: props.managedProjects ?? [],
+    threadCwd: props.threadCwd,
+    existingSections: baseSections.visible,
+  });
+  const combinedSections = [...baseSections.visible, ...extraManagedSections];
+  const sections: ThreadRepositorySections =
+    showAll || combinedSections.length <= THREAD_REPOSITORY_SECTIONS_VISIBLE
+      ? { visible: combinedSections, hidden: [] }
+      : {
+          visible: combinedSections.slice(0, THREAD_REPOSITORY_SECTIONS_VISIBLE),
+          hidden: combinedSections.slice(THREAD_REPOSITORY_SECTIONS_VISIBLE),
+        };
   const addWorktree = async (repository: PinnedThreadRepository) => {
     if (addingName !== null) return;
     setAddingName(repository.name);

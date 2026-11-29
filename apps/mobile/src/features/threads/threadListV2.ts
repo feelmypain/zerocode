@@ -325,6 +325,7 @@ export function threadListV2RowAccessibilityLabel(
     readonly providerNameLabel: string | null;
     readonly hasQueuedMessages: boolean;
     readonly regeneratingTitle: boolean;
+    readonly managedProjectsCount?: number;
   },
   resolve: MessageResolver = m,
 ): string {
@@ -338,6 +339,13 @@ export function threadListV2RowAccessibilityLabel(
   return [
     input.title,
     meta,
+    input.managedProjectsCount !== undefined && input.managedProjectsCount > 0
+      ? resolve(
+          msg("{count, plural, one {+{count} project} other {+{count} projects}}", {
+            count: input.managedProjectsCount,
+          }),
+        )
+      : null,
     input.providerNameLabel,
     input.hasQueuedMessages ? resolve(msg("messages queued to send")) : null,
     input.regeneratingTitle ? resolve(msg("regenerating title")) : null,
@@ -780,7 +788,11 @@ export function buildThreadListV2Items(input: {
       thread.ephemeral !== true &&
       isListedThreadLineage(thread.lineage) &&
       (input.environmentId === null || thread.environmentId === input.environmentId) &&
-      (projectKeys === null || projectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+      (projectKeys === null ||
+        projectKeys.has(`${thread.environmentId}:${thread.projectId}`) ||
+        thread.managedProjectIds.some((projectId) =>
+          projectKeys.has(`${thread.environmentId}:${projectId}`),
+        )),
   );
   // The same matches as the command palette, typo fallback included. Only
   // listed threads are ranked: a hidden exact match must not turn typos off.

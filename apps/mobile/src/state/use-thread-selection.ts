@@ -69,6 +69,7 @@ function threadDetailToShell(
   return presentThreadShell(environmentId, {
     id: thread.id,
     projectId: thread.projectId,
+    ...(thread.managedProjectIds?.length ? { managedProjectIds: thread.managedProjectIds } : {}),
     title: thread.title,
     providerInstanceId: thread.providerInstanceId,
     modelSelection: thread.modelSelection,

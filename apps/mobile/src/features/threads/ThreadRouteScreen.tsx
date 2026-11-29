@@ -32,6 +32,7 @@ import {
   EnvironmentId,
   isProviderNativeSubagentThread,
   MessageId,
+  normalizeManagedProjectIds,
   ThreadId,
   type ProjectScript,
 } from "@zerocode/contracts";
@@ -853,7 +854,9 @@ function ThreadRouteContent(
         ? () => void handleMergeBack()
         : undefined,
     currentBranch: selectedThread?.branch ?? null,
-    tracksRepositories: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
+    tracksRepositories:
+      (selectedThreadProject?.trackedFolders?.length ?? 0) > 0 ||
+      (selectedThread?.managedProjectIds.length ?? 0) > 0,
     gitStatus: gitStatus.data,
     gitOperationLabel: gitState.gitOperationLabel,
     canOpenTerminal:
@@ -1089,6 +1092,14 @@ function ThreadRouteContent(
               title={selectedThread.title}
               subtitle={threadStatusLabel ?? headerSubtitle}
               ephemeral={selectedThread.ephemeral === true}
+              managedProjectCount={
+                threadStatusLabel === null
+                  ? normalizeManagedProjectIds(
+                      selectedThread.managedProjectIds,
+                      selectedThread.projectId,
+                    ).length
+                  : 0
+              }
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
               inspectorMode={inspectorMode}

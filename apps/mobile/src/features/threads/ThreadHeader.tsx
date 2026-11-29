@@ -18,6 +18,7 @@ export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly ephemeral?: boolean;
+  readonly managedProjectCount?: number;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
@@ -33,11 +34,19 @@ export function ThreadHeader(props: {
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const subtitle = props.ephemeral
-    ? props.subtitle
-      ? `${gt("Ephemeral")} · ${props.subtitle}`
-      : gt("Ephemeral")
-    : props.subtitle;
+  const managedProjectsBadge =
+    props.managedProjectCount !== undefined && props.managedProjectCount > 0
+      ? gt("{count, plural, one {+{count} project} other {+{count} projects}}", {
+          count: props.managedProjectCount,
+        })
+      : null;
+  const subtitle = [
+    props.ephemeral ? gt("Ephemeral") : null,
+    props.subtitle || null,
+    managedProjectsBadge,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const actions: AppBarAction[] = props.hasThreadCwd
     ? [
         {

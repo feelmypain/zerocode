@@ -10,7 +10,10 @@ import {
   type ShownOrder,
 } from "@zerocode/client-runtime/state/thread-search";
 import { isShownUnderParent } from "@zerocode/client-runtime/state/threads";
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@zerocode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+} from "@zerocode/contracts";
 import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
@@ -54,7 +57,9 @@ import {
 } from "../../state/entities";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { canThreadManageProjects } from "../threads/ThreadManagedProjectsSheet";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
+import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
@@ -198,7 +203,10 @@ function PaletteRow(props: {
           <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
             {searchMatchHintLabel(props.item.matchHint.field, m)}:{" "}
             {splitSearchText(props.item.matchHint.text, props.item.matchHint.ranges).map((part) => (
-              <Text key={part.start} className={cn("text-sm", part.highlighted && "font-zerocode-bold")}>
+              <Text
+                key={part.start}
+                className={cn("text-sm", part.highlighted && "font-zerocode-bold")}
+              >
                 {part.text}
               </Text>
             ))}
@@ -292,6 +300,12 @@ export function CommandPalette(props: {
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
+  const canOperateActiveThread = useEnvironmentScope(
+    activeThreadRef?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const canManageActiveThreadProjects =
+    canOperateActiveThread && activeThread !== null && canThreadManageProjects(activeThread);
   const contentMatchByKey = new Map(
     search.matches
       .filter((match) => match.source === "user" || match.source === "assistant")
@@ -422,6 +436,15 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
         });
       }
+      if (canManageActiveThreadProjects) {
+        actions.push({
+          key: "manageProjects",
+          kind: "action",
+          title: gt("Manage projects"),
+          searchTerms: ["projects", "super project", "attach", "workspaces", "repositories"],
+          run: () => navigation.navigate("ThreadManagedProjects", activeThreadRef),
+        });
+      }
     }
     const openProjects = projects.filter((project) => project.archivedAt == null);
     const projectItems: CommandPaletteItem[] = [
@@ -500,6 +523,7 @@ export function CommandPalette(props: {
     environments.length,
     canTriage,
     canShareWithGuest,
+    canManageActiveThreadProjects,
     navigation,
     projects,
     runCommand,

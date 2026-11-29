@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../../native/useOpenPullRequest";
 import {
@@ -7,7 +8,13 @@ import {
   requiresDefaultBranchConfirmation,
 } from "@zerocode/client-runtime/state/vcs";
 import type { ThreadRepositorySection } from "@zerocode/client-runtime/state/thread-repositories";
-import { EnvironmentId, ThreadId } from "@zerocode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  normalizeManagedProjectIds,
+  ThreadId,
+  type OrchestrationProjectShell,
+} from "@zerocode/contracts";
 import { sourceControlClients } from "@zerocode/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "@zerocode/client-runtime/change-request-term";
 import {
@@ -31,7 +38,9 @@ import { SheetPane } from "../../../components/ui/SheetPane";
 import { InspectorSheetContext } from "../../layout/workspace-inspector-sheet";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { filesystemEnvironment } from "../../../state/filesystem";
+import { environmentProjects } from "../../../state/projects";
 import { useEnvironmentQuery } from "../../../state/query";
+import { useEnvironmentScope } from "../../../state/session";
 import {
   gitRepositoryRouteParams,
   gitRepositoryTargetFromRoute,
@@ -47,7 +56,12 @@ import { useSelectedThreadGitState } from "../../../state/use-selected-thread-gi
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
 import { vcsEnvironment } from "../../../state/vcs";
 import { menuItemIconName, statusSummary } from "./gitSheetComponents";
+import { managedProjectRepositorySections } from "./managedProjectRepositories";
 import { ThreadRepositoryRows } from "./ThreadRepositoryRows";
+import {
+  canThreadManageProjects,
+  formatManagedProjectsSummary,
+} from "../ThreadManagedProjectsSheet";
 import {
   LinkedPullRequestRow,
   linkedPullRequestKey,
@@ -125,9 +139,31 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   );
 
   const isRepo = gitStatus.data?.isRepo ?? true;
+  const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const environmentProjectIndex = useAtomValue(
+    environmentProjects.environmentProjectIndexAtom(environmentId),
+  );
+  const managedProjectIds = selectedThread
+    ? normalizeManagedProjectIds(selectedThread.managedProjectIds, selectedThread.projectId)
+    : [];
+  const managedProjects: ReadonlyArray<OrchestrationProjectShell> = managedProjectIds.flatMap(
+    (projectId) => {
+      const project = environmentProjectIndex.get(projectId);
+      return project ? [project] : [];
+    },
+  );
+  const managedProjectRepositoryCount =
+    repository === undefined
+      ? managedProjectRepositorySections({
+          managedProjects,
+          threadCwd: selectedThreadCwd,
+          existingSections: [],
+        }).length
+      : 0;
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const projectRepositoryCount = selectedThreadProject?.trackedFolders?.length ?? 0;
-  const trackedRepositoryCount = isRepo || repository !== undefined ? 0 : projectRepositoryCount;
+  const trackedRepositoryCount =
+    isRepo || repository !== undefined ? 0 : projectRepositoryCount + managedProjectRepositoryCount;
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
     selectedThread !== null && selectedThreadWorktreePath !== null && projectRepositoryCount > 0
@@ -395,6 +431,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           reachesTracked={reachesTracked}
           onTaskFolderChange={taskFolderQuery.refresh}
           explainsEmpty={!isRepo}
+          managedProjects={managedProjects}
           onOpen={openRepository}
         />
       ) : null}
@@ -453,6 +490,30 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
                     { term: changeRequestTermKind(linkedPrActions.terminology) },
                   )}
                   onPress={linkedPrActions.promptLink}
+                />
+              ) : null}
+              {selectedThread !== null &&
+              canThreadManageProjects(selectedThread) &&
+              (canOperateThread || managedProjectIds.length > 0) ? (
+                <ListRow
+                  icon="folder.badge.plus"
+                  label={gt("Managed projects")}
+                  description={formatManagedProjectsSummary(
+                    {
+                      primaryProjectId: selectedThread.projectId,
+                      managedProjectIds: selectedThread.managedProjectIds,
+                      projectById: environmentProjectIndex,
+                    },
+                    m,
+                  )}
+                  onPress={() =>
+                    presentRoute(() =>
+                      navigation.navigate("ThreadManagedProjects", {
+                        environmentId,
+                        threadId,
+                      }),
+                    )
+                  }
                 />
               ) : null}
             </>

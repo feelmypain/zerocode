@@ -28,8 +28,10 @@ import {
 } from "@zerocode/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
+  normalizeManagedProjectIds,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type ProjectId,
 } from "@zerocode/contracts";
 import { toServerClock } from "@zerocode/client-runtime/clock";
 import type { SnoozePresetSetting } from "@zerocode/contracts/settings";
@@ -55,6 +57,7 @@ import {
 } from "../../components/ProviderIcon";
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -74,6 +77,7 @@ import { useThreadPr } from "../../state/use-thread-pr";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
+import { canThreadManageProjects } from "./ThreadManagedProjectsSheet";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { threadCanArchive } from "../home/threadArchive";
 import { useCanShareWithGuest } from "./useCanShareWithGuest";
@@ -745,6 +749,80 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+const MAX_VISIBLE_MANAGED_PROJECT_CHIPS = 2;
+const EMPTY_MANAGED_PROJECT_IDS: ReadonlyArray<ProjectId> = [];
+
+function ThreadListV2ManagedProjects(props: {
+  readonly environmentId: EnvironmentId;
+  readonly managedProjectIds: ReadonlyArray<ProjectId>;
+  readonly projectByKey: ReadonlyMap<string, EnvironmentProject> | undefined;
+  readonly selected: boolean;
+  readonly sidebarPane: boolean;
+  readonly textClassName: string;
+  readonly iconTintClassName: string;
+  readonly paddingLeft: number;
+}) {
+  const gt = useGT();
+  const visibleIds = props.managedProjectIds.slice(0, MAX_VISIBLE_MANAGED_PROJECT_CHIPS);
+  const resolved = visibleIds.flatMap((projectId) => {
+    const project = props.projectByKey?.get(scopedProjectKey(props.environmentId, projectId));
+    return project ? [project] : [];
+  });
+  const overflowCount = props.managedProjectIds.length - resolved.length;
+  const chipBgClassName = props.selected
+    ? "bg-thread-selected-foreground/15"
+    : props.sidebarPane
+      ? "border border-drawer-border"
+      : "bg-subtle";
+
+  return (
+    <View className="mt-1 flex-row items-center gap-1" style={{ paddingLeft: props.paddingLeft }}>
+      {resolved.map((project) => (
+        <View
+          key={project.id}
+          className={cn(
+            "max-w-[116px] flex-row items-center gap-1 rounded-md px-1.5 py-0.5",
+            chipBgClassName,
+          )}
+        >
+          <ProjectFavicon
+            environmentId={props.environmentId}
+            faviconPath={project.faviconPath}
+            projectIcon={project.projectIcon}
+            size={12}
+            projectTitle={project.title}
+            workspaceRoot={project.workspaceRoot}
+          />
+          <Text className={cn("shrink text-2xs", props.textClassName)} numberOfLines={1}>
+            {project.title}
+          </Text>
+        </View>
+      ))}
+      {overflowCount > 0 ? (
+        <View
+          className={cn("flex-row items-center gap-1 rounded-md px-1.5 py-0.5", chipBgClassName)}
+        >
+          {resolved.length === 0 ? (
+            <SymbolView
+              name="folder"
+              size={11}
+              tintColorClassName={props.iconTintClassName}
+              type="monochrome"
+            />
+          ) : null}
+          <Text className={cn("text-2xs font-zerocode-medium", props.textClassName)}>
+            {resolved.length === 0
+              ? gt("{count, plural, one {+{count} project} other {+{count} projects}}", {
+                  count: overflowCount,
+                })
+              : gt("+{count}", { count: overflowCount })}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
@@ -756,6 +834,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly timeLabel: string;
   readonly snoozePresetMinute: string;
   readonly project: EnvironmentProject | null;
+  readonly projectByKey?: ReadonlyMap<string, EnvironmentProject>;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly environmentLabel: string | null;
@@ -892,6 +971,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     (threads) => threads.has(thread.id),
   );
   const isRegeneratingTitle = thread.titleRegeneration != null;
+  const managedProjectIds =
+    thread.managedProjectIds.length === 0
+      ? EMPTY_MANAGED_PROJECT_IDS
+      : normalizeManagedProjectIds(thread.managedProjectIds, thread.projectId);
   // List items keep marked text so they stay the same objects across a language switch.
   const timeLabel = pendingSync ? gt("Waiting to sync") : props.timeLabel && m(props.timeLabel);
   const snoozeWakeLabelText =
@@ -913,6 +996,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       providerNameLabel,
       hasQueuedMessages: props.hasQueuedMessages === true,
       regeneratingTitle: isRegeneratingTitle,
+      managedProjectsCount: managedProjectIds.length,
     },
     m,
   );
@@ -1071,6 +1155,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
+  const canManageProjects = canOperateThread && canThreadManageProjects(thread);
   const titleMenuItems = useMemo<MenuAction[]>(
     () => [
       {
@@ -1088,6 +1173,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ...(thread.latestRun?.completedAt != null && threadCanArchive(thread.runtime)
         ? [{ id: "mark-unread", title: gt("Mark unread"), image: "envelope.badge" }]
         : []),
+      ...(canManageProjects
+        ? [
+            {
+              id: "manage-projects",
+              title: gt("Manage projects"),
+              image: "folder.badge.plus",
+            } satisfies MenuAction,
+          ]
+        : []),
       ...(canTurnIntoProject
         ? [
             {
@@ -1100,6 +1194,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : []),
     ],
     [
+      canManageProjects,
       canTurnIntoProject,
       gt,
       m,
@@ -1235,6 +1330,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "archive") handleArchive();
       if (nativeEvent.event === "rename") handleRename();
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
+      if (nativeEvent.event === "manage-projects") {
+        navigation.navigate("ThreadManagedProjects", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+      }
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
       if (nativeEvent.event === "mark-unread") {
         void markThreadUnread({
@@ -1506,6 +1607,26 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           )}
         </View>
       </View>
+      {managedProjectIds.length > 0 ? (
+        <ThreadListV2ManagedProjects
+          environmentId={thread.environmentId}
+          managedProjectIds={managedProjectIds}
+          projectByKey={props.projectByKey}
+          selected={selected}
+          sidebarPane={sidebarPane}
+          textClassName={
+            selected
+              ? selectedThreadRowColors.mutedForegroundClassName
+              : rowAppearance.mutedForegroundClassName
+          }
+          iconTintClassName={
+            selected
+              ? selectedThreadRowColors.mutedIconTintClassName
+              : rowAppearance.tertiaryIconTintClassName
+          }
+          paddingLeft={titleTextInset}
+        />
+      ) : null}
       {props.searchMatch ? (
         <View className="mt-1" style={{ paddingLeft: titleTextInset }}>
           <ThreadSearchMatchExcerpt
@@ -1726,7 +1847,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             >
               {thread.title}
             </Text>
-            {providerNameLabel ? (
+            {providerNameLabel || managedProjectIds.length > 0 ? (
               <Text
                 className={cn(
                   "text-xs",
@@ -1737,7 +1858,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 ellipsizeMode="middle"
                 numberOfLines={1}
               >
-                {providerNameLabel}
+                {[
+                  managedProjectIds.length > 0
+                    ? gt("{count, plural, one {+{count} project} other {+{count} projects}}", {
+                        count: managedProjectIds.length,
+                      })
+                    : null,
+                  providerNameLabel,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </Text>
             ) : null}
             {props.searchMatch ? (

@@ -6,7 +6,11 @@ import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@zerocode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+} from "@zerocode/contracts";
 import {
   modelPreferencesMigrationPatch,
   resolveModelPreferences,
@@ -98,6 +102,8 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { environmentProjects } from "../../state/projects";
+import { useEnvironmentScope } from "../../state/session";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNewTaskFlow } from "./new-task-flow-provider";
@@ -125,6 +131,11 @@ import {
 } from "./thread-settings-sheet-state";
 import { formatProviderUpdateRequiredNotice } from "@zerocode/client-runtime/providerUpdateRequiredModels";
 import type { MessageResolver } from "../../i18n/messages";
+import {
+  canThreadManageProjects,
+  formatManagedProjectsSummary,
+  ThreadManagedProjectsView,
+} from "./ThreadManagedProjectsSheet";
 
 const PRIMARY_PROVIDER_DRIVERS: ReadonlySet<string> = new Set([
   "claudeAgent",
@@ -302,6 +313,10 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly managedProjects?: {
+    readonly threadId: ThreadId;
+    readonly summaryLabel: string;
+  };
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -325,6 +340,10 @@ type ThreadSettingsSessionValue = {
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly managedProjects?: {
+    readonly threadId: ThreadId;
+    readonly summaryLabel: string;
+  };
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -647,6 +666,7 @@ function ThreadSettingsSessionProvider(
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
+    managedProjects: props.managedProjects,
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: pendingModel?.selection ?? props.selectedModel,
@@ -961,6 +981,7 @@ function ThreadSettingsOptionsItem(props: {
   readonly animationsReady: boolean;
   readonly bottomInset: number;
   readonly onOpenSubmenu: (submenu: ThreadSettingsSubmenuPage) => void;
+  readonly onOpenManagedProjects: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
@@ -1028,7 +1049,7 @@ function ThreadSettingsOptionsItem(props: {
         })}
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <DisclosureRow
-            isLast
+            isLast={session.managedProjects === undefined}
             label={gt("Runtime", { $context: "agent permission mode setting" })}
             value={(() => {
               const label = session.runtimeModeChoices.find(
@@ -1039,6 +1060,16 @@ function ThreadSettingsOptionsItem(props: {
             onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
           />
         </Animated.View>
+        {session.managedProjects ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <DisclosureRow
+              isLast
+              label={gt("Managed projects")}
+              value={session.managedProjects.summaryLabel}
+              onPress={props.onOpenManagedProjects}
+            />
+          </Animated.View>
+        ) : null}
       </Animated.View>
 
       <Text className="px-5 pb-2 pt-7 text-sm font-zerocode-medium text-foreground-muted">
@@ -1059,6 +1090,7 @@ function ThreadSettingsOptionsItem(props: {
 function ThreadSettingsMainContent(props: {
   readonly bottomInset: number;
   readonly onOpenSubmenu: (submenu: ThreadSettingsSubmenuPage) => void;
+  readonly onOpenManagedProjects: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1157,6 +1189,7 @@ function ThreadSettingsMainContent(props: {
           animationsReady={animationsReady}
           bottomInset={props.bottomInset}
           onOpenSubmenu={props.onOpenSubmenu}
+          onOpenManagedProjects={props.onOpenManagedProjects}
         />
       );
     }
@@ -1310,6 +1343,7 @@ function ThreadSettingsChoiceContent(props: {
 type ThreadSettingsPickerStackParams = {
   ThreadSettingsModels: undefined;
   ThreadSettingsChoice: ThreadSettingsSubmenuPage & { readonly title: string };
+  ThreadSettingsManagedProjects: undefined;
 };
 
 type ThreadSettingsPickerPresentation = {
@@ -1420,6 +1454,7 @@ function ThreadSettingsModelsScreen() {
       <ScreenContent>
         <ThreadSettingsMainContent
           bottomInset={searchToolbarInset}
+          onOpenManagedProjects={() => navigation.navigate("ThreadSettingsManagedProjects")}
           onOpenSubmenu={(submenu) => {
             const title =
               submenu.kind === "runtime"
@@ -1452,6 +1487,22 @@ function ThreadSettingsChoiceScreen() {
   );
 }
 
+function ThreadSettingsManagedProjectsScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
+  const session = useThreadSettingsSession();
+  if (!session.environmentId || !session.managedProjects) {
+    return <View className="flex-1 bg-sheet" />;
+  }
+  return (
+    <ThreadManagedProjectsView
+      environmentId={session.environmentId}
+      threadId={session.managedProjects.threadId}
+      presentation="push"
+      onBack={() => navigation.goBack()}
+    />
+  );
+}
+
 function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) {
   const screenOptions = useSheetStackOptions();
   const gt = useGT();
@@ -1475,6 +1526,11 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
           component={ThreadSettingsChoiceScreen}
           options={({ route }) => ({ title: route.params.title })}
         />
+        <ThreadSettingsPickerStack.Screen
+          name="ThreadSettingsManagedProjects"
+          component={ThreadSettingsManagedProjectsScreen}
+          options={{ title: gt("Managed projects") }}
+        />
       </ThreadSettingsPickerStack.Navigator>
     </ThreadSettingsPickerPresentationContext.Provider>
   );
@@ -1493,10 +1549,18 @@ export function ThreadSettingsPickerScreen(
 export function ExistingThreadSettingsRouteScreen({
   route,
 }: StaticScreenProps<ExistingThreadSettingsRouteParams>) {
+  const m = useMessages();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   // Reads the same environmentId/threadId params as the Thread route beneath it.
   const { selectedThread, selectedThreadDetailRef, selectedEnvironmentRuntime } =
     useThreadSelection();
+  const canOperateThread = useEnvironmentScope(
+    selectedThread?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const environmentProjectIndex = useAtomValue(
+    environmentProjects.environmentProjectIndexAtom(route.params.environmentId),
+  );
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   // Streamed text would otherwise re-render the whole model picker on every delta.
   const structure = useQuietThreadStructure(selectedThreadDetailRef);
@@ -1570,6 +1634,22 @@ export function ExistingThreadSettingsRouteScreen({
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      managedProjects={
+        canThreadManageProjects(selectedThread) &&
+        (canOperateThread || selectedThread.managedProjectIds.length > 0)
+          ? {
+              threadId: selectedThread.id,
+              summaryLabel: formatManagedProjectsSummary(
+                {
+                  primaryProjectId: selectedThread.projectId,
+                  managedProjectIds: selectedThread.managedProjectIds,
+                  projectById: environmentProjectIndex,
+                },
+                m,
+              ),
+            }
+          : undefined
+      }
       onClose={() => navigation.goBack()}
     />
   );
