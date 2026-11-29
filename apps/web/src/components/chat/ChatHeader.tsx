@@ -5,7 +5,7 @@ import {
   type ThreadId,
 } from "@zerocode/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
-import { scopeThreadRef } from "@zerocode/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@zerocode/client-runtime/environment";
 import type { EnvironmentProject } from "@zerocode/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -43,6 +43,7 @@ import {
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { useUiStateStore } from "~/uiStateStore";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { openManageProjectsDialog } from "./managedProjectsDialogState";
@@ -98,12 +99,21 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+  const activeThreadKey = scopedThreadKey(activeThreadRef);
+  const isKeptSuperProject = useUiStateStore((state) =>
+    state.keptSuperProjectThreadKeys.includes(activeThreadKey),
+  );
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
   );
   const activeThreadShell = useQuietThreadShell(isServerThread ? activeThreadRef : null);
   const projects = useProjects();
+  const showKeptSuperProjectBadge =
+    isServerThread &&
+    activeThreadShell !== null &&
+    activeThreadShell.lineage.relationshipToParent !== "subagent" &&
+    isKeptSuperProject;
   const managedProjectNames =
     isServerThread &&
     activeThreadShell !== null &&
@@ -186,6 +196,7 @@ export const ChatHeader = memo(function ChatHeader({
     interfaceFont,
     isRenamingTitle,
     managedProjectNames.length,
+    showKeptSuperProjectBadge,
   ]);
   const renameCommittedRef = useRef(false);
   const startRename = () => {
@@ -417,7 +428,8 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
-          {renamingTitle === null && managedProjectNames.length > 0 ? (
+          {renamingTitle === null &&
+          (managedProjectNames.length > 0 || showKeptSuperProjectBadge) ? (
             <SharedTooltipTrigger
               render={
                 <Badge
@@ -428,13 +440,17 @@ export const ChatHeader = memo(function ChatHeader({
                     canOperateThread ? (
                       <button
                         type="button"
-                        aria-label={gt(
-                          "{count, plural, one {Manage {count} additional project: {projects}} other {Manage {count} additional projects: {projects}}}",
-                          {
-                            count: managedProjectNames.length,
-                            projects: managedProjectNames.join(", "),
-                          },
-                        )}
+                        aria-label={
+                          managedProjectNames.length > 0
+                            ? gt(
+                                "{count, plural, one {Manage {count} additional project: {projects}} other {Manage {count} additional projects: {projects}}}",
+                                {
+                                  count: managedProjectNames.length,
+                                  projects: managedProjectNames.join(", "),
+                                },
+                              )
+                            : gt("Manage Super Project (1 project)")
+                        }
                         onClick={() => openManageProjectsDialog(activeThreadRef)}
                       />
                     ) : undefined
@@ -442,19 +458,26 @@ export const ChatHeader = memo(function ChatHeader({
                 />
               }
               label={
-                canOperateThread ? (
-                  <T>
-                    Managed projects: <Var>{managedProjectNames.join(", ")}</Var>. Click to manage.
-                  </T>
+                managedProjectNames.length > 0 ? (
+                  canOperateThread ? (
+                    <T>
+                      Managed projects: <Var>{managedProjectNames.join(", ")}</Var>. Click to
+                      manage.
+                    </T>
+                  ) : (
+                    <T>
+                      Managed projects: <Var>{managedProjectNames.join(", ")}</Var>
+                    </T>
+                  )
+                ) : canOperateThread ? (
+                  <T>Super Project (1 project). Click to manage.</T>
                 ) : (
-                  <T>
-                    Managed projects: <Var>{managedProjectNames.join(", ")}</Var>
-                  </T>
+                  <T>Super Project (1 project)</T>
                 )
               }
             >
               <LayersIcon aria-hidden="true" />
-              <span>+{managedProjectNames.length}</span>
+              <span>{managedProjectNames.length > 0 ? `+${managedProjectNames.length}` : "1"}</span>
             </SharedTooltipTrigger>
           ) : null}
           {renamingTitle === null && activeThreadEphemeral ? (

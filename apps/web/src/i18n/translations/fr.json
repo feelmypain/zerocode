@@ -2596,6 +2596,13 @@
   "b2332fb96c0a55fb": "Cette heure de report est passée. Choisissez-en une autre.",
   "d07ed4990bbb5323": "Action sur le fil indisponible",
   "82e555245a78f961": "Cette connexion ne peut pas modifier un ou plusieurs des fils sélectionnés.",
+  "272b124b6e046bb5": "Super projet",
+  "34013620482d09dc": "Super projet « {title} » créé",
+  "e4ca543944c5f117": "Impossible de créer le super projet",
+  "708e0d31b934b98a": "Super projet créé avec « {project} »",
+  "ea1ebb4c80047e63": "« {project} » ajouté au super projet",
+  "68537d237c064cf3": "Impossible d’ajouter le projet",
+  "da01c1765b7f55c9": "Impossible de retirer le projet",
   "e54720cac68f2adb": "Tous les projets",
   "ac47f86df1c31a4a": "Échec de la copie de la branche",
   "4e6305459e784fea": "Échec de la copie de l’ID du fil",
@@ -2606,7 +2613,6 @@
   "6f09f810d979df20": "Échec du réveil du fil",
   "e26ae432b56a2577": "Échec de l’épinglage du fil",
   "b08fe4c9d5c1ef5f": "Échec du désépinglage du fil",
-  "da01c1765b7f55c9": "Impossible de retirer le projet",
   "ce12d88ccfbf1221": "Échec du réordonnancement des fils actifs",
   "bfbb62b05e014f62": "Échec du réordonnancement des fils épinglés",
   "195a5029df504a1e": "Échec du report du fil",
@@ -3374,6 +3380,7 @@
   "7514746d2bd43a1c": "Titre du fil",
   "ab42a6d2ab6073d9": "Actions du fil {title}",
   "218d3bfe1f8d7e1d": "{count, plural, one {Gérer {count} projet supplémentaire : {projects}} other {Gérer {count} projets supplémentaires : {projects}}}",
+  "a7a43544e22b227d": "Gérer le super projet (1 projet)",
   "cd8fd5a47060164b": [
     "Nouveau fil dans ",
     {
@@ -3399,6 +3406,8 @@
       "v": "v"
     }
   ],
+  "c11d4311b0e6b9a6": "Super projet (1 projet). Cliquez pour gérer.",
+  "af419a9553ae4536": "Super projet (1 projet)",
   "3a6f4ff28dd28f48": "Supprimée lorsque vous quittez cette discussion. Cliquez pour la conserver définitivement.",
   "e5e3ae40b007a26f": "Supprimée lorsque vous quittez cette discussion.",
   "1f2bec7412b7a065": "Éphémère",
@@ -4181,6 +4190,94 @@
   "45cf8a09ce8995f8": "en échec",
   "7db3cecba8568144": "annulé",
   "0c5771889f55c1fe": "interrompu",
+  "bfbaa9bb21016c6f": "Impossible de mettre à jour le super projet",
+  "6964cd46ac416efd": "Impossible de mettre à jour le super projet.",
+  "13a278071c078c55": "Super projet conservé avec {project}",
+  "517ed068640ce17d": "Impossible de retirer le super projet",
+  "7f3a506e39541e1a": "Impossible de retirer le super projet.",
+  "b228c5130a30b03b": "Super projet retiré",
+  "eb16c347eba791eb": "Impossible de supprimer le super projet",
+  "505571d965d83cc5": "Impossible de supprimer le super projet.",
+  "ba205689d426fedc": "Conversation supprimée, mais impossible de retirer le projet",
+  "297ce308e1181046": "Super projet supprimé et {project} retiré",
+  "7c3c3ad684fd9e18": "Super projet supprimé",
+  "a3813a88c414fdd5": "Options de suppression du super projet",
+  "12bd999a8df3c9cd": "{count, plural, one {Retire également {count} autre conversation de ce projet.} other {Retire également {count} autres conversations de ce projet.}}",
+  "4552b58c404fccdd": "Il ne reste qu’un seul projet",
+  "b9a3ac5c87acf4bd": [
+    "Retirer ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ne laisse que",
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " dans ce super projet. Souhaitez-vous le conserver comme super projet ou supprimer le super projet ?"
+  ],
+  "3dcb51c505aa1407": [
+    "Retirer ces projets ne laisse que ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " dans ce super projet. Souhaitez-vous le conserver comme super projet ou supprimer le super projet ?"
+  ],
+  "4a7691bb9ac11440": [
+    "Conversation : ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "f9979860ae10e869": "Conserver le super projet",
+  "d697558155518bb6": "Supprimer le super projet",
+  "7e86903508f3227b": "Choisissez ce qu’il advient de la conversation et du projet restants.",
+  "5669d36c148d1038": "Conserver la conversation et le projet",
+  "cb9a309046b2c83a": [
+    "Dissout le super projet et conserve « ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " » comme conversation ordinaire dans ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    "."
+  ],
+  "ec775adc121e482f": "Supprimer la conversation avec le super projet",
+  "5b4ca8f5c02296de": [
+    "Supprime définitivement « ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " » et son historique de conversation."
+  ],
+  "1b8f18bd54028361": [
+    "Retirer aussi « ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " » de ZeroCode"
+  ],
+  "d801887187d407ce": "Désinscrit le projet de ZeroCode sans supprimer les fichiers sur le disque.",
+  "ee6fca65a23b80e2": "Conserver la conversation",
+  "f2b9306d4fe51707": "Supprimer la conversation et retirer le projet",
   "f3c70064a22a0c76": "{terminalLabel} ligne {lineStart}",
   "8ba6febaabeb6f14": "{terminalLabel} lignes {lineStart}–{lineEnd}",
   "ac7416afe98ba5f8": "Extrait du terminal, {label}",
@@ -4415,6 +4512,7 @@
   "ea133ba9753852aa": "Effacer",
   "6fd7d998e6522c32": "Retirer {project} du fil",
   "5a1ebe3088d98424": "Gérer",
+  "8742386d1cdd43de": "Principal",
   "9addadee92133163": "Retirer le projet du fil",
   "c206140543c3ed2a": "Démarrage",
   "9c7fbfd113775555": "En cours",
@@ -12145,6 +12243,7 @@
   "18fc8976ddb6783d": ", en échec",
   "10ae251c9435642b": ", terminé",
   "ef436cc0f1cee213": ", en cours",
+  "6b76aed521a09798": "Fusionner",
   "2c3bb8ccf6c38078": "Ignorer l’avis de mise à jour du fournisseur",
   "3cef7762c22f5fb1": "Ignorer jusqu’au prochain changement de statut du fournisseur",
   "0f90824868d6c3af": "Nouveau fil ({shortcut})",
@@ -12198,6 +12297,7 @@
   "4851fe12e61ec84b": "Ignorer la notification Réveillé",
   "467c8192b9726ba6": "Rouvrir le fil",
   "9e8470dfcf1004d6": "Clore le fil",
+  "3ef131be07ed8fb9": "Glisser sur un autre fil pour créer un super projet",
   "a75fb28f41e65d1d": "{count, plural, =1 {Clos,} other {{count} clos,}}",
   "0186f474fc350897": "{count, plural, =1 {Reporté,} other {{count} reportés,}}",
   "1bc189242bfa159d": "{count, plural, =1 {Désépinglé,} other {{count} désépinglés,}}",
@@ -12233,6 +12333,45 @@
       "v": "v"
     }
   ],
+  "fbed83fab437e73e": "Autre machine",
+  "7d306760e675a5ba": "Limite de projets atteinte",
+  "c2f6729d33f49eaf": "Déjà dans le fil",
+  "144ec2364530113a": "Même projet",
+  "bdd260058e89a901": [
+    "Fusionner avec ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "222531e3a4892abf": [
+    "Créer un super projet avec ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "701c461e5ce0d428": [
+    "Ajouter à ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "4b71740b7a9e891c": [
+    "Déplacer vers ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "e5d1a7c466f6137d": "Relâcher pour retirer du super projet",
+  "e5dfe6fa30659fd6": "Glisser à l’extérieur pour retirer",
+  "daad12c04e572752": "Déposer sur un projet ou un fil",
   "49dd33801a541cc8": "mettez à jour ZeroCode sur cette machine",
   "9bca02be2b4d612a": "non connecté",
   "2dcc418b6a13b83c": "nécessite une mise à jour manuelle",

@@ -28,6 +28,7 @@ import { useProjects, useServerConfigs, useThreadShell } from "~/state/entities"
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { useUiStateStore } from "~/uiStateStore";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -47,6 +48,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   formatShortWorkspacePath,
   manageProjectsDialogThreadAtom,
+  openSuperProjectDissolveDialog,
 } from "./managedProjectsDialogState";
 
 function sameProjectIdOrder(
@@ -186,6 +188,17 @@ function ThreadManagedProjectsDialog(props: {
 
   const handleSave = async () => {
     if (submittingRef.current || !canOperate) return;
+    if (initialIds.length > 0 && normalizedSelected.length === 0) {
+      onOpenChange(false);
+      openSuperProjectDissolveDialog({
+        threadRef,
+        removedProjectIds: initialIds,
+        remainingProjectId: thread.projectId,
+        removingPrimary: false,
+        initialStep: "keep-or-delete",
+      });
+      return;
+    }
     submittingRef.current = true;
     setSubmitError(null);
     setPending(true);
@@ -212,6 +225,9 @@ function ThreadManagedProjectsDialog(props: {
         }),
       );
       return;
+    }
+    if (normalizedSelected.length > 0) {
+      useUiStateStore.getState().unmarkSuperProjectKept(scopedThreadKey(threadRef));
     }
     onOpenChange(false);
   };

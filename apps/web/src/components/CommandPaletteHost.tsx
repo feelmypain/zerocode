@@ -12,6 +12,7 @@ import { restoreWorkspaceFocusFromPalette } from "../lib/workspaceFocus";
 import { cn } from "../lib/utils";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
+import { SuperProjectDragGhost } from "./sidebar/SuperProjectDragGhost";
 import type {
   CommandPaletteOpenIntent,
   CommandPaletteReturnContext,
@@ -40,6 +41,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   return (
     <ComposerHandleContext value={composerHandleRef}>
       <ThreadContextDragGhost />
+      <SuperProjectDragGhost />
       <CommandDialog
         open={state.open}
         onOpenChange={(open, eventDetails) => {

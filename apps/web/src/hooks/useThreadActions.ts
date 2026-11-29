@@ -630,6 +630,7 @@ export function useThreadActions() {
         clearTerminalUiState(target);
         clearDeletedThreadPanelState(target);
         untrackSessionEphemeralThread(target);
+        useUiStateStore.getState().unmarkSuperProjectKept(scopedThreadKey(target));
       }
       return result;
     }
@@ -778,6 +779,7 @@ export function useThreadActions() {
     clearTerminalUiState(threadRef);
     clearDeletedThreadPanelState(threadRef);
     untrackSessionEphemeralThread(threadRef);
+    useUiStateStore.getState().unmarkSuperProjectKept(scopedThreadKey(threadRef));
 
     if (shouldNavigateToFallback && !navigatedDuringDelete) {
       const fallbackThread = fallbackThreadId

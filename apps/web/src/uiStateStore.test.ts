@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import {
   legacyProjectCwdPreferenceKey,
+  markSuperProjectKept,
   markThreadUnread,
   markThreadVisited,
   parsePersistedState,
@@ -13,6 +14,7 @@ import {
   resolveProjectExpanded,
   setProjectExpanded,
   type UiState,
+  unmarkSuperProjectKept,
 } from "./uiStateStore";
 
 function makeUiState(overrides: Partial<UiState> = {}): UiState {
@@ -21,6 +23,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectOrder: [],
     sidebarProjectScopeKeys: [],
     threadLastVisitedAtById: {},
+    keptSuperProjectThreadKeys: [],
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
     ...overrides,
@@ -91,6 +94,27 @@ describe("uiStateStore pure functions", () => {
 
     expect(next.projectOrder).toEqual([keyB, keyC, keyALocal, keyARemote]);
   });
+
+  it("marks and unmarks kept Super Project thread keys without duplicates", () => {
+    const initialState = makeUiState();
+
+    expect(markSuperProjectKept(initialState, "")).toBe(initialState);
+
+    const keptOne = markSuperProjectKept(initialState, "env-local:thread-1");
+    expect(keptOne.keptSuperProjectThreadKeys).toEqual(["env-local:thread-1"]);
+    expect(markSuperProjectKept(keptOne, "env-local:thread-1")).toBe(keptOne);
+
+    const keptTwo = markSuperProjectKept(keptOne, "env-local:thread-2");
+    expect(keptTwo.keptSuperProjectThreadKeys).toEqual([
+      "env-local:thread-1",
+      "env-local:thread-2",
+    ]);
+
+    expect(unmarkSuperProjectKept(keptTwo, "env-local:missing")).toBe(keptTwo);
+
+    const afterUnmark = unmarkSuperProjectKept(keptTwo, "env-local:thread-1");
+    expect(afterUnmark.keptSuperProjectThreadKeys).toEqual(["env-local:thread-2"]);
+  });
 });
 
 describe("parsePersistedState", () => {
@@ -105,6 +129,7 @@ describe("parsePersistedState", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
         invalid: "not-a-date",
       },
+      keptSuperProjectThreadKeys: ["environment:thread-1", "", "environment:thread-1"],
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
     });
 
@@ -116,6 +141,7 @@ describe("parsePersistedState", () => {
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
+      keptSuperProjectThreadKeys: ["environment:thread-1"],
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       pullRequestMergeMethod: "merge",
@@ -202,6 +228,7 @@ describe("uiStateStore persistence", () => {
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
+      keptSuperProjectThreadKeys: [],
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       sidebarProjectScopeKey: null,
@@ -210,6 +237,18 @@ describe("uiStateStore persistence", () => {
     expect(parsePersistedState(persisted)).toEqual({
       ...state,
     });
+  });
+
+  it("persists and restores keptSuperProjectThreadKeys across reloads", () => {
+    const keys = ["env-local:thread-1", "env-remote:thread-2"];
+    persistState(makeUiState({ keptSuperProjectThreadKeys: keys }));
+
+    const persisted = JSON.parse(
+      localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
+    ) as PersistedUiState;
+
+    expect(persisted.keptSuperProjectThreadKeys).toEqual(keys);
+    expect(parsePersistedState(persisted).keptSuperProjectThreadKeys).toEqual(keys);
   });
 
   it("restores the sidebar project scope across reloads", () => {

@@ -61,11 +61,17 @@ import {
 } from "@zerocode/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  DEFAULT_MODEL_BY_PROVIDER,
   type ContextMenuSource,
+  type ModelSelection,
   ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@zerocode/contracts";
+import type { EnvironmentProject } from "@zerocode/client-runtime/state/shell";
+import { resolveProjectSettings } from "@zerocode/shared/projectSettings";
 import {
   resolveListedAncestorThreadRef,
   type OlderSettledScope,
@@ -107,7 +113,7 @@ import {
   threadTraversalDirectionFromCommand,
 } from "../keybindings";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import { isMacPlatform } from "~/lib/utils";
+import { isMacPlatform, newThreadId } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
@@ -147,6 +153,8 @@ import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
+  readEnvironment,
+  readEnvironmentProviders,
   useEnvironmentIdentities,
   useConnectedEnvironmentIds,
   useEnvironmentMachines,
@@ -171,13 +179,20 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
-import { openManageProjectsDialog } from "./chat/managedProjectsDialogState";
+import {
+  openManageProjectsDialog,
+  openSuperProjectDissolveDialog,
+} from "./chat/managedProjectsDialogState";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
   resolveThreadRouteTarget,
 } from "../threadRoutes";
-import type { SidebarThreadSummary } from "../types";
+import {
+  DEFAULT_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+  type SidebarThreadSummary,
+} from "../types";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -235,7 +250,12 @@ import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "./Sidebar.snooze";
 import { ProjectFavicon } from "./ProjectFavicon";
-import { deriveProviderEntriesByEnvironment } from "../providerInstances";
+import {
+  deriveProviderEntriesByEnvironment,
+  getDefaultProviderInstanceModel,
+  resolveDefaultProviderModelSelection,
+  resolveProjectDefaultProviderModelSelection,
+} from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   resolveSidebarRouteReveal,
@@ -285,6 +305,23 @@ import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
+import {
+  endSuperProjectDrag,
+  findSuperProjectDropElement,
+  isPointInsideSuperProjectContainer,
+  SUPER_PROJECT_DROP_ID_ATTR,
+  SUPER_PROJECT_DROP_KIND_ATTR,
+  type SuperProjectDragHover,
+  updateSuperProjectDrag,
+} from "./sidebar/superProjectDrag";
+import {
+  formatSuperProjectTitle,
+  planSuperProjectRemoval,
+  resolveAttachProjectToThread,
+  resolveProjectMergePair,
+  type SuperProjectCandidateProject,
+  type SuperProjectDragSource,
+} from "./sidebar/superProjectDrag.logic";
 import {
   SidebarDragBoundary,
   SidebarSectionHeader,
@@ -927,6 +964,67 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
+function sameProjectIds(left: ReadonlyArray<ProjectId>, right: ReadonlyArray<ProjectId>): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+function resolveSuperProjectModelSelection(
+  environmentId: EnvironmentId,
+  project: EnvironmentProject | SuperProjectCandidateProject,
+): ModelSelection {
+  const settings = readEnvironment(environmentId)?.serverConfig?.settings;
+  const providers = readEnvironmentProviders(environmentId) ?? [];
+  const legacyProject = "defaultModelSelection" in project ? project : undefined;
+  const projectDefault = settings
+    ? resolveProjectSettings(settings, project.id, legacyProject).settings.defaultModelSelection
+    : (legacyProject?.defaultModelSelection ?? null);
+  if (projectDefault) return projectDefault;
+
+  const draftStore = useComposerDraftStore.getState();
+  const stickySelection =
+    draftStore.stickyActiveProvider !== null
+      ? (draftStore.stickyModelSelectionByProvider[draftStore.stickyActiveProvider] ?? null)
+      : null;
+  if (stickySelection) {
+    const resolvedSticky = resolveDefaultProviderModelSelection(providers, stickySelection);
+    if (resolvedSticky) return resolvedSticky;
+    if (providers.length === 0) return stickySelection;
+  }
+
+  if (settings) {
+    const providerDefault = resolveProjectDefaultProviderModelSelection(
+      providers,
+      settings,
+      project.id,
+    );
+    if (providerDefault) return providerDefault;
+  }
+
+  const firstProvider = providers[0];
+  if (firstProvider) {
+    const model = getDefaultProviderInstanceModel(providers, firstProvider.instanceId);
+    if (model) {
+      return { instanceId: firstProvider.instanceId, model };
+    }
+  }
+
+  return {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: DEFAULT_MODEL_BY_PROVIDER[ProviderDriverKind.make("codex")] ?? "gpt-5.4",
+  };
+}
+
+function resolveSuperProjectRuntimeMode(
+  environmentId: EnvironmentId,
+  project: EnvironmentProject | SuperProjectCandidateProject,
+) {
+  const settings = readEnvironment(environmentId)?.serverConfig?.settings;
+  const legacyProject = "defaultModelSelection" in project ? project : undefined;
+  return settings
+    ? resolveProjectSettings(settings, project.id, legacyProject).settings.defaultRuntimeMode
+    : DEFAULT_RUNTIME_MODE;
+}
+
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const {
@@ -967,6 +1065,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     deleteThread,
     keepEphemeralThread,
   } = useThreadActions();
+  const createThreadCommand = useOrchestrationCommand(threadEnvironment.create, {
+    reportFailure: false,
+  });
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -1032,6 +1133,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const environmentMachineById = useEnvironmentMachines();
   const projectGroupsRef = useRef(projectGroups);
+  const serverConfigsRef = useRef(serverConfigs);
+  const keptSuperProjectThreadKeys = useUiStateStore((store) => store.keptSuperProjectThreadKeys);
+  const keptSuperProjectThreadKeySet = new Set(keptSuperProjectThreadKeys);
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
   const [projectScopeMenuState, dispatchProjectScopeMenu] = useReducer(
@@ -1082,6 +1186,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly contextDrag: boolean;
   } | null>(null);
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
+  const superProjectDragSensorRef = useRef<SidebarPointerSensor | null>(null);
   const contextDragKeyRef = useRef<string | null>(null);
   const dragScrollRef = useRef<{ readonly viewport: Element; readonly top: number } | null>(null);
   const [actionSweep, setActionSweep] = useState<{
@@ -1764,6 +1869,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // whose rows are gone can never drop. The compiler memoizes this callback
       // with no deps (it reads only refs), so the cleanup runs only on unmount.
       dragSensorRef.current?.cancel();
+      superProjectDragSensorRef.current?.cancel();
       motion.dispose();
       shiftGuard.dispose();
       if (listMotionRef.current === motion) listMotionRef.current = null;
@@ -1861,12 +1967,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
+    serverConfigsRef.current = serverConfigs;
     orderedThreadKeysRef.current = orderedThreadKeys;
     threadByKeyRef.current = threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
   });
+  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- cancels any in-flight super-project pointer sensor and clears DOM drop markers on unmount
+  useEffect(
+    () => () => {
+      superProjectDragSensorRef.current?.cancel();
+      endSuperProjectDrag();
+    },
+    [],
+  );
   const startActionSweep = useStableCallback(
     (threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => {
       const originKey = scopedThreadKey(threadRef);
@@ -1966,24 +2081,492 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleManageThreadProjects = useStableCallback((threadRef: ScopedThreadRef) => {
     openManageProjectsDialog(threadRef);
   });
-  const attemptDetachManagedProject = useStableCallback(
-    (threadRef: ScopedThreadRef, projectId: ProjectId) => {
-      void (async () => {
-        const currentThread = readThreadShell(threadRef);
-        if (!currentThread) return;
-        const nextIds = currentThread.managedProjectIds.filter((id) => id !== projectId);
-        const result = await setThreadManagedProjects(threadRef, nextIds);
-        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-          const error = squashAtomCommandFailure(result);
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: gt("Could not remove project"),
-              description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
-            }),
-          );
+  const createSuperProjectFromProjects = (
+    environmentId: EnvironmentId,
+    targetProject: SuperProjectCandidateProject,
+    sourceProject: SuperProjectCandidateProject,
+  ) => {
+    void (async () => {
+      const threadId = newThreadId();
+      const title =
+        formatSuperProjectTitle(targetProject.title, sourceProject.title) ||
+        m(msg("Super Project"));
+      const modelSelection = resolveSuperProjectModelSelection(environmentId, targetProject);
+      const runtimeMode = resolveSuperProjectRuntimeMode(environmentId, targetProject);
+      const result = await createThreadCommand({
+        environmentId,
+        input: {
+          threadId,
+          projectId: targetProject.id,
+          managedProjectIds: [sourceProject.id],
+          title,
+          modelSelection,
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          branch: null,
+          worktreePath: null,
+        },
+      });
+      if (result._tag === "Success") {
+        const targetGroup = projectGroupsRef.current.find((group) =>
+          group.memberProjectRefs.some(
+            (ref) => ref.environmentId === environmentId && ref.projectId === targetProject.id,
+          ),
+        );
+        if (targetGroup) {
+          const expansionKeys = sidebarFolderExpansionKeys(targetGroup);
+          const uiState = useUiStateStore.getState();
+          if (!resolveProjectExpanded(uiState.projectExpandedById, expansionKeys)) {
+            uiState.setProjectExpanded(expansionKeys, true);
+          }
         }
-      })();
+        void navigateToThread(scopeThreadRef(environmentId, threadId));
+        toastManager.add({
+          type: "success",
+          title: m(msg('Created Super Project "{title}"', { title })),
+        });
+      } else if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Could not create Super Project")),
+            description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+          }),
+        );
+      }
+    })();
+  };
+  const attachProjectToThread = (
+    threadRef: ScopedThreadRef,
+    projectTitle: string,
+    nextManagedProjectIds: ReadonlyArray<ProjectId>,
+    createsSuperProject: boolean,
+  ) => {
+    void (async () => {
+      const result = await setThreadManagedProjects(threadRef, nextManagedProjectIds);
+      if (result._tag === "Success") {
+        useUiStateStore.getState().unmarkSuperProjectKept(scopedThreadKey(threadRef));
+        toastManager.add({
+          type: "success",
+          title: createsSuperProject
+            ? m(msg('Created Super Project with "{project}"', { project: projectTitle }))
+            : m(msg('Added "{project}" to Super Project', { project: projectTitle })),
+        });
+      } else if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Could not add project")),
+            description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+          }),
+        );
+      }
+    })();
+  };
+  const attemptDetachManagedProject = useStableCallback(
+    (
+      threadRef: ScopedThreadRef,
+      projectId: ProjectId,
+      options?: { readonly onRemoved?: () => void },
+    ) => {
+      const currentThread = readThreadShell(threadRef);
+      if (!currentThread) return;
+      const threadKey = scopedThreadKey(threadRef);
+      const isKept = useUiStateStore.getState().keptSuperProjectThreadKeys.includes(threadKey);
+      const canMovePrimary =
+        currentThread.lineage.parentThreadId === null &&
+        serverConfigsRef.current.get(threadRef.environmentId)?.environment?.capabilities
+          ?.threadMoveProject === true;
+      const plan = planSuperProjectRemoval({
+        primaryProjectId: currentThread.projectId,
+        managedProjectIds: currentThread.managedProjectIds,
+        projectIdToRemove: projectId,
+        isKeptSuperProject: isKept,
+        canMovePrimary,
+      });
+      switch (plan.kind) {
+        case "noop":
+          return;
+        case "dissolve-kept-single":
+          openSuperProjectDissolveDialog({
+            threadRef,
+            removedProjectIds: [projectId],
+            remainingProjectId: plan.remainingProjectId,
+            removingPrimary: true,
+            initialStep: "delete-disposition",
+            onRemoved: options?.onRemoved,
+          });
+          return;
+        case "last-project-remaining":
+          openSuperProjectDissolveDialog({
+            threadRef,
+            removedProjectIds: [plan.removedProjectId],
+            remainingProjectId: plan.remainingProjectId,
+            removingPrimary: plan.removingPrimary,
+            initialStep: "keep-or-delete",
+            onRemoved: options?.onRemoved,
+          });
+          return;
+        case "update":
+          void (async () => {
+            if (plan.movingPrimary) {
+              const moveResult = await moveThreadToProject(threadRef, plan.nextPrimaryProjectId);
+              if (moveResult._tag === "Failure") {
+                if (!isAtomCommandInterrupted(moveResult)) {
+                  const error = squashAtomCommandFailure(moveResult);
+                  toastManager.add(
+                    stackedThreadToast({
+                      type: "error",
+                      title: m(msg("Could not remove project")),
+                      description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+                    }),
+                  );
+                }
+                return;
+              }
+              const remainingAfterMove = currentThread.managedProjectIds.filter(
+                (id) => id !== plan.nextPrimaryProjectId,
+              );
+              if (!sameProjectIds(plan.nextManagedProjectIds, remainingAfterMove)) {
+                const managedResult = await setThreadManagedProjects(
+                  threadRef,
+                  plan.nextManagedProjectIds,
+                );
+                if (managedResult._tag === "Failure") {
+                  if (!isAtomCommandInterrupted(managedResult)) {
+                    const error = squashAtomCommandFailure(managedResult);
+                    toastManager.add(
+                      stackedThreadToast({
+                        type: "error",
+                        title: m(msg("Could not remove project")),
+                        description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+                      }),
+                    );
+                  }
+                  return;
+                }
+              }
+            } else {
+              const result = await setThreadManagedProjects(threadRef, plan.nextManagedProjectIds);
+              if (result._tag === "Failure") {
+                if (!isAtomCommandInterrupted(result)) {
+                  const error = squashAtomCommandFailure(result);
+                  toastManager.add(
+                    stackedThreadToast({
+                      type: "error",
+                      title: m(msg("Could not remove project")),
+                      description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+                    }),
+                  );
+                }
+                return;
+              }
+            }
+            options?.onRemoved?.();
+          })();
+          return;
+      }
+    },
+  );
+  const handleDeleteKeptSuperProject = useStableCallback((threadRef: ScopedThreadRef) => {
+    const currentThread = readThreadShell(threadRef);
+    if (!currentThread) return;
+    openSuperProjectDissolveDialog({
+      threadRef,
+      removedProjectIds: [],
+      remainingProjectId: currentThread.projectId,
+      removingPrimary: false,
+      initialStep: "delete-disposition",
+    });
+  });
+  const evaluateSuperProjectDrop = (
+    source: SuperProjectDragSource,
+    point: { readonly x: number; readonly y: number },
+  ): {
+    readonly hover: SuperProjectDragHover;
+    readonly targetElement: HTMLElement | null;
+    readonly execute: (() => void) | null;
+  } => {
+    if (
+      source.kind === "super-project-member" &&
+      isPointInsideSuperProjectContainer(point, source.sourceThreadKey)
+    ) {
+      return {
+        hover: { kind: "inside-source", sourceThreadKey: source.sourceThreadKey },
+        targetElement: null,
+        execute: null,
+      };
+    }
+
+    const scratchWorkspaceRootByEnv = new Map<EnvironmentId, string | null>();
+    for (const [envId, config] of serverConfigsRef.current) {
+      scratchWorkspaceRootByEnv.set(envId, config.scratchWorkspaceRoot ?? null);
+    }
+    const canOperateEnv = (envId: EnvironmentId) =>
+      readEnvironmentScope(envId, AuthOrchestrationOperateScope);
+    const sourceProjects = source.kind === "project" ? source.memberProjects : [source.project];
+
+    const hit = findSuperProjectDropElement(point);
+    if (hit !== null && hit.kind === "project-folder") {
+      const targetGroup =
+        projectGroupsRef.current.find((group) => group.projectKey === hit.id) ?? null;
+      if (targetGroup !== null) {
+        const plan = resolveProjectMergePair({
+          sourceProjects,
+          targetProjects: targetGroup.memberProjects,
+          scratchWorkspaceRootByEnv,
+          canOperateEnv,
+        });
+        if (plan.kind === "merge") {
+          return {
+            hover: {
+              kind: "merge-projects",
+              targetProjectKey: targetGroup.projectKey,
+              targetTitle: targetGroup.displayName,
+            },
+            targetElement: hit.element,
+            execute:
+              source.kind === "project"
+                ? () =>
+                    createSuperProjectFromProjects(
+                      plan.environmentId,
+                      plan.targetProject,
+                      plan.sourceProject,
+                    )
+                : () =>
+                    attemptDetachManagedProject(source.sourceThreadRef, source.project.id, {
+                      onRemoved: () =>
+                        createSuperProjectFromProjects(
+                          plan.environmentId,
+                          plan.targetProject,
+                          plan.sourceProject,
+                        ),
+                    }),
+          };
+        }
+        if (source.kind === "super-project-member" && plan.reason === "same-project") {
+          return {
+            hover: { kind: "remove-outside", sourceThreadKey: source.sourceThreadKey },
+            targetElement: null,
+            execute: () => attemptDetachManagedProject(source.sourceThreadRef, source.project.id),
+          };
+        }
+        if (plan.reason === "same-project" || plan.reason === "different-environment") {
+          return {
+            hover: { kind: "ineligible", reason: plan.reason },
+            targetElement: null,
+            execute: null,
+          };
+        }
+        return { hover: { kind: "none" }, targetElement: null, execute: null };
+      }
+    }
+
+    if (hit !== null && hit.kind === "thread") {
+      if (source.kind === "super-project-member" && hit.id === source.sourceThreadKey) {
+        return {
+          hover: { kind: "inside-source", sourceThreadKey: source.sourceThreadKey },
+          targetElement: null,
+          execute: null,
+        };
+      }
+      if (source.kind === "project" && hit.id === source.originThreadKey) {
+        return { hover: { kind: "none" }, targetElement: null, execute: null };
+      }
+      const targetThread = threadByKeyRef.current.get(hit.id) ?? null;
+      if (targetThread !== null) {
+        const targetRef = scopeThreadRef(targetThread.environmentId, targetThread.id);
+        const plan = resolveAttachProjectToThread({
+          sourceProjects,
+          thread: {
+            environmentId: targetThread.environmentId,
+            projectId: targetThread.projectId,
+            managedProjectIds: targetThread.managedProjectIds,
+            isSubagent: targetThread.lineage.relationshipToParent === "subagent",
+          },
+          scratchWorkspaceRoot: scratchWorkspaceRootByEnv.get(targetThread.environmentId) ?? null,
+          canOperate: canOperateEnv(targetThread.environmentId),
+        });
+        if (plan.kind === "attach") {
+          const targetTitle = targetThread.title.trim() || m(msg("Untitled thread"));
+          if (source.kind === "super-project-member") {
+            return {
+              hover: { kind: "move-to-thread", targetThreadKey: hit.id, targetTitle },
+              targetElement: hit.element,
+              execute: () =>
+                attemptDetachManagedProject(source.sourceThreadRef, source.project.id, {
+                  onRemoved: () =>
+                    attachProjectToThread(
+                      targetRef,
+                      plan.project.title,
+                      plan.nextManagedProjectIds,
+                      plan.createsSuperProject,
+                    ),
+                }),
+            };
+          }
+          return {
+            hover: {
+              kind: "add-to-thread",
+              targetThreadKey: hit.id,
+              targetTitle,
+              createsSuperProject: plan.createsSuperProject,
+            },
+            targetElement: hit.element,
+            execute: () =>
+              attachProjectToThread(
+                targetRef,
+                plan.project.title,
+                plan.nextManagedProjectIds,
+                plan.createsSuperProject,
+              ),
+          };
+        }
+        if (
+          plan.reason === "different-environment" ||
+          plan.reason === "limit-reached" ||
+          plan.reason === "already-in-thread"
+        ) {
+          return {
+            hover: { kind: "ineligible", reason: plan.reason },
+            targetElement: null,
+            execute: null,
+          };
+        }
+        return { hover: { kind: "none" }, targetElement: null, execute: null };
+      }
+    }
+
+    if (source.kind === "super-project-member") {
+      return {
+        hover: { kind: "remove-outside", sourceThreadKey: source.sourceThreadKey },
+        targetElement: null,
+        execute: () => attemptDetachManagedProject(source.sourceThreadRef, source.project.id),
+      };
+    }
+
+    return { hover: { kind: "none" }, targetElement: null, execute: null };
+  };
+  const startSuperProjectDrag = (
+    source: SuperProjectDragSource,
+    event: PointerEvent,
+    options?: {
+      readonly popupElement?: HTMLElement | null;
+      readonly onDragActivated?: () => void;
+      readonly onDragFinished?: () => void;
+      readonly onLeavePopup?: () => void;
+    },
+  ) => {
+    superProjectDragSensorRef.current?.cancel();
+    let popupLeft = false;
+    const maybeLeavePopup = (point: { readonly x: number; readonly y: number }) => {
+      if (popupLeft || !options?.popupElement || !options.onLeavePopup) return;
+      const rect = options.popupElement.getBoundingClientRect();
+      if (
+        point.x < rect.left ||
+        point.x > rect.right ||
+        point.y < rect.top ||
+        point.y > rect.bottom
+      ) {
+        popupLeft = true;
+        options.onLeavePopup();
+      }
+    };
+    const syncHover = (point: { readonly x: number; readonly y: number }) => {
+      maybeLeavePopup(point);
+      const evaluated = evaluateSuperProjectDrop(source, point);
+      updateSuperProjectDrag(
+        { x: point.x, y: point.y, source, hover: evaluated.hover },
+        evaluated.targetElement,
+      );
+    };
+    superProjectDragSensorRef.current = new SidebarPointerSensor({
+      active: source.kind === "project" ? source.projectKey : source.sourceThreadKey,
+      event,
+      options: {
+        distance: SIDEBAR_DRAG_DISTANCE,
+        onAttach: () => {},
+        onFinish: () => {
+          superProjectDragSensorRef.current = null;
+          endSuperProjectDrag();
+          options?.onDragFinished?.();
+        },
+        onMove: (point) => {
+          syncHover(point);
+          return true;
+        },
+        onDrop: (point) => {
+          const evaluated = evaluateSuperProjectDrop(source, point);
+          endSuperProjectDrag();
+          if (evaluated.execute !== null) {
+            if (!popupLeft) {
+              popupLeft = true;
+              options?.onLeavePopup?.();
+            }
+            evaluated.execute();
+          }
+          return true;
+        },
+      },
+      onPending: () => {},
+      onStart: (point) => {
+        options?.onDragActivated?.();
+        syncHover(point);
+      },
+      onMove: () => {},
+      onEnd: () => {},
+      onCancel: () => {},
+      onAbort: () => {},
+    });
+  };
+  const handleProjectFolderDragStart = useStableCallback(
+    (group: SidebarProjectSnapshot, event: PointerEvent) => {
+      if (group.archived || group.isScratch) return;
+      startSuperProjectDrag(
+        {
+          kind: "project",
+          projectKey: group.projectKey,
+          displayName: group.displayName,
+          memberProjects: group.memberProjects,
+        },
+        event,
+      );
+    },
+  );
+  const handleProjectChipDragStart = useStableCallback(
+    (project: EnvironmentProject, originThreadKey: string, event: PointerEvent) => {
+      if (project.isScratch || project.archivedAt != null) return;
+      startSuperProjectDrag(
+        {
+          kind: "project",
+          projectKey: `${project.environmentId}:${project.id}`,
+          displayName: project.title,
+          memberProjects: [project],
+          originThreadKey,
+        },
+        event,
+      );
+    },
+  );
+  const handleSuperProjectMemberDragStart = useStableCallback(
+    (
+      threadRef: ScopedThreadRef,
+      project: EnvironmentProject,
+      isPrimary: boolean,
+      event: PointerEvent,
+    ) => {
+      startSuperProjectDrag(
+        {
+          kind: "super-project-member",
+          sourceThreadRef: threadRef,
+          sourceThreadKey: scopedThreadKey(threadRef),
+          project,
+          isPrimary,
+        },
+        event,
+      );
     },
   );
 
@@ -3334,6 +3917,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const isSelected = project
                           ? projectScopeKeys.includes(item.value)
                           : projectScopeKeys.length === 0;
+                        const canDragOrDropDropdownProject =
+                          project !== null && !project.archived && !project.isScratch;
                         return (
                           <ComboboxItem
                             key={item.value}
@@ -3342,62 +3927,109 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             aria-selected={isSelected}
                             // The icon badge marks selection; Base UI's single value would shade one row.
                             data-selected={undefined}
+                            onPointerDown={
+                              canDragOrDropDropdownProject
+                                ? (event) => {
+                                    if (!event.isPrimary || event.button !== 0) return;
+                                    suppressNextScopeChangeRef.current = false;
+                                    const popupElement = event.currentTarget.closest<HTMLElement>(
+                                      '[data-slot="combobox-popup"]',
+                                    );
+                                    startSuperProjectDrag(
+                                      {
+                                        kind: "project",
+                                        projectKey: project.projectKey,
+                                        displayName: project.displayName,
+                                        memberProjects: project.memberProjects,
+                                      },
+                                      event.nativeEvent,
+                                      {
+                                        popupElement,
+                                        onDragActivated: () => {
+                                          suppressNextScopeChangeRef.current = true;
+                                        },
+                                        onDragFinished: () => {
+                                          requestAnimationFrame(() => {
+                                            suppressNextScopeChangeRef.current = false;
+                                          });
+                                        },
+                                        onLeavePopup: () => {
+                                          dispatchProjectScopeMenu({
+                                            type: "open-changed",
+                                            open: false,
+                                          });
+                                        },
+                                      },
+                                    );
+                                  }
+                                : undefined
+                            }
                             onContextMenu={(event) => {
                               if (project) handleProjectSettings(event, project);
                             }}
                           >
-                            <ProjectScopeRowIcon isSelected={isSelected}>
+                            <div
+                              {...(canDragOrDropDropdownProject
+                                ? {
+                                    [SUPER_PROJECT_DROP_KIND_ATTR]: "project-folder",
+                                    [SUPER_PROJECT_DROP_ID_ATTR]: project.projectKey,
+                                  }
+                                : {})}
+                              className="-mx-1.5 -my-0.5 flex w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 data-[super-project-drop-over]:bg-primary/10 data-[super-project-drop-over]:ring-2 data-[super-project-drop-over]:ring-inset data-[super-project-drop-over]:ring-primary"
+                            >
+                              <ProjectScopeRowIcon isSelected={isSelected}>
+                                {project ? (
+                                  <ProjectFavicon project={project} className="size-4 shrink-0" />
+                                ) : (
+                                  <FolderIcon className="size-4 shrink-0" />
+                                )}
+                              </ProjectScopeRowIcon>
+                              <span className="min-w-0 truncate text-sm">{item.label}</span>
+                              {project && showProjectEnvironments ? (
+                                <ProjectEnvironmentBadge
+                                  group={project}
+                                  primaryEnvironmentId={primaryEnvironmentId}
+                                  machineByEnvironmentId={environmentMachineById}
+                                />
+                              ) : null}
                               {project ? (
-                                <ProjectFavicon project={project} className="size-4 shrink-0" />
+                                <ProjectRowActions
+                                  pin={
+                                    canPinProject(project) ? (
+                                      <ProjectPinButton
+                                        name={project.displayName}
+                                        pinned={project.pinned}
+                                        shortcutLabel={shortcutLabelForCommand(
+                                          keybindings,
+                                          "thread.pin",
+                                        )}
+                                        onToggle={() => toggleProjectGroupPin(project)}
+                                      />
+                                    ) : null
+                                  }
+                                  settings={
+                                    <Button
+                                      size="icon-xs"
+                                      variant="ghost-muted"
+                                      tabIndex={-1}
+                                      aria-hidden="true"
+                                      title={gt("Project settings for {project}", {
+                                        project: project.displayName,
+                                      })}
+                                      onPointerDown={(event) => event.stopPropagation()}
+                                      onClick={(event) => {
+                                        void handleProjectSettings(event, project);
+                                      }}
+                                    >
+                                      <SettingsIcon className="size-3.5" />
+                                    </Button>
+                                  }
+                                />
                               ) : (
-                                <FolderIcon className="size-4 shrink-0" />
+                                // Keeps "All projects" as tall as the project rows.
+                                <span className="ml-auto size-7 shrink-0 sm:size-6" />
                               )}
-                            </ProjectScopeRowIcon>
-                            <span className="min-w-0 truncate text-sm">{item.label}</span>
-                            {project && showProjectEnvironments ? (
-                              <ProjectEnvironmentBadge
-                                group={project}
-                                primaryEnvironmentId={primaryEnvironmentId}
-                                machineByEnvironmentId={environmentMachineById}
-                              />
-                            ) : null}
-                            {project ? (
-                              <ProjectRowActions
-                                pin={
-                                  canPinProject(project) ? (
-                                    <ProjectPinButton
-                                      name={project.displayName}
-                                      pinned={project.pinned}
-                                      shortcutLabel={shortcutLabelForCommand(
-                                        keybindings,
-                                        "thread.pin",
-                                      )}
-                                      onToggle={() => toggleProjectGroupPin(project)}
-                                    />
-                                  ) : null
-                                }
-                                settings={
-                                  <Button
-                                    size="icon-xs"
-                                    variant="ghost-muted"
-                                    tabIndex={-1}
-                                    aria-hidden="true"
-                                    title={gt("Project settings for {project}", {
-                                      project: project.displayName,
-                                    })}
-                                    onPointerDown={(event) => event.stopPropagation()}
-                                    onClick={(event) => {
-                                      void handleProjectSettings(event, project);
-                                    }}
-                                  >
-                                    <SettingsIcon className="size-3.5" />
-                                  </Button>
-                                }
-                              />
-                            ) : (
-                              // Keeps "All projects" as tall as the project rows.
-                              <span className="ml-auto size-7 shrink-0 sm:size-6" />
-                            )}
+                            </div>
                           </ComboboxItem>
                         );
                       }}
@@ -3691,6 +4323,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onFileDropThreads={handleThreadFileDrop}
                           onDetachManagedProject={attemptDetachManagedProject}
                           onManageProjects={handleManageThreadProjects}
+                          isKeptSuperProject={keptSuperProjectThreadKeySet.has(threadKey)}
+                          canMovePrimaryProject={
+                            thread.lineage.parentThreadId === null &&
+                            serverConfigs.get(thread.environmentId)?.environment?.capabilities
+                              ?.threadMoveProject === true
+                          }
+                          onProjectChipDragStart={handleProjectChipDragStart}
+                          onSuperProjectMemberDragStart={handleSuperProjectMemberDragStart}
+                          onDeleteKeptSuperProject={handleDeleteKeptSuperProject}
                         />
                       );
                     };
@@ -3726,6 +4367,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               hiddenThreads={folder.hiddenThreads}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
+                              onProjectDragStart={handleProjectFolderDragStart}
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );

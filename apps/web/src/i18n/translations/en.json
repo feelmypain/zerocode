@@ -2596,6 +2596,13 @@
   "b2332fb96c0a55fb": "That snooze time has passed. Choose another time.",
   "d07ed4990bbb5323": "Thread action unavailable",
   "82e555245a78f961": "This connection cannot change one or more selected threads.",
+  "272b124b6e046bb5": "Super Project",
+  "34013620482d09dc": "Created Super Project \"{title}\"",
+  "e4ca543944c5f117": "Could not create Super Project",
+  "708e0d31b934b98a": "Created Super Project with \"{project}\"",
+  "ea1ebb4c80047e63": "Added \"{project}\" to Super Project",
+  "68537d237c064cf3": "Could not add project",
+  "da01c1765b7f55c9": "Could not remove project",
   "e54720cac68f2adb": "All projects",
   "ac47f86df1c31a4a": "Failed to copy branch",
   "4e6305459e784fea": "Failed to copy thread ID",
@@ -2606,7 +2613,6 @@
   "6f09f810d979df20": "Failed to wake thread",
   "e26ae432b56a2577": "Failed to pin thread",
   "b08fe4c9d5c1ef5f": "Failed to unpin thread",
-  "da01c1765b7f55c9": "Could not remove project",
   "ce12d88ccfbf1221": "Failed to reorder active threads",
   "bfbb62b05e014f62": "Failed to reorder pinned threads",
   "195a5029df504a1e": "Failed to snooze thread",
@@ -3374,6 +3380,7 @@
   "7514746d2bd43a1c": "Thread title",
   "ab42a6d2ab6073d9": "Thread actions for {title}",
   "218d3bfe1f8d7e1d": "{count, plural, one {Manage {count} additional project: {projects}} other {Manage {count} additional projects: {projects}}}",
+  "a7a43544e22b227d": "Manage Super Project (1 project)",
   "cd8fd5a47060164b": [
     "New thread in ",
     {
@@ -3399,6 +3406,8 @@
       "v": "v"
     }
   ],
+  "c11d4311b0e6b9a6": "Super Project (1 project). Click to manage.",
+  "af419a9553ae4536": "Super Project (1 project)",
   "3a6f4ff28dd28f48": "Deletes when you leave this chat. Click to keep permanently.",
   "e5e3ae40b007a26f": "Deletes when you leave this chat.",
   "1f2bec7412b7a065": "Ephemeral",
@@ -4182,6 +4191,94 @@
   "45cf8a09ce8995f8": "failed",
   "7db3cecba8568144": "cancelled",
   "0c5771889f55c1fe": "interrupted",
+  "bfbaa9bb21016c6f": "Could not update Super Project",
+  "6964cd46ac416efd": "Could not update Super Project.",
+  "13a278071c078c55": "Kept Super Project with {project}",
+  "517ed068640ce17d": "Could not remove Super Project",
+  "7f3a506e39541e1a": "Could not remove Super Project.",
+  "b228c5130a30b03b": "Super Project removed",
+  "eb16c347eba791eb": "Could not delete Super Project",
+  "505571d965d83cc5": "Could not delete Super Project.",
+  "ba205689d426fedc": "Conversation deleted, but could not remove project",
+  "297ce308e1181046": "Deleted Super Project and removed {project}",
+  "7c3c3ad684fd9e18": "Deleted Super Project",
+  "a3813a88c414fdd5": "Delete Super Project options",
+  "12bd999a8df3c9cd": "{count, plural, one {Also removes {count} other conversation in this project.} other {Also removes {count} other conversations in this project.}}",
+  "4552b58c404fccdd": "Only 1 project remains",
+  "b9a3ac5c87acf4bd": [
+    "Removing ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " leaves only",
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " in this Super Project. Would you like to keep it as a Super Project or delete the Super Project?"
+  ],
+  "3dcb51c505aa1407": [
+    "Removing those projects leaves only ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " in this Super Project. Would you like to keep it as a Super Project or delete the Super Project?"
+  ],
+  "4a7691bb9ac11440": [
+    "Conversation: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "f9979860ae10e869": "Keep Super Project",
+  "d697558155518bb6": "Delete Super Project",
+  "7e86903508f3227b": "Choose what to do with the remaining conversation and project.",
+  "5669d36c148d1038": "Keep conversation and project",
+  "cb9a309046b2c83a": [
+    "Dissolve the Super Project and keep \"",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "\" as a regular conversation in ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    "."
+  ],
+  "ec775adc121e482f": "Delete conversation with Super Project",
+  "5b4ca8f5c02296de": [
+    "Permanently delete \"",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "\" and its conversation history."
+  ],
+  "1b8f18bd54028361": [
+    "Also remove \"",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "\" from ZeroCode"
+  ],
+  "d801887187d407ce": "Unregisters the project from ZeroCode without deleting files on disk.",
+  "ee6fca65a23b80e2": "Keep conversation",
+  "f2b9306d4fe51707": "Delete conversation & remove project",
   "f3c70064a22a0c76": "{terminalLabel} line {lineStart}",
   "8ba6febaabeb6f14": "{terminalLabel} lines {lineStart}-{lineEnd}",
   "ac7416afe98ba5f8": "Terminal excerpt, {label}",
@@ -4416,6 +4513,7 @@
   "ea133ba9753852aa": "Clear",
   "6fd7d998e6522c32": "Remove {project} from thread",
   "5a1ebe3088d98424": "Manage",
+  "8742386d1cdd43de": "Primary",
   "9addadee92133163": "Remove project from thread",
   "c206140543c3ed2a": "Starting",
   "9c7fbfd113775555": "Running",
@@ -12155,6 +12253,7 @@
   "18fc8976ddb6783d": ", failed",
   "10ae251c9435642b": ", done",
   "ef436cc0f1cee213": ", working",
+  "6b76aed521a09798": "Merge",
   "2c3bb8ccf6c38078": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
   "0f90824868d6c3af": "New thread ({shortcut})",
@@ -12208,6 +12307,7 @@
   "4851fe12e61ec84b": "Dismiss Woke notification",
   "467c8192b9726ba6": "Un-settle thread",
   "9e8470dfcf1004d6": "Settle thread",
+  "3ef131be07ed8fb9": "Drag onto another thread to create a Super Project",
   "a75fb28f41e65d1d": "{count, plural, =1 {Settled,} other {Settled {count},}}",
   "0186f474fc350897": "{count, plural, =1 {Snoozed,} other {Snoozed {count},}}",
   "1bc189242bfa159d": "{count, plural, =1 {Unpinned,} other {Unpinned {count},}}",
@@ -12243,6 +12343,45 @@
       "v": "v"
     }
   ],
+  "fbed83fab437e73e": "Different machine",
+  "7d306760e675a5ba": "Project limit reached",
+  "c2f6729d33f49eaf": "Already in thread",
+  "144ec2364530113a": "Same project",
+  "bdd260058e89a901": [
+    "Merge with ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "222531e3a4892abf": [
+    "Create Super Project with ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "701c461e5ce0d428": [
+    "Add to ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "4b71740b7a9e891c": [
+    "Move to ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "e5d1a7c466f6137d": "Drop to move out of Super Project",
+  "e5dfe6fa30659fd6": "Drag outside to remove",
+  "daad12c04e572752": "Drop onto a project or thread",
   "49dd33801a541cc8": "update ZeroCode on that machine",
   "9bca02be2b4d612a": "not connected",
   "2dcc418b6a13b83c": "needs a manual update",

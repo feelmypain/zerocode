@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@zerocode/contracts";
+import type { ProjectId, ScopedThreadRef } from "@zerocode/contracts";
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -14,6 +14,30 @@ export const manageProjectsDialogThreadAtom = Atom.make<ScopedThreadRef | null>(
 
 export function openManageProjectsDialog(threadRef: ScopedThreadRef): void {
   appAtomRegistry.set(manageProjectsDialogThreadAtom, threadRef);
+}
+
+export type SuperProjectDissolveStep = "keep-or-delete" | "delete-disposition";
+
+export interface SuperProjectDissolveRequest {
+  readonly threadRef: ScopedThreadRef;
+  readonly removedProjectIds: ReadonlyArray<ProjectId>;
+  readonly remainingProjectId: ProjectId;
+  readonly removingPrimary: boolean;
+  readonly initialStep: SuperProjectDissolveStep;
+  /** Optional follow-up after the source Super Project removal succeeds (e.g., attaching moved project to another target). */
+  readonly onRemoved?: (() => void) | undefined;
+}
+
+export const superProjectDissolvePromptAtom = Atom.make<SuperProjectDissolveRequest | null>(
+  null,
+).pipe(Atom.keepAlive, Atom.withLabel("threads:super-project-dissolve-prompt"));
+
+export function openSuperProjectDissolveDialog(request: SuperProjectDissolveRequest): void {
+  appAtomRegistry.set(superProjectDissolvePromptAtom, request);
+}
+
+export function closeSuperProjectDissolveDialog(): void {
+  appAtomRegistry.set(superProjectDissolvePromptAtom, null);
 }
 
 export function formatShortWorkspacePath(workspaceRoot: string): string {

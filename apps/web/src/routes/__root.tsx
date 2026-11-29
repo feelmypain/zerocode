@@ -27,7 +27,10 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPaletteHost";
 import { finishCustomSnooze, useCustomSnoozeRequest } from "../components/customSnoozeDialogState";
 import { guestShareDialogThreadAtom } from "../components/chat/guestShareDialogState";
-import { manageProjectsDialogThreadAtom } from "../components/chat/managedProjectsDialogState";
+import {
+  manageProjectsDialogThreadAtom,
+  superProjectDissolvePromptAtom,
+} from "../components/chat/managedProjectsDialogState";
 import { otherAppDialogRequestAtom } from "../components/mcp/useInAnotherAppDialogState";
 import { useAddProjectToMachineRequest } from "../components/addProjectToMachineState";
 import { readConfirmDialogState, subscribeConfirmDialogHost } from "../confirmDialog";
@@ -120,6 +123,11 @@ const LazyGuestShareDialogHost = lazy(() =>
 const LazyThreadManagedProjectsDialogHost = lazy(() =>
   import("../components/chat/ThreadManagedProjectsDialog").then((module) => ({
     default: module.ThreadManagedProjectsDialogHost,
+  })),
+);
+const LazySuperProjectDissolveDialogHost = lazy(() =>
+  import("../components/chat/SuperProjectDissolveDialog").then((module) => ({
+    default: module.SuperProjectDissolveDialogHost,
   })),
 );
 const LazyAddProjectToMachineDialogHost = lazy(() =>
@@ -231,6 +239,15 @@ function LazyThreadManagedProjectsDialogHostGate() {
   return active ? (
     <Suspense fallback={null}>
       <LazyThreadManagedProjectsDialogHost />
+    </Suspense>
+  ) : null;
+}
+
+function LazySuperProjectDissolveDialogHostGate() {
+  const active = useAtomValue(superProjectDissolvePromptAtom) !== null;
+  return active ? (
+    <Suspense fallback={null}>
+      <LazySuperProjectDissolveDialogHost />
     </Suspense>
   ) : null;
 }
@@ -399,6 +416,7 @@ function RootRouteBranch() {
       <LazyCustomSnoozeDialogHostGate />
       <LazyGuestShareDialogHostGate />
       <LazyThreadManagedProjectsDialogHostGate />
+      <LazySuperProjectDissolveDialogHostGate />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <LazyAddProjectToMachineDialogHostGate />

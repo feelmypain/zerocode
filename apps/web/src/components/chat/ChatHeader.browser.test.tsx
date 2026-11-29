@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@zerocode/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@zerocode/contracts";
 import type { EnvironmentProject } from "@zerocode/client-runtime/state/models";
 import { expect, it, vi } from "vite-plus/test";
@@ -36,6 +37,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
 }));
 
+import { useUiStateStore } from "~/uiStateStore";
 import { render, stubGlobal } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
 
@@ -248,6 +250,51 @@ it("shows an interactive managed projects badge for non-subagent server threads 
     environmentId,
     projectId: ProjectId.make("primary"),
     managedProjectIds: [apiProject.id],
+    lineage: {
+      rootThreadId: ThreadId.make("parent"),
+      parentThreadId: ThreadId.make("parent"),
+      relationshipToParent: "subagent",
+    },
+  };
+  await screen.rerender(header("Subagent thread"));
+  await expect
+    .element(screen.getByTestId("chat-header-managed-projects-badge"))
+    .not.toBeInTheDocument();
+});
+
+it("shows a kept 1-project Super Project badge on a single-project server thread and opens the dialog on click", async () => {
+  const environmentId = EnvironmentId.make("environment");
+  const threadId = ThreadId.make("thread");
+  const threadKey = scopedThreadKey({ environmentId, threadId });
+  entitiesState.shell = {
+    id: threadId,
+    environmentId,
+    projectId: ProjectId.make("primary"),
+    managedProjectIds: [],
+    lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+  };
+  useUiStateStore.getState().markSuperProjectKept(threadKey);
+  openManageProjects.mockClear();
+  using _reset = {
+    [Symbol.dispose]: () => {
+      entitiesState.shell = null;
+      entitiesState.projects = [];
+      useUiStateStore.setState({ keptSuperProjectThreadKeys: [] });
+    },
+  };
+
+  await using screen = await render(header("Kept Super Project thread"));
+  const badge = screen.getByTestId("chat-header-managed-projects-badge");
+  await expect.element(badge).toHaveTextContent("1");
+  await expect.element(badge).toHaveAttribute("aria-label", "Manage Super Project (1 project)");
+  await badge.click();
+  expect(openManageProjects).toHaveBeenCalledExactlyOnceWith({ environmentId, threadId });
+
+  entitiesState.shell = {
+    id: threadId,
+    environmentId,
+    projectId: ProjectId.make("primary"),
+    managedProjectIds: [],
     lineage: {
       rootThreadId: ThreadId.make("parent"),
       parentThreadId: ThreadId.make("parent"),

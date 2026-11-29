@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@zerocode/client-runtime/errors";
-import { scopeThreadRef } from "@zerocode/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@zerocode/client-runtime/environment";
 import { isScratchProject } from "@zerocode/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -13,7 +13,7 @@ import {
   type ThreadId,
 } from "@zerocode/contracts";
 import { msg, T, useGT } from "gt-react";
-import { FolderIcon, LayersIcon, XIcon } from "lucide-react";
+import { FolderIcon, LayersIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { m } from "~/i18n/messages";
@@ -21,6 +21,7 @@ import { useProjects, useQuietThreadShell, useServerConfigs } from "~/state/enti
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { useUiStateStore } from "~/uiStateStore";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -30,7 +31,11 @@ import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
-import { formatShortWorkspacePath, openManageProjectsDialog } from "./managedProjectsDialogState";
+import {
+  formatShortWorkspacePath,
+  openManageProjectsDialog,
+  openSuperProjectDissolveDialog,
+} from "./managedProjectsDialogState";
 
 interface ThreadManagedProjectsSectionProps {
   readonly environmentId: EnvironmentId;
@@ -41,7 +46,11 @@ interface ThreadManagedProjectsSectionProps {
 export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSectionProps) {
   const gt = useGT();
   const threadRef = scopeThreadRef(props.environmentId, props.threadId);
+  const threadKey = scopedThreadKey(threadRef);
   const thread = useQuietThreadShell(threadRef);
+  const isKeptSuperProject = useUiStateStore((state) =>
+    state.keptSuperProjectThreadKeys.includes(threadKey),
+  );
   const projects = useProjects();
   const serverConfig = useServerConfigs().get(props.environmentId);
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
@@ -66,6 +75,88 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
   );
 
   if (managedIds.length === 0) {
+    if (isKeptSuperProject) {
+      const primaryProject =
+        environmentProjects.find((project) => project.id === props.projectId) ?? null;
+      const primaryDisplayName = primaryProject
+        ? primaryProject.isScratch ||
+          isScratchProject(primaryProject, serverConfig?.scratchWorkspaceRoot)
+          ? gt("No project")
+          : primaryProject.title
+        : props.projectId;
+      const primaryWorkspaceRoot = primaryProject?.workspaceRoot ?? null;
+      return (
+        <ThreadDetailsSection
+          headingId="thread-details-managed-projects-heading"
+          title={gt("Super Project")}
+          actions={
+            canOperate ? (
+              <ThreadDetailsControl
+                size="sm"
+                variant="ghost"
+                part="meta"
+                data-testid="thread-details-manage-projects-button"
+                onClick={() => openManageProjectsDialog(threadRef)}
+              >
+                <T context="verb, manage projects">Manage</T>
+              </ThreadDetailsControl>
+            ) : undefined
+          }
+        >
+          <div className="flex flex-col gap-0.5" data-testid="thread-details-managed-projects-list">
+            <div
+              data-testid="thread-details-managed-project-row"
+              className="group/managed-project-detail flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 py-1 hover:bg-black/[0.035] dark:hover:bg-white/[0.08]"
+            >
+              {primaryProject ? (
+                <ProjectFavicon project={primaryProject} className="size-4 shrink-0" />
+              ) : (
+                <FolderIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs font-medium text-foreground/85">
+                  {primaryDisplayName}
+                </div>
+                {primaryWorkspaceRoot ? (
+                  <SharedTooltipTrigger
+                    render={<div className="truncate text-2xs text-muted-foreground" />}
+                    label={primaryWorkspaceRoot}
+                  >
+                    {formatShortWorkspacePath(primaryWorkspaceRoot)}
+                  </SharedTooltipTrigger>
+                ) : null}
+              </div>
+              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+                <T>Primary</T>
+              </span>
+            </div>
+            {canOperate ? (
+              <ThreadDetailsControl
+                size="sm"
+                variant="ghost"
+                part="row"
+                tone="destructive"
+                data-testid="thread-details-delete-super-project-button"
+                onClick={() =>
+                  openSuperProjectDissolveDialog({
+                    threadRef,
+                    removedProjectIds: [],
+                    remainingProjectId: props.projectId,
+                    removingPrimary: false,
+                    initialStep: "delete-disposition",
+                  })
+                }
+              >
+                <Trash2Icon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
+                  <T>Delete Super Project</T>
+                </span>
+              </ThreadDetailsControl>
+            ) : null}
+          </div>
+        </ThreadDetailsSection>
+      );
+    }
     if (!hasOtherEligibleProject || !canOperate) {
       return null;
     }
@@ -96,6 +187,16 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
 
   const handleDetach = async (projectIdToRemove: ProjectId) => {
     if (detachingId !== null) return;
+    if (managedIds.length === 1) {
+      openSuperProjectDissolveDialog({
+        threadRef,
+        removedProjectIds: [projectIdToRemove],
+        remainingProjectId: props.projectId,
+        removingPrimary: false,
+        initialStep: "keep-or-delete",
+      });
+      return;
+    }
     setDetachingId(projectIdToRemove);
     const nextIds = managedIds.filter((id) => id !== projectIdToRemove);
     const result = await setManagedProjects({

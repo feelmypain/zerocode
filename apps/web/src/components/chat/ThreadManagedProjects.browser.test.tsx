@@ -1,5 +1,6 @@
 import "~/index.css";
 import { RegistryContext } from "@effect/atom-react";
+import { scopedThreadKey } from "@zerocode/client-runtime/environment";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -51,8 +52,13 @@ vi.mock(import("~/state/use-orchestration-command"), async (original) => ({
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { makeThreadFixture } from "~/test-fixtures";
+import { useUiStateStore } from "~/uiStateStore";
 import { act, render } from "../../../test/render";
-import { openManageProjectsDialog } from "./managedProjectsDialogState";
+import {
+  closeSuperProjectDissolveDialog,
+  openManageProjectsDialog,
+  superProjectDissolvePromptAtom,
+} from "./managedProjectsDialogState";
 import { ThreadManagedProjectsDialogHost } from "./ThreadManagedProjectsDialog";
 import { ThreadManagedProjectsSection } from "./ThreadManagedProjectsSection";
 
@@ -111,14 +117,20 @@ function setup(
   });
   state.setManagedProjects.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   if (options.resetRegistry !== false) {
+    closeSuperProjectDissolveDialog();
     appAtomRegistry.reset();
+    useUiStateStore.setState({ keptSuperProjectThreadKeys: [] });
   }
 }
 
 async function openDialog(input: Parameters<typeof setup>[0]) {
   setup(input);
   await using stack = new AsyncDisposableStack();
-  stack.defer(() => appAtomRegistry.reset());
+  stack.defer(() => {
+    closeSuperProjectDissolveDialog();
+    appAtomRegistry.reset();
+    useUiStateStore.setState({ keptSuperProjectThreadKeys: [] });
+  });
   const screen = stack.use(
     await render(
       <RegistryContext.Provider value={appAtomRegistry}>
@@ -184,7 +196,7 @@ it("filters eligible projects, allows detaching archived projects, searches, cle
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });
 
-it("enforces THREAD_MANAGED_PROJECTS_MAX and supports Clear to return to a single-project thread", async () => {
+it("enforces THREAD_MANAGED_PROJECTS_MAX and opens the dissolution dialog when Clear is saved", async () => {
   const primary = makeProject("proj-primary", "Primary");
   const extras = Array.from({ length: THREAD_MANAGED_PROJECTS_MAX + 1 }, (_, index) =>
     makeProject(`proj-${index + 1}`, `Project ${String(index + 1).padStart(2, "0")}`),
@@ -211,13 +223,41 @@ it("enforces THREAD_MANAGED_PROJECTS_MAX and supports Clear to return to a singl
     .not.toBeDisabled();
 
   await page.getByRole("button", { name: "Save" }).click();
+  expect(state.setManagedProjects).not.toHaveBeenCalled();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(appAtomRegistry.get(superProjectDissolvePromptAtom)).toEqual({
+    threadRef: THREAD_REF,
+    removedProjectIds: initialSelected,
+    remainingProjectId: primary.id,
+    removingPrimary: false,
+    initialStep: "keep-or-delete",
+  });
+});
+
+it("unmarks keptSuperProjectThreadKeys when saving a kept 1-project Super Project with a newly checked project", async () => {
+  const primary = makeProject("proj-primary", "Primary App");
+  const api = makeProject("proj-api", "API Service");
+  const threadKey = scopedThreadKey(THREAD_REF);
+
+  await using _dialog = await openDialog({
+    projects: [primary, api],
+    managedProjectIds: [],
+  });
+  useUiStateStore.getState().markSuperProjectKept(threadKey);
+  expect(useUiStateStore.getState().keptSuperProjectThreadKeys).toContain(threadKey);
+
+  await page.getByRole("checkbox", { name: /API Service/ }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+
   expect(state.setManagedProjects).toHaveBeenCalledExactlyOnceWith({
     environmentId: ENV_ID,
     input: {
       threadId: THREAD_ID,
-      managedProjectIds: [],
+      managedProjectIds: [api.id],
     },
   });
+  expect(useUiStateStore.getState().keptSuperProjectThreadKeys).not.toContain(threadKey);
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });
 
 it("keeps the dialog open and shows an error when saving fails, and refuses to open for subagents", async () => {
@@ -291,4 +331,107 @@ it("lists and detaches managed projects in ThreadManagedProjectsSection and open
   );
   await screen.getByTestId("thread-details-manage-projects-button").click();
   await expect.element(page.getByRole("dialog")).toBeVisible();
+});
+
+it("detaches directly with multiple managed projects and prompts dissolution for the last managed project", async () => {
+  const primary = makeProject("proj-primary", "Primary");
+  const api = makeProject("proj-api", "API Service", { workspaceRoot: "/work/team/api" });
+  const web = makeProject("proj-web", "Web Client", { workspaceRoot: "/work/team/web" });
+
+  setup({ projects: [primary, api, web], managedProjectIds: [api.id, web.id] });
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      closeSuperProjectDissolveDialog();
+      appAtomRegistry.reset();
+      useUiStateStore.setState({ keptSuperProjectThreadKeys: [] });
+    },
+  };
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ThreadManagedProjectsSection
+        environmentId={ENV_ID}
+        threadId={THREAD_ID}
+        projectId={PRIMARY_PROJECT_ID}
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await screen.getByRole("button", { name: "Remove API Service from thread" }).click();
+  expect(state.setManagedProjects).toHaveBeenCalledExactlyOnceWith({
+    environmentId: ENV_ID,
+    input: {
+      threadId: THREAD_ID,
+      managedProjectIds: [web.id],
+    },
+  });
+  expect(appAtomRegistry.get(superProjectDissolvePromptAtom)).toBeNull();
+
+  setup({ projects: [primary, api, web], managedProjectIds: [web.id] }, { resetRegistry: false });
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ThreadManagedProjectsSection
+        environmentId={ENV_ID}
+        threadId={THREAD_ID}
+        projectId={PRIMARY_PROJECT_ID}
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await screen.getByRole("button", { name: "Remove Web Client from thread" }).click();
+  expect(state.setManagedProjects).not.toHaveBeenCalled();
+  expect(appAtomRegistry.get(superProjectDissolvePromptAtom)).toEqual({
+    threadRef: THREAD_REF,
+    removedProjectIds: [web.id],
+    remainingProjectId: PRIMARY_PROJECT_ID,
+    removingPrimary: false,
+    initialStep: "keep-or-delete",
+  });
+});
+
+it("renders kept 1-project Super Project section with primary project and Delete Super Project trigger", async () => {
+  const primary = makeProject("proj-primary", "Primary App", {
+    workspaceRoot: "/work/acme/primary",
+  });
+  const threadKey = scopedThreadKey(THREAD_REF);
+
+  setup({ projects: [primary], managedProjectIds: [] });
+  useUiStateStore.getState().markSuperProjectKept(threadKey);
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      closeSuperProjectDissolveDialog();
+      appAtomRegistry.reset();
+      useUiStateStore.setState({ keptSuperProjectThreadKeys: [] });
+    },
+  };
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ThreadManagedProjectsSection
+        environmentId={ENV_ID}
+        threadId={THREAD_ID}
+        projectId={PRIMARY_PROJECT_ID}
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByRole("heading", { name: "Super Project" })).toBeVisible();
+  const row = screen.getByTestId("thread-details-managed-project-row");
+  await expect.element(row).toBeVisible();
+  await expect.element(row.getByText("Primary App")).toBeVisible();
+  await expect.element(row.getByText("…/acme/primary")).toBeVisible();
+  await expect.element(row.getByText("Primary", { exact: true })).toBeVisible();
+
+  const deleteButton = screen.getByTestId("thread-details-delete-super-project-button");
+  await expect.element(deleteButton).toBeVisible();
+  await expect.element(deleteButton).toHaveTextContent("Delete Super Project");
+  await deleteButton.click();
+
+  expect(appAtomRegistry.get(superProjectDissolvePromptAtom)).toEqual({
+    threadRef: THREAD_REF,
+    removedProjectIds: [],
+    remainingProjectId: PRIMARY_PROJECT_ID,
+    removingPrimary: false,
+    initialStep: "delete-disposition",
+  });
 });

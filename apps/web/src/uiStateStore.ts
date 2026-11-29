@@ -29,6 +29,7 @@ export interface PersistedUiState {
   sidebarProjectScopeKey?: string | null;
   sidebarProjectScopeKeys?: string[];
   pullRequestMergeMethod?: string;
+  keptSuperProjectThreadKeys?: string[];
 }
 
 export interface UiProjectState {
@@ -39,6 +40,7 @@ export interface UiProjectState {
 
 export interface UiThreadState {
   threadLastVisitedAtById: Record<string, string>;
+  keptSuperProjectThreadKeys: string[];
 }
 
 export interface UiEndpointState {
@@ -57,6 +59,7 @@ const initialState: UiState = {
   projectOrder: [],
   sidebarProjectScopeKeys: [],
   threadLastVisitedAtById: {},
+  keptSuperProjectThreadKeys: [],
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
 };
@@ -140,6 +143,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     projectExpandedById,
     projectOrder,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
+    keptSuperProjectThreadKeys: sanitizeStringArray(parsed.keptSuperProjectThreadKeys),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
@@ -183,6 +187,7 @@ export function persistState(state: UiState): void {
         projectExpandedById: state.projectExpandedById,
         projectOrder: state.projectOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
+        keptSuperProjectThreadKeys: state.keptSuperProjectThreadKeys,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
         // Older clients read only this field.
@@ -360,9 +365,31 @@ export function reorderProjects(
   };
 }
 
+export function markSuperProjectKept(state: UiState, threadKey: string): UiState {
+  if (threadKey.length === 0 || state.keptSuperProjectThreadKeys.includes(threadKey)) {
+    return state;
+  }
+  return {
+    ...state,
+    keptSuperProjectThreadKeys: [...state.keptSuperProjectThreadKeys, threadKey],
+  };
+}
+
+export function unmarkSuperProjectKept(state: UiState, threadKey: string): UiState {
+  if (!state.keptSuperProjectThreadKeys.includes(threadKey)) {
+    return state;
+  }
+  return {
+    ...state,
+    keptSuperProjectThreadKeys: state.keptSuperProjectThreadKeys.filter((key) => key !== threadKey),
+  };
+}
+
 interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
+  markSuperProjectKept: (threadKey: string) => void;
+  unmarkSuperProjectKept: (threadKey: string) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
@@ -380,6 +407,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => markThreadVisited(state, threadId, visitedAt)),
   markThreadUnread: (threadId, latestTurnCompletedAt) =>
     set((state) => markThreadUnread(state, threadId, latestTurnCompletedAt)),
+  markSuperProjectKept: (threadKey) => set((state) => markSuperProjectKept(state, threadKey)),
+  unmarkSuperProjectKept: (threadKey) => set((state) => unmarkSuperProjectKept(state, threadKey)),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setSidebarProjectScopeKeys: (projectKeys) =>

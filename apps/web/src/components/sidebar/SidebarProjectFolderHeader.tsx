@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@zerocode/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@zerocode/client-runtime/environment";
 import type { ContextMenuSource } from "@zerocode/contracts";
-import { ChevronDownIcon, SquarePenIcon } from "lucide-react";
+import { ChevronDownIcon, LayersIcon, SquarePenIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
 
@@ -13,6 +13,7 @@ import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SUPER_PROJECT_DROP_ID_ATTR, SUPER_PROJECT_DROP_KIND_ATTR } from "./superProjectDrag";
 
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -44,6 +45,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   hiddenThreads: readonly EnvironmentThreadShell[];
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
+  onProjectDragStart?: ((group: SidebarProjectSnapshot, event: PointerEvent) => void) | undefined;
   onContextMenu: (
     group: SidebarProjectSnapshot,
     position: { x: number; y: number },
@@ -54,6 +56,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
+  const canDragOrDropProject = !group.archived && !group.isScratch;
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const dot = collapsed
     ? resolveSidebarFolderDot(
@@ -71,6 +74,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   return (
     <li
       data-testid="sidebar-project-folder"
+      {...(canDragOrDropProject
+        ? {
+            [SUPER_PROJECT_DROP_KIND_ATTR]: "project-folder",
+            [SUPER_PROJECT_DROP_ID_ATTR]: group.projectKey,
+          }
+        : {})}
       className="group/project-folder relative mt-2 list-none first:mt-0"
     >
       <button
@@ -78,6 +87,16 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         data-sidebar-row={rowId}
         aria-expanded={!collapsed}
         onClick={() => props.onToggle(group)}
+        onPointerDown={(event) => {
+          if (
+            event.isPrimary &&
+            event.button === 0 &&
+            canDragOrDropProject &&
+            props.onProjectDragStart
+          ) {
+            props.onProjectDragStart(group, event.nativeEvent);
+          }
+        }}
         onContextMenu={(event) => {
           event.preventDefault();
           props.onContextMenu(
@@ -86,11 +105,18 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             contextMenuSourceOf(event),
           );
         }}
-        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-data-[super-project-drop-over]/project-folder:bg-primary/10 group-data-[super-project-drop-over]/project-folder:ring-2 group-data-[super-project-drop-over]/project-folder:ring-inset group-data-[super-project-drop-over]/project-folder:ring-primary"
       >
         <ProjectFavicon project={group} className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">
           {group.displayName}
+        </span>
+        <span
+          aria-hidden
+          className="hidden shrink-0 items-center gap-1 rounded-full bg-primary/15 px-1.5 py-0.5 text-2xs font-medium text-primary group-data-[super-project-drop-over]/project-folder:inline-flex"
+        >
+          <LayersIcon className="size-3" />
+          <T>Merge</T>
         </span>
         {dot ? (
           <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
@@ -119,6 +145,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
               size="icon-xs"
               variant="ghost-muted"
               aria-label={gt("New thread in {project}", { project: group.displayName })}
+              onPointerDown={(event) => event.stopPropagation()}
               onClick={() => props.onNewThread(group)}
             />
           }
