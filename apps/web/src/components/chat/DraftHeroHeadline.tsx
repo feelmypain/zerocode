@@ -56,12 +56,14 @@ interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
+  readonly isEphemeral?: boolean | undefined;
 }
 
 export function DraftHeroHeadline({
   draftId,
   activeProjectRef,
   activeProjectTitle,
+  isEphemeral = false,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -334,6 +336,16 @@ export function DraftHeroHeadline({
         {noProjectShortcut ? <TooltipPopup side="bottom">{noProjectShortcut}</TooltipPopup> : null}
       </Tooltip>
     ) : null;
+
+  if (isEphemeral) {
+    return (
+      <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
+        <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
+          <T>What should we work on?</T>
+        </h1>
+      </div>
+    );
+  }
 
   if (isScratchDraft && isTriageDraftPrompt) {
     const environment = environments.find(

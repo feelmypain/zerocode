@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
   canManageProjects: true,
+  isEphemeral: false,
   completed: deferred<void>(),
   openManageProjects: vi.fn<(threadRef: unknown) => void>(),
   show: vi.fn<
@@ -65,6 +66,7 @@ vi.mock("../state/entities", () => ({
     title: "Thread",
     branch: "main",
     worktreePath: null,
+    ephemeral: state.isEphemeral,
     runtime: null,
     latestRun: null,
   }),
@@ -173,6 +175,7 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.canManageProjects = true;
+  state.isEphemeral = false;
   state.completed = deferred<void>();
   state.openManageProjects.mockReset();
   state.show.mockReset().mockResolvedValue(null);
@@ -224,5 +227,17 @@ describe("thread menu permissions", () => {
     expect(items[0]?.disabled).not.toBe(true);
     expect(state.effects).toEqual(["find"]);
     expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
+  });
+
+  it("omits project and branch actions on ephemeral threads while keeping keep-ephemeral", () => {
+    state.isEphemeral = true;
+    const menu = createMenu().readMenu();
+    const ids = menu?.items.map((item) => item.id) ?? [];
+    expect(ids).toContain("keep-ephemeral");
+    expect(ids).not.toContain("project-settings");
+    expect(ids).not.toContain("manage-projects");
+    expect(ids).not.toContain("new-thread-on-branch");
+    const copyChildren = menu?.items.find((item) => item.id === "copy")?.children ?? [];
+    expect(copyChildren.map((item) => item.id)).not.toContain("copy-branch");
   });
 });

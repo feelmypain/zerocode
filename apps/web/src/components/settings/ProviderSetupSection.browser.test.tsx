@@ -281,4 +281,27 @@ describe("Antigravity setup", () => {
     expect(screen.button("Sign in")?.disabled).toBe(true);
     expect(setup.startAuth).not.toHaveBeenCalled();
   });
+
+  it("shows Change account only for oauth-personal and Reconnect for other Antigravity auth methods", async () => {
+    resetSetup();
+    setup.auth = authState({ phase: "idle", flowId: null, authorizationUrl: null });
+    for (const [authType, expectedLabel] of [
+      ["oauth-personal", "Change account"],
+      ["oauth-business", "Reconnect"],
+      ["gemini-api-key", "Reconnect"],
+      ["agent-platform", "Reconnect"],
+    ] as const) {
+      await using screen = await renderSetup({
+        provider: {
+          ...provider,
+          status: "ready",
+          auth: { status: "authenticated", type: authType },
+        },
+      });
+      expect(screen.button(expectedLabel)).not.toBeNull();
+      expect(
+        screen.button(expectedLabel === "Reconnect" ? "Change account" : "Reconnect"),
+      ).toBeNull();
+    }
+  });
 });

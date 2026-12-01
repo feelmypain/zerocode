@@ -23,7 +23,12 @@ import {
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
+import {
+  trackSessionEphemeralThread,
+  untrackSessionEphemeralThread,
+} from "../../lib/ephemeralThreads";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { readThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -103,6 +108,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     buildOutgoingMessageContext,
     isCurrentSend,
     draftChangedDuringPreparation,
+    ephemeral,
   }: {
     readonly threadId: ThreadId;
     readonly project: EnvironmentProject;
@@ -120,6 +126,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     /** False once a newer send from this composer started. */
     readonly isCurrentSend: () => boolean;
     readonly draftChangedDuringPreparation: () => boolean;
+    readonly ephemeral?: boolean;
   }) => {
     const { attachments: attachmentsSnapshot, messageText } = sendSnapshot;
     const failedSelections: ModelSelection[] = [];
@@ -172,6 +179,10 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
             model: target.selection.model,
             uncertainSubmissions: uncertainSubmissionsRef.current,
             start: (targetThreadId) => {
+              const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
+              if (ephemeral === true) {
+                trackSessionEphemeralThread(targetThreadRef);
+              }
               return startThreadTurn({
                 environmentId,
                 input: {
@@ -193,6 +204,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                     createThread: {
                       projectId: project.id,
                       title,
+                      ...(ephemeral === true ? { ephemeral: true } : {}),
                       modelSelection: target.selection,
                       runtimeMode,
                       interactionMode: DEFAULT_INTERACTION_MODE,
@@ -211,6 +223,15 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   },
                   createdAt: createdAt,
                 },
+              }).then((result) => {
+                if (
+                  ephemeral === true &&
+                  result._tag === "Failure" &&
+                  readThreadShell(targetThreadRef) === null
+                ) {
+                  untrackSessionEphemeralThread(targetThreadRef);
+                }
+                return result;
               });
             },
             openThread: (threadId) =>

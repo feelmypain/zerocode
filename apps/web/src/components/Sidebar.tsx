@@ -62,6 +62,8 @@ import {
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_MODEL_BY_PROVIDER,
+  normalizeManagedProjectIds,
+  type ContextMenuItem,
   type ContextMenuSource,
   type ModelSelection,
   ProjectId,
@@ -82,6 +84,7 @@ import {
   ChevronDownIcon,
   FolderIcon,
   FolderPlusIcon,
+  LayersIcon,
   PlusIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -141,7 +144,9 @@ import {
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
+import { contextMenuSourceOf } from "../contextMenuSource";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -204,8 +209,10 @@ import {
 } from "./threadActionMenu.logic";
 import {
   applySidebarThreadDrop,
+  collectActiveSuperProjectMemberKeys,
   filterSidebarV2VisibleThreads,
   groupSidebarThreadsByProject,
+  isSuperProjectThread,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
@@ -292,6 +299,7 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import {
   SidebarSearchResultRow,
   SortableThreadRow,
+  type SidebarManagedProjectContextMenuInput,
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
@@ -317,7 +325,9 @@ import {
 import {
   formatSuperProjectTitle,
   planSuperProjectRemoval,
+  resolveAttachableSuperProjects,
   resolveAttachProjectToThread,
+  resolveNewSuperProjectPeers,
   resolveProjectMergePair,
   type SuperProjectCandidateProject,
   type SuperProjectDragSource,
@@ -481,6 +491,8 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  readonly keptSuperProjectThreadKeySet: ReadonlySet<string>;
+  readonly isScopedToProjects: boolean;
 }) {
   const {
     projectScopeKey,
@@ -494,6 +506,8 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
+    keptSuperProjectThreadKeySet,
+    isScopedToProjects,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -580,31 +594,63 @@ function useSidebarThreads(input: {
   const visibleWorkingThreads = workingShelfExpanded
     ? workingThreads
     : routeThreadOnly(workingThreads, routeRowThreadKey);
-  const projectFolders =
+  const activeSuperProjectThreads = [...pinnedThreads, ...activeThreads, ...workingThreads].filter(
+    (thread) => isSuperProjectThread(thread, keptSuperProjectThreadKeySet),
+  );
+  const superProjectMemberKeys = collectActiveSuperProjectMemberKeys(
+    activeSuperProjectThreads,
+    keptSuperProjectThreadKeySet,
+  );
+  const superProjectActiveThreads =
+    folderGroups === null
+      ? EMPTY_THREADS
+      : activeThreads.filter((thread) =>
+          isSuperProjectThread(thread, keptSuperProjectThreadKeySet),
+        );
+  const regularActiveThreads =
+    folderGroups === null
+      ? activeThreads
+      : activeThreads.filter(
+          (thread) => !isSuperProjectThread(thread, keptSuperProjectThreadKeySet),
+        );
+  const standaloneFolderGroups =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
-          const collapsed = !resolveProjectExpanded(
-            projectExpandedById,
-            sidebarFolderExpansionKeys(folder.group),
+      : isScopedToProjects
+        ? folderGroups
+        : folderGroups.filter(
+            (group) =>
+              !group.memberProjectRefs.every((ref) =>
+                superProjectMemberKeys.has(`${ref.environmentId}:${ref.projectId}`),
+              ),
           );
-          return {
-            group: folder.group,
-            collapsed,
-            // A closed folder still shows the open thread, and hints at the rest.
-            threads: collapsed
-              ? routeThreadOnly(folder.threads, routeRowThreadKey)
-              : folder.threads,
-            hiddenThreads: collapsed
-              ? folder.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
-              : EMPTY_THREADS,
-          };
-        });
+  const projectFolders =
+    standaloneFolderGroups === null
+      ? null
+      : groupSidebarThreadsByProject(standaloneFolderGroups, regularActiveThreads, keepEmpty).map(
+          (folder) => {
+            const collapsed = !resolveProjectExpanded(
+              projectExpandedById,
+              sidebarFolderExpansionKeys(folder.group),
+            );
+            return {
+              group: folder.group,
+              collapsed,
+              // A closed folder still shows the open thread, and hints at the rest.
+              threads: collapsed
+                ? routeThreadOnly(folder.threads, routeRowThreadKey)
+                : folder.threads,
+              hiddenThreads: collapsed
+                ? folder.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
+                : EMPTY_THREADS,
+            };
+          },
+        );
   const orderedThreads = [
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
-      : projectFolders.flatMap((folder) => folder.threads)),
+      : [...superProjectActiveThreads, ...projectFolders.flatMap((folder) => folder.threads)]),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -645,6 +691,7 @@ function useSidebarThreads(input: {
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
+    superProjectActiveThreads,
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -864,7 +911,6 @@ function isOptimisticDropReleased(input: {
 
 // Build maps in a hook so the compiler can prove they are frozen and cache them.
 function useSidebarLookups() {
-  const gt = useGT();
   const projects = useProjects();
   const environments = useEnvironmentIdentities();
   const serverConfigs = useServerConfigs();
@@ -886,14 +932,13 @@ function useSidebarLookups() {
   const projectGroupByScopeKey = new Map(
     projectGroups.map((project) => [project.projectKey, project] as const),
   );
-  const projectScopeItems = [
-    { value: ADD_PROJECT_SCOPE_ITEM_VALUE, label: gt("Add project") },
-    { value: "all", label: gt("All projects") },
-    ...pickableProjectGroups(projectGroups).map((project) => ({
-      value: project.projectKey,
-      label: project.displayName,
-    })),
-  ];
+  const projectGroupByMemberKey = new Map(
+    projectGroups.flatMap((group) =>
+      group.memberProjectRefs.map(
+        (ref) => [`${ref.environmentId}:${ref.projectId}`, group] as const,
+      ),
+    ),
+  );
   return {
     projects,
     serverConfigs,
@@ -903,9 +948,50 @@ function useSidebarLookups() {
     projectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
-    projectScopeItems,
+    projectGroupByMemberKey,
   };
 }
+
+type SidebarProjectScopeItem =
+  | {
+      readonly kind: "add-project";
+      readonly value: typeof ADD_PROJECT_SCOPE_ITEM_VALUE;
+      readonly label: string;
+    }
+  | {
+      readonly kind: "all";
+      readonly value: "all";
+      readonly label: string;
+    }
+  | {
+      readonly kind: "super-project";
+      readonly value: string;
+      readonly label: string;
+      readonly threadRef: ScopedThreadRef;
+      readonly threadKey: string;
+      readonly memberScopeKeys: readonly string[];
+      readonly memberCount: number;
+    }
+  | {
+      readonly kind: "super-project-member";
+      readonly value: string;
+      readonly scopeKey: string;
+      readonly label: string;
+      readonly superThreadRef: ScopedThreadRef;
+      readonly superThreadKey: string;
+      readonly project: EnvironmentProject;
+      readonly projectGroup: SidebarProjectSnapshot;
+      readonly isPrimary: boolean;
+      readonly canRemove: boolean;
+      readonly canDrag: boolean;
+    }
+  | {
+      readonly kind: "project";
+      readonly value: string;
+      readonly scopeKey: string;
+      readonly label: string;
+      readonly projectGroup: SidebarProjectSnapshot;
+    };
 
 function ProjectScopeRowIcon(props: { isSelected: boolean; children: ReactNode }) {
   return (
@@ -1036,7 +1122,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectByKey,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
-    projectScopeItems: lookupProjectScopeItems,
+    projectGroupByMemberKey,
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
@@ -1115,6 +1201,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const newThreadContext = useHandleNewThread();
+  const { scratchEnvironmentId, startScratchThread } = useScratchProject();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -1295,23 +1382,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const stayOnRouteThread = (threadKey: string) =>
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
-  // Pinning from a row keeps rows in place while the menu is open.
-  const projectScopeItems = useOrderWhileOpen(
-    lookupProjectScopeItems,
-    (item) => item.value,
-    projectScopeMenuState.open,
-  );
-  const selectedProjectScopeItem =
-    projectScopeKeys.length > 1
-      ? null
-      : (projectScopeItems.find((item) => item.value === (projectScopeKeys[0] ?? "all")) ??
-        projectScopeItems.find((item) => item.value === "all")!);
-  const filteredProjectScopeItems = filterSidebarProjectScopeItems({
-    items: projectScopeItems,
-    query: projectScopeMenuState.query,
-    matches: (item, query) =>
-      projectScopeFilter.contains(item, query, (candidate) => candidate.label),
-  });
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -1394,52 +1464,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   });
-  const handleProjectFolderContextMenu = useStableCallback(
-    (
-      group: SidebarProjectSnapshot,
-      position: { x: number; y: number },
-      source: ContextMenuSource,
-    ) => {
-      const api = readLocalApi();
-      if (!api) return;
-      void (async () => {
-        const clicked = await settlePromise(() =>
-          api.contextMenu.show(
-            [
-              { id: "new-thread", label: gt("New thread") },
-              { id: "copy-path", label: gt("Copy path") },
-              ...(canPinProject(group)
-                ? [
-                    group.pinned
-                      ? { id: "unpin", label: gt("Unpin project"), icon: "pin-off" }
-                      : { id: "pin", label: gt("Pin project"), icon: "pin" },
-                  ]
-                : []),
-              { id: "project-settings", label: gt("Project settings"), icon: "settings" },
-            ],
-            position,
-            source,
-          ),
-        );
-        if (clicked._tag === "Failure") return;
-        switch (clicked.value) {
-          case "new-thread":
-            startThreadInProjectFolder(group);
-            return;
-          case "copy-path":
-            copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
-            return;
-          case "pin":
-          case "unpin":
-            setProjectGroupPinned(group, clicked.value === "pin");
-            return;
-          case "project-settings":
-            openProjectSettings(group);
-            return;
-        }
-      })();
-    },
-  );
 
   const {
     workingShelfEnabled,
@@ -1463,6 +1487,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
+    superProjectActiveThreads,
     projectFolders,
     toggleProjectFolder,
     renderedSettledThreads,
@@ -1495,6 +1520,128 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : null,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+    keptSuperProjectThreadKeySet,
+    isScopedToProjects: scopedProjectGroups.length > 0,
+  });
+
+  const allActiveSuperProjectThreads = listedThreads.filter((thread) => {
+    if (
+      thread.archivedAt !== null ||
+      thread.ephemeral === true ||
+      !isSuperProjectThread(thread, keptSuperProjectThreadKeySet)
+    ) {
+      return false;
+    }
+    const configLoaded = serverConfigs.has(thread.environmentId);
+    if (configLoaded && thread.settledOverride === "settled") return false;
+    if (configLoaded && effectiveSnoozed(thread, { now: snoozeNow })) return false;
+    return true;
+  });
+  const allActiveSuperProjectThreadsRef = useRef(allActiveSuperProjectThreads);
+
+  const lookupProjectScopeItems: SidebarProjectScopeItem[] = (() => {
+    const items: SidebarProjectScopeItem[] = [
+      { kind: "add-project", value: ADD_PROJECT_SCOPE_ITEM_VALUE, label: gt("Add project") },
+      { kind: "all", value: "all", label: gt("All projects") },
+    ];
+    const groupedScopeKeys = new Set<string>();
+    for (const superThread of allActiveSuperProjectThreads) {
+      const superRef = scopeThreadRef(superThread.environmentId, superThread.id);
+      const superKey = scopedThreadKey(superRef);
+      const secondaryIds = normalizeManagedProjectIds(
+        superThread.managedProjectIds,
+        superThread.projectId,
+      );
+      const canOperateSuper = readEnvironmentScope(
+        superThread.environmentId,
+        AuthOrchestrationOperateScope,
+      );
+      const canMovePrimary =
+        superThread.lineage.parentThreadId === null &&
+        serverConfigs.get(superThread.environmentId)?.environment?.capabilities
+          ?.threadMoveProject === true;
+      const isKeptSingle = secondaryIds.length === 0 && keptSuperProjectThreadKeySet.has(superKey);
+      const memberItems: Array<
+        Extract<SidebarProjectScopeItem, { readonly kind: "super-project-member" }>
+      > = [];
+      const memberScopeKeySet = new Set<string>();
+      const memberIds: ReadonlyArray<{
+        readonly projectId: ProjectId;
+        readonly isPrimary: boolean;
+      }> = [
+        { projectId: superThread.projectId, isPrimary: true },
+        ...secondaryIds.map((projectId) => ({ projectId, isPrimary: false })),
+      ];
+      for (const { projectId, isPrimary } of memberIds) {
+        const memberKey = `${superThread.environmentId}:${projectId}` as const;
+        const project = projectByKey.get(memberKey) ?? null;
+        const projectGroup = projectGroupByMemberKey.get(memberKey) ?? null;
+        if (project === null || projectGroup === null || projectGroup.archived) continue;
+        if (memberScopeKeySet.has(projectGroup.projectKey)) continue;
+        memberScopeKeySet.add(projectGroup.projectKey);
+        groupedScopeKeys.add(projectGroup.projectKey);
+        memberItems.push({
+          kind: "super-project-member",
+          value: `super-member:${superKey}:${projectGroup.projectKey}`,
+          scopeKey: projectGroup.projectKey,
+          label: projectGroup.displayName,
+          superThreadRef: superRef,
+          superThreadKey: superKey,
+          project,
+          projectGroup,
+          isPrimary,
+          canRemove:
+            canOperateSuper && (isPrimary ? canMovePrimary && secondaryIds.length > 0 : true),
+          canDrag:
+            canOperateSuper &&
+            (isPrimary ? (canMovePrimary && secondaryIds.length > 0) || isKeptSingle : true),
+        });
+      }
+      if (memberItems.length === 0) continue;
+      items.push({
+        kind: "super-project",
+        value: `super:${superKey}`,
+        label: superThread.title.trim() || gt("Super Project"),
+        threadRef: superRef,
+        threadKey: superKey,
+        memberScopeKeys: [...memberScopeKeySet],
+        memberCount: 1 + secondaryIds.length,
+      });
+      items.push(...memberItems);
+    }
+    for (const group of scopeGroups) {
+      if (groupedScopeKeys.has(group.projectKey)) continue;
+      items.push({
+        kind: "project",
+        value: group.projectKey,
+        scopeKey: group.projectKey,
+        label: group.displayName,
+        projectGroup: group,
+      });
+    }
+    return items;
+  })();
+  // Pinning from a row keeps rows in place while the menu is open.
+  const projectScopeItems = useOrderWhileOpen(
+    lookupProjectScopeItems,
+    (item) => item.value,
+    projectScopeMenuState.open,
+  );
+  const selectedProjectScopeItem =
+    projectScopeKeys.length > 1
+      ? null
+      : (projectScopeItems.find((item) => {
+          const itemScopeKey =
+            item.kind === "project" || item.kind === "super-project-member"
+              ? item.scopeKey
+              : item.value;
+          return itemScopeKey === (projectScopeKeys[0] ?? "all");
+        }) ?? projectScopeItems.find((item) => item.value === "all")!);
+  const filteredProjectScopeItems = filterSidebarProjectScopeItems({
+    items: projectScopeItems,
+    query: projectScopeMenuState.query,
+    matches: (item, query) =>
+      projectScopeFilter.contains(item, query, (candidate) => candidate.label),
   });
 
   // Ranked across environments as the palette ranks them, so one
@@ -1968,6 +2115,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
     serverConfigsRef.current = serverConfigs;
+    allActiveSuperProjectThreadsRef.current = allActiveSuperProjectThreads;
     orderedThreadKeysRef.current = orderedThreadKeys;
     threadByKeyRef.current = threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
@@ -2281,6 +2429,326 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       initialStep: "delete-disposition",
     });
   });
+  const handleAttachManagedProject = useStableCallback(
+    (threadRef: ScopedThreadRef, project: EnvironmentProject) => {
+      const currentThread = readThreadShell(threadRef);
+      if (!currentThread) return;
+      const scratchWorkspaceRoot =
+        serverConfigsRef.current.get(threadRef.environmentId)?.scratchWorkspaceRoot ?? null;
+      const plan = resolveAttachProjectToThread({
+        sourceProjects: [project],
+        thread: {
+          environmentId: currentThread.environmentId,
+          projectId: currentThread.projectId,
+          managedProjectIds: currentThread.managedProjectIds,
+          isSubagent: currentThread.lineage.relationshipToParent === "subagent",
+        },
+        scratchWorkspaceRoot,
+        canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+      });
+      if (plan.kind !== "attach") return;
+      attachProjectToThread(
+        threadRef,
+        plan.project.title,
+        plan.nextManagedProjectIds,
+        plan.createsSuperProject,
+      );
+    },
+  );
+  const handleNewThreadInProject = useStableCallback((projectRef: ScopedProjectRef) => {
+    if (isMobile) setOpenMobile(false);
+    void handleNewThread(projectRef);
+  });
+  const handleSuperProjectMemberContextMenu = useStableCallback(
+    (
+      input: SidebarManagedProjectContextMenuInput & {
+        readonly closeProjectScopeMenu?: boolean;
+      },
+    ) => {
+      const api = readLocalApi();
+      if (!api) return;
+      const projectGroup =
+        projectGroupsRef.current.find((group) =>
+          group.memberProjectRefs.some(
+            (ref) =>
+              ref.environmentId === input.threadRef.environmentId &&
+              ref.projectId === input.projectId,
+          ),
+        ) ?? null;
+      const canOperate = readEnvironmentScope(
+        input.threadRef.environmentId,
+        AuthOrchestrationOperateScope,
+      );
+      const canFilter = projectGroup !== null && !projectGroup.archived;
+      const isFiltered = canFilter && projectScopeKeys.includes(projectGroup.projectKey);
+      const dismissScopeMenu = () => {
+        if (!input.closeProjectScopeMenu) return;
+        suppressNextScopeChangeRef.current = true;
+        dispatchProjectScopeMenu({ type: "open-changed", open: false });
+      };
+      void (async () => {
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(
+            [
+              ...(input.project && input.project.archivedAt == null
+                ? [
+                    {
+                      id: "new-thread" as const,
+                      label: gt("New thread"),
+                      icon: "message-square-plus",
+                    },
+                  ]
+                : []),
+              ...(canFilter
+                ? [
+                    {
+                      id: "filter-project" as const,
+                      label: isFiltered
+                        ? gt("Show all projects")
+                        : gt("Filter sidebar to {project}", {
+                            project: input.projectDisplayName,
+                          }),
+                      icon: "folder-tree",
+                    },
+                  ]
+                : []),
+              ...(canOperate
+                ? [
+                    {
+                      id: "manage-projects" as const,
+                      label: gt("Manage projects…"),
+                      icon: "layers",
+                      separatorBefore: true,
+                    },
+                  ]
+                : []),
+              ...(input.canRemove
+                ? [
+                    {
+                      id: "remove-from-super-project" as const,
+                      label: gt("Remove from Super Project"),
+                      icon: "trash",
+                      destructive: true,
+                    },
+                  ]
+                : []),
+              ...(projectGroup
+                ? [
+                    {
+                      id: "project-settings" as const,
+                      label: gt("Project settings"),
+                      icon: "settings",
+                      separatorBefore: true,
+                    },
+                  ]
+                : []),
+            ],
+            input.position,
+            input.source,
+          ),
+        );
+        if (clicked._tag === "Failure" || clicked.value === null) return;
+        dismissScopeMenu();
+        switch (clicked.value) {
+          case "new-thread":
+            if (input.project) {
+              handleNewThreadInProject(
+                scopeProjectRef(input.project.environmentId, input.project.id),
+              );
+            }
+            return;
+          case "filter-project":
+            if (projectGroup) {
+              setProjectScopeKeys(isFiltered ? [] : [projectGroup.projectKey]);
+            }
+            return;
+          case "manage-projects":
+            openManageProjectsDialog(input.threadRef);
+            return;
+          case "remove-from-super-project":
+            attemptDetachManagedProject(input.threadRef, input.projectId);
+            return;
+          case "project-settings":
+            if (projectGroup) {
+              openProjectSettings(projectGroup, {
+                environmentId: input.threadRef.environmentId,
+                projectId: input.projectId,
+              });
+            }
+            return;
+        }
+      })();
+    },
+  );
+  const buildAddToSuperProjectPlan = (group: SidebarProjectSnapshot) => {
+    if (group.archived || group.isScratch) return null;
+    const scratchWorkspaceRootByEnv = new Map<EnvironmentId, string | null>();
+    for (const [envId, config] of serverConfigsRef.current) {
+      scratchWorkspaceRootByEnv.set(envId, config.scratchWorkspaceRoot ?? null);
+    }
+    const canOperateEnv = (envId: EnvironmentId) =>
+      readEnvironmentScope(envId, AuthOrchestrationOperateScope);
+    const attachTargets = resolveAttachableSuperProjects({
+      sourceProjects: group.memberProjects,
+      superProjectThreads: allActiveSuperProjectThreadsRef.current,
+      scratchWorkspaceRootByEnv,
+      canOperateEnv,
+    });
+    const peerTargets = resolveNewSuperProjectPeers({
+      sourceProjects: group.memberProjects,
+      candidateGroups: pickableProjectGroups(projectGroupsRef.current),
+      scratchWorkspaceRootByEnv,
+      canOperateEnv,
+    });
+    if (attachTargets.length === 0 && peerTargets.length === 0) return null;
+
+    const attachItems: ContextMenuItem<string>[] = attachTargets.map(({ thread }) => ({
+      id: `attach-super-project:${threadShellKey(thread)}`,
+      label: thread.title.trim() || gt("Untitled thread"),
+      icon: "layers",
+    }));
+    const newSuperProjectItem: ContextMenuItem<string>[] =
+      peerTargets.length === 0
+        ? []
+        : peerTargets.length === 1
+          ? [
+              {
+                id: `new-super-project:${peerTargets[0]!.group.projectKey}`,
+                label: gt("New Super Project…"),
+                detail: peerTargets[0]!.group.displayName,
+                icon: "folder-plus",
+                separatorBefore: attachItems.length > 0,
+              },
+            ]
+          : [
+              {
+                id: "new-super-project",
+                label: gt("New Super Project…"),
+                icon: "folder-plus",
+                separatorBefore: attachItems.length > 0,
+                children: peerTargets.map((entry) => ({
+                  id: `new-super-project:${entry.group.projectKey}`,
+                  label: entry.group.displayName,
+                  icon: "folder",
+                })),
+              },
+            ];
+    const items: ContextMenuItem<string>[] = [...attachItems, ...newSuperProjectItem];
+    const handleSelection = (actionId: string): boolean => {
+      if (actionId.startsWith("attach-super-project:")) {
+        const targetKey = actionId.slice("attach-super-project:".length);
+        const match = attachTargets.find(({ thread }) => threadShellKey(thread) === targetKey);
+        if (!match) return false;
+        attachProjectToThread(
+          scopeThreadRef(match.thread.environmentId, match.thread.id),
+          match.plan.project.title,
+          match.plan.nextManagedProjectIds,
+          match.plan.createsSuperProject,
+        );
+        return true;
+      }
+      if (actionId.startsWith("new-super-project:")) {
+        const targetProjectKey = actionId.slice("new-super-project:".length);
+        const match = peerTargets.find((entry) => entry.group.projectKey === targetProjectKey);
+        if (!match) return false;
+        createSuperProjectFromProjects(
+          match.plan.environmentId,
+          match.plan.sourceProject,
+          match.plan.targetProject,
+        );
+        return true;
+      }
+      return false;
+    };
+    return {
+      items,
+      submenuItem: {
+        id: "add-to-super-project",
+        label: gt("Add to Super Project"),
+        icon: "layers",
+        children: items,
+      } satisfies ContextMenuItem<string>,
+      handleSelection,
+    };
+  };
+  const openAddToSuperProjectMenu = useStableCallback(
+    (
+      group: SidebarProjectSnapshot,
+      position: { x: number; y: number },
+      source: ContextMenuSource,
+      options?: { readonly closeProjectScopeMenu?: boolean },
+    ) => {
+      const api = readLocalApi();
+      if (!api) return;
+      const superPlan = buildAddToSuperProjectPlan(group);
+      if (superPlan === null) return;
+      void (async () => {
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(superPlan.items, position, source),
+        );
+        if (clicked._tag === "Failure" || clicked.value === null) return;
+        if (options?.closeProjectScopeMenu) {
+          suppressNextScopeChangeRef.current = true;
+          dispatchProjectScopeMenu({ type: "open-changed", open: false });
+        }
+        superPlan.handleSelection(clicked.value);
+      })();
+    },
+  );
+  const handleProjectFolderContextMenu = useStableCallback(
+    (
+      group: SidebarProjectSnapshot,
+      position: { x: number; y: number },
+      source: ContextMenuSource,
+      options?: { readonly closeProjectScopeMenu?: boolean },
+    ) => {
+      const api = readLocalApi();
+      if (!api) return;
+      const superPlan = buildAddToSuperProjectPlan(group);
+      void (async () => {
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(
+            [
+              { id: "new-thread", label: gt("New thread"), icon: "message-square-plus" },
+              ...(superPlan ? [superPlan.submenuItem] : []),
+              { id: "copy-path", label: gt("Copy path"), icon: "copy" },
+              ...(canPinProject(group)
+                ? [
+                    group.pinned
+                      ? { id: "unpin", label: gt("Unpin project"), icon: "pin-off" }
+                      : { id: "pin", label: gt("Pin project"), icon: "pin" },
+                  ]
+                : []),
+              { id: "project-settings", label: gt("Project settings"), icon: "settings" },
+            ],
+            position,
+            source,
+          ),
+        );
+        if (clicked._tag === "Failure" || clicked.value === null) return;
+        if (options?.closeProjectScopeMenu) {
+          suppressNextScopeChangeRef.current = true;
+          dispatchProjectScopeMenu({ type: "open-changed", open: false });
+        }
+        if (superPlan?.handleSelection(clicked.value)) return;
+        switch (clicked.value) {
+          case "new-thread":
+            startThreadInProjectFolder(group);
+            return;
+          case "copy-path":
+            copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
+            return;
+          case "pin":
+          case "unpin":
+            setProjectGroupPinned(group, clicked.value === "pin");
+            return;
+          case "project-settings":
+            openProjectSettings(group);
+            return;
+        }
+      })();
+    },
+  );
   const evaluateSuperProjectDrop = (
     source: SuperProjectDragSource,
     point: { readonly x: number; readonly y: number },
@@ -2461,21 +2929,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ) => {
     superProjectDragSensorRef.current?.cancel();
     let popupLeft = false;
-    const maybeLeavePopup = (point: { readonly x: number; readonly y: number }) => {
-      if (popupLeft || !options?.popupElement || !options.onLeavePopup) return;
-      const rect = options.popupElement.getBoundingClientRect();
-      if (
-        point.x < rect.left ||
-        point.x > rect.right ||
-        point.y < rect.top ||
-        point.y > rect.bottom
-      ) {
-        popupLeft = true;
-        options.onLeavePopup();
+    let dismissedPopupLayer: HTMLElement | null = null;
+    const dismissPopup = () => {
+      if (popupLeft) return;
+      popupLeft = true;
+      if (options?.popupElement) {
+        const layer =
+          options.popupElement.closest<HTMLElement>('[data-slot="combobox-positioner"]') ??
+          options.popupElement;
+        layer.style.pointerEvents = "none";
+        dismissedPopupLayer = layer;
       }
+      options?.onLeavePopup?.();
     };
     const syncHover = (point: { readonly x: number; readonly y: number }) => {
-      maybeLeavePopup(point);
       const evaluated = evaluateSuperProjectDrop(source, point);
       updateSuperProjectDrag(
         { x: point.x, y: point.y, source, hover: evaluated.hover },
@@ -2490,6 +2957,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         onAttach: () => {},
         onFinish: () => {
           superProjectDragSensorRef.current = null;
+          if (dismissedPopupLayer !== null) {
+            dismissedPopupLayer.style.pointerEvents = "";
+            dismissedPopupLayer = null;
+          }
           endSuperProjectDrag();
           options?.onDragFinished?.();
         },
@@ -2501,10 +2972,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           const evaluated = evaluateSuperProjectDrop(source, point);
           endSuperProjectDrag();
           if (evaluated.execute !== null) {
-            if (!popupLeft) {
-              popupLeft = true;
-              options?.onLeavePopup?.();
-            }
+            dismissPopup();
             evaluated.execute();
           }
           return true;
@@ -2513,6 +2981,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       onPending: () => {},
       onStart: (point) => {
         options?.onDragActivated?.();
+        dismissPopup();
         syncHover(point);
       },
       onMove: () => {},
@@ -2598,7 +3067,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
     });
   };
-  const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
+  const hasProjectFolders =
+    projectFolders !== null && (projectFolders.length > 0 || superProjectActiveThreads.length > 0);
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
@@ -3746,7 +4216,44 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const handleNewConversationClick = () => {
     if (isMobile) setOpenMobile(false);
+    const targetEnvironmentId = scratchEnvironmentId(
+      newThreadContext.activeThread?.environmentId ??
+        newThreadContext.activeDraftThread?.environmentId ??
+        null,
+    );
+    if (targetEnvironmentId !== null) {
+      void startScratchThread(targetEnvironmentId);
+      return;
+    }
     void router.navigate({ to: "/" });
+  };
+
+  const hasSuperProjectActionForGroup = (group: SidebarProjectSnapshot): boolean => {
+    if (group.archived || group.isScratch) return false;
+    const scratchByEnv = new Map<EnvironmentId, string | null>();
+    for (const [envId, config] of serverConfigs) {
+      scratchByEnv.set(envId, config.scratchWorkspaceRoot ?? null);
+    }
+    const canOperateEnv = (envId: EnvironmentId) =>
+      readEnvironmentScope(envId, AuthOrchestrationOperateScope);
+    if (
+      resolveAttachableSuperProjects({
+        sourceProjects: group.memberProjects,
+        superProjectThreads: allActiveSuperProjectThreads,
+        scratchWorkspaceRootByEnv: scratchByEnv,
+        canOperateEnv,
+      }).length > 0
+    ) {
+      return true;
+    }
+    return (
+      resolveNewSuperProjectPeers({
+        sourceProjects: group.memberProjects,
+        candidateGroups: scopeGroups,
+        scratchWorkspaceRootByEnv: scratchByEnv,
+        canOperateEnv,
+      }).length > 0
+    );
   };
 
   const newThreadShortcutLabel =
@@ -3779,7 +4286,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     dispatchProjectScopeMenu({ type: "open-changed", open });
                   }}
                   onItemHighlighted={(item) => {
-                    highlightedProjectScopeKeyRef.current = item?.value ?? null;
+                    highlightedProjectScopeKeyRef.current =
+                      item?.kind === "project" || item?.kind === "super-project-member"
+                        ? item.scopeKey
+                        : (item?.value ?? null);
                   }}
                   value={selectedProjectScopeItem}
                   onValueChange={(item, eventDetails) => {
@@ -3788,20 +4298,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       return;
                     }
                     if (!item) return;
-                    if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+                    if (item.kind === "add-project") {
                       dispatchProjectScopeMenu({ type: "open-changed", open: false });
                       openAddProjectCommandPalette();
-                    } else if (item.value === "all") {
+                    } else if (item.kind === "all") {
                       setProjectScopeKeys([]);
+                    } else if (item.kind === "super-project") {
+                      if (item.memberScopeKeys.length > 0) {
+                        setProjectScopeKeys(item.memberScopeKeys);
+                      } else {
+                        navigateToThread(item.threadRef);
+                      }
                     } else if (
                       eventDetails.event instanceof MouseEvent &&
                       eventDetails.event.shiftKey
                     ) {
                       // Canceling skips Base UI's commit, which would freeze the search query, and its close.
                       eventDetails.cancel();
-                      toggleProjectScopeKey(item.value);
+                      toggleProjectScopeKey(item.scopeKey);
                     } else {
-                      setProjectScopeKeys([item.value]);
+                      setProjectScopeKeys([item.scopeKey]);
                     }
                   }}
                 >
@@ -3902,8 +4418,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       <T>No matching projects.</T>
                     </ComboboxEmpty>
                     <ComboboxList aria-multiselectable>
-                      {(item: (typeof projectScopeItems)[number]) => {
-                        if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+                      {(item: SidebarProjectScopeItem) => {
+                        if (item.kind === "add-project") {
                           return (
                             <ComboboxItem key={item.value} hideIndicator value={item}>
                               <FolderPlusIcon className="size-4 shrink-0" />
@@ -3913,12 +4429,194 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             </ComboboxItem>
                           );
                         }
-                        const project = projectGroupByScopeKey.get(item.value) ?? null;
-                        const isSelected = project
-                          ? projectScopeKeys.includes(item.value)
-                          : projectScopeKeys.length === 0;
+                        if (item.kind === "all") {
+                          const isSelected = projectScopeKeys.length === 0;
+                          return (
+                            <ComboboxItem
+                              key={item.value}
+                              hideIndicator
+                              value={item}
+                              aria-selected={isSelected}
+                              data-selected={undefined}
+                            >
+                              <div className="-mx-1.5 -my-0.5 flex w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5">
+                                <ProjectScopeRowIcon isSelected={isSelected}>
+                                  <FolderIcon className="size-4 shrink-0" />
+                                </ProjectScopeRowIcon>
+                                <span className="min-w-0 truncate text-sm">{item.label}</span>
+                                {/* Keeps "All projects" as tall as the project rows. */}
+                                <span className="ml-auto size-7 shrink-0 sm:size-6" />
+                              </div>
+                            </ComboboxItem>
+                          );
+                        }
+                        if (item.kind === "super-project") {
+                          const isSelected =
+                            item.memberScopeKeys.length > 0 &&
+                            item.memberScopeKeys.every((key) => projectScopeKeys.includes(key));
+                          return (
+                            <ComboboxItem
+                              key={item.value}
+                              hideIndicator
+                              value={item}
+                              aria-selected={isSelected}
+                              data-selected={undefined}
+                              data-testid="sidebar-scope-super-project"
+                              onContextMenu={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                suppressNextScopeChangeRef.current = true;
+                                dispatchProjectScopeMenu({ type: "open-changed", open: false });
+                                handleThreadContextMenu(
+                                  item.threadRef,
+                                  { x: event.clientX, y: event.clientY },
+                                  contextMenuSourceOf(event),
+                                );
+                              }}
+                            >
+                              <div className="-mx-1.5 -my-0.5 flex w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5">
+                                <ProjectScopeRowIcon isSelected={isSelected}>
+                                  <LayersIcon className="size-4 shrink-0 text-primary/80" />
+                                </ProjectScopeRowIcon>
+                                <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                                  {item.label}
+                                </span>
+                                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground">
+                                  {item.memberCount}
+                                </span>
+                              </div>
+                            </ComboboxItem>
+                          );
+                        }
+                        if (item.kind === "super-project-member") {
+                          const project = item.projectGroup;
+                          const isSelected = projectScopeKeys.includes(item.scopeKey);
+                          return (
+                            <ComboboxItem
+                              key={item.value}
+                              hideIndicator
+                              value={item}
+                              aria-selected={isSelected}
+                              data-selected={undefined}
+                              data-testid="sidebar-scope-super-project-member"
+                              data-managed-project-id={item.project.id}
+                              data-super-project-member={item.isPrimary ? "primary" : "managed"}
+                              onPointerDown={
+                                item.canDrag
+                                  ? (event) => {
+                                      if (!event.isPrimary || event.button !== 0) return;
+                                      suppressNextScopeChangeRef.current = false;
+                                      const popupElement = event.currentTarget.closest<HTMLElement>(
+                                        '[data-slot="combobox-popup"]',
+                                      );
+                                      startSuperProjectDrag(
+                                        {
+                                          kind: "super-project-member",
+                                          sourceThreadRef: item.superThreadRef,
+                                          sourceThreadKey: item.superThreadKey,
+                                          project: item.project,
+                                          isPrimary: item.isPrimary,
+                                        },
+                                        event.nativeEvent,
+                                        {
+                                          popupElement,
+                                          onDragActivated: () => {
+                                            suppressNextScopeChangeRef.current = true;
+                                          },
+                                          onDragFinished: () => {
+                                            requestAnimationFrame(() => {
+                                              suppressNextScopeChangeRef.current = false;
+                                            });
+                                          },
+                                          onLeavePopup: () => {
+                                            dispatchProjectScopeMenu({
+                                              type: "open-changed",
+                                              open: false,
+                                            });
+                                          },
+                                        },
+                                      );
+                                    }
+                                  : undefined
+                              }
+                              onContextMenu={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                handleSuperProjectMemberContextMenu({
+                                  threadRef: item.superThreadRef,
+                                  project: item.project,
+                                  projectId: item.project.id,
+                                  projectDisplayName: item.label,
+                                  canRemove: item.canRemove,
+                                  position: { x: event.clientX, y: event.clientY },
+                                  source: contextMenuSourceOf(event),
+                                  closeProjectScopeMenu: true,
+                                });
+                              }}
+                            >
+                              <div
+                                className={cn(
+                                  "-mx-1.5 -my-0.5 flex w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md py-0.5 pr-1.5 pl-5",
+                                  item.canDrag && "cursor-grab active:cursor-grabbing",
+                                )}
+                              >
+                                <ProjectScopeRowIcon isSelected={isSelected}>
+                                  <ProjectFavicon project={project} className="size-4 shrink-0" />
+                                </ProjectScopeRowIcon>
+                                <span className="min-w-0 truncate text-sm">{item.label}</span>
+                                {item.isPrimary ? (
+                                  <span className="shrink-0 rounded bg-muted px-1 py-px text-2xs text-muted-foreground">
+                                    <T>Primary</T>
+                                  </span>
+                                ) : null}
+                                {showProjectEnvironments ? (
+                                  <ProjectEnvironmentBadge
+                                    group={project}
+                                    primaryEnvironmentId={primaryEnvironmentId}
+                                    machineByEnvironmentId={environmentMachineById}
+                                  />
+                                ) : null}
+                                <ProjectRowActions
+                                  pin={
+                                    canPinProject(project) ? (
+                                      <ProjectPinButton
+                                        name={project.displayName}
+                                        pinned={project.pinned}
+                                        shortcutLabel={shortcutLabelForCommand(
+                                          keybindings,
+                                          "thread.pin",
+                                        )}
+                                        onToggle={() => toggleProjectGroupPin(project)}
+                                      />
+                                    ) : null
+                                  }
+                                  settings={
+                                    <Button
+                                      size="icon-xs"
+                                      variant="ghost-muted"
+                                      tabIndex={-1}
+                                      aria-hidden="true"
+                                      title={gt("Project settings for {project}", {
+                                        project: project.displayName,
+                                      })}
+                                      onPointerDown={(event) => event.stopPropagation()}
+                                      onClick={(event) => {
+                                        void handleProjectSettings(event, project);
+                                      }}
+                                    >
+                                      <SettingsIcon className="size-3.5" />
+                                    </Button>
+                                  }
+                                />
+                              </div>
+                            </ComboboxItem>
+                          );
+                        }
+                        const project = item.projectGroup;
+                        const isSelected = projectScopeKeys.includes(item.scopeKey);
                         const canDragOrDropDropdownProject =
-                          project !== null && !project.archived && !project.isScratch;
+                          !project.archived && !project.isScratch;
+                        const canAddToSuperProject = hasSuperProjectActionForGroup(project);
                         return (
                           <ComboboxItem
                             key={item.value}
@@ -3927,6 +4625,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             aria-selected={isSelected}
                             // The icon badge marks selection; Base UI's single value would shade one row.
                             data-selected={undefined}
+                            data-testid="sidebar-scope-project"
+                            data-project-key={item.scopeKey}
                             onPointerDown={
                               canDragOrDropDropdownProject
                                 ? (event) => {
@@ -3965,7 +4665,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : undefined
                             }
                             onContextMenu={(event) => {
-                              if (project) handleProjectSettings(event, project);
+                              event.preventDefault();
+                              event.stopPropagation();
+                              handleProjectFolderContextMenu(
+                                project,
+                                { x: event.clientX, y: event.clientY },
+                                contextMenuSourceOf(event),
+                                { closeProjectScopeMenu: true },
+                              );
                             }}
                           >
                             <div
@@ -3975,39 +4682,66 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     [SUPER_PROJECT_DROP_ID_ATTR]: project.projectKey,
                                   }
                                 : {})}
-                              className="-mx-1.5 -my-0.5 flex w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 data-[super-project-drop-over]:bg-primary/10 data-[super-project-drop-over]:ring-2 data-[super-project-drop-over]:ring-inset data-[super-project-drop-over]:ring-primary"
+                              className={cn(
+                                "-mx-1.5 -my-0.5 flex w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 data-[super-project-drop-over]:bg-primary/10 data-[super-project-drop-over]:ring-2 data-[super-project-drop-over]:ring-inset data-[super-project-drop-over]:ring-primary",
+                                canDragOrDropDropdownProject &&
+                                  "cursor-grab active:cursor-grabbing",
+                              )}
                             >
                               <ProjectScopeRowIcon isSelected={isSelected}>
-                                {project ? (
-                                  <ProjectFavicon project={project} className="size-4 shrink-0" />
-                                ) : (
-                                  <FolderIcon className="size-4 shrink-0" />
-                                )}
+                                <ProjectFavicon project={project} className="size-4 shrink-0" />
                               </ProjectScopeRowIcon>
                               <span className="min-w-0 truncate text-sm">{item.label}</span>
-                              {project && showProjectEnvironments ? (
+                              {showProjectEnvironments ? (
                                 <ProjectEnvironmentBadge
                                   group={project}
                                   primaryEnvironmentId={primaryEnvironmentId}
                                   machineByEnvironmentId={environmentMachineById}
                                 />
                               ) : null}
-                              {project ? (
-                                <ProjectRowActions
-                                  pin={
-                                    canPinProject(project) ? (
-                                      <ProjectPinButton
-                                        name={project.displayName}
-                                        pinned={project.pinned}
-                                        shortcutLabel={shortcutLabelForCommand(
-                                          keybindings,
-                                          "thread.pin",
-                                        )}
-                                        onToggle={() => toggleProjectGroupPin(project)}
-                                      />
-                                    ) : null
-                                  }
-                                  settings={
+                              <ProjectRowActions
+                                pin={
+                                  canPinProject(project) ? (
+                                    <ProjectPinButton
+                                      name={project.displayName}
+                                      pinned={project.pinned}
+                                      shortcutLabel={shortcutLabelForCommand(
+                                        keybindings,
+                                        "thread.pin",
+                                      )}
+                                      onToggle={() => toggleProjectGroupPin(project)}
+                                    />
+                                  ) : null
+                                }
+                                settings={
+                                  <>
+                                    {canAddToSuperProject ? (
+                                      <Button
+                                        size="icon-xs"
+                                        variant="ghost-muted"
+                                        tabIndex={-1}
+                                        aria-label={gt("Add {project} to Super Project", {
+                                          project: project.displayName,
+                                        })}
+                                        title={gt("Add {project} to Super Project", {
+                                          project: project.displayName,
+                                        })}
+                                        onPointerDown={(event) => event.stopPropagation()}
+                                        onClick={(event) => {
+                                          event.preventDefault();
+                                          event.stopPropagation();
+                                          const rect = event.currentTarget.getBoundingClientRect();
+                                          openAddToSuperProjectMenu(
+                                            project,
+                                            { x: rect.right, y: rect.bottom },
+                                            "mouse",
+                                            { closeProjectScopeMenu: true },
+                                          );
+                                        }}
+                                      >
+                                        <LayersIcon className="size-3.5" />
+                                      </Button>
+                                    ) : null}
                                     <Button
                                       size="icon-xs"
                                       variant="ghost-muted"
@@ -4023,12 +4757,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     >
                                       <SettingsIcon className="size-3.5" />
                                     </Button>
-                                  }
-                                />
-                              ) : (
-                                // Keeps "All projects" as tall as the project rows.
-                                <span className="ml-auto size-7 shrink-0 sm:size-6" />
-                              )}
+                                  </>
+                                }
+                              />
                             </div>
                           </ComboboxItem>
                         );
@@ -4321,8 +5052,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onUnpin={attemptUnpin}
                           onAcknowledgeWoke={acknowledgeWoke}
                           onFileDropThreads={handleThreadFileDrop}
+                          onAttachManagedProject={handleAttachManagedProject}
                           onDetachManagedProject={attemptDetachManagedProject}
                           onManageProjects={handleManageThreadProjects}
+                          onNewThreadInProject={handleNewThreadInProject}
+                          onManagedProjectContextMenu={handleSuperProjectMemberContextMenu}
+                          activeRouteThreadKey={routeRowThreadKey}
                           isKeptSuperProject={keptSuperProjectThreadKeySet.has(threadKey)}
                           canMovePrimaryProject={
                             thread.lineage.parentThreadId === null &&
@@ -4358,6 +5093,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
+                        for (const superThread of superProjectActiveThreads) {
+                          items.push(renderThreadRow(superThread, "active"));
+                        }
                         for (const folder of projectFolders) {
                           items.push(
                             <SidebarProjectFolderHeader

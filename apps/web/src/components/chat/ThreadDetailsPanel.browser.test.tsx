@@ -188,12 +188,16 @@ function Panel({
   draftEnvMode,
   onMachines = false,
   withScripts = false,
+  isEphemeral = false,
+  showOpenInPicker = false,
 }: {
   fixture: ReturnType<typeof setup>;
   /** Renders an unsent draft in this mode instead of a started thread. */
   draftEnvMode?: "local" | "worktree";
   onMachines?: boolean;
   withScripts?: boolean;
+  isEphemeral?: boolean;
+  showOpenInPicker?: boolean;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -220,12 +224,13 @@ function Panel({
         composerDraftTarget={threadRef}
         worktreePath={draftEnvMode === undefined ? state.folder : null}
         isServerThread={draftEnvMode === undefined}
+        isEphemeral={isEphemeral}
         activeProjectName={state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain"}
         activeProjectScripts={withScripts ? [] : undefined}
         preferredScriptId={null}
         keybindings={[]}
         availableEditors={[]}
-        showOpenInPicker={false}
+        showOpenInPicker={showOpenInPicker}
         openInShortcutEnabled={false}
         gitCwd={state.folder}
         workspaceMutationId={null}
@@ -349,9 +354,56 @@ it("shows managed projects in Thread Details and includes their repositories", a
     ],
   });
   await using _screen = await render(<Panel fixture={fixture} />);
-  const managedRegion = page.getByRole("region", { name: "Managed projects" });
+  const managedRegion = page.getByRole("region", { name: "Super Project" });
   await expect.element(managedRegion).toBeVisible();
   await expect.element(managedRegion.getByText("API Repo")).toBeVisible();
   await expect.element(managedRegion.getByText("/work/api-repo")).toBeVisible();
   await expect.element(page.getByRole("group", { name: "Repository API Repo" })).toBeVisible();
+});
+
+it("hides managed projects, scripts, open-in, git, branch, repository, and PR sections on ephemeral threads", async () => {
+  const apiId = ProjectId.make("api");
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    pullRequests: [linkedPullRequest],
+    managedProjectIds: [apiId],
+    projects: [
+      {
+        id: ProjectId.make("project"),
+        environmentId: EnvironmentId.make("environment"),
+        title: "plain",
+        workspaceRoot: "/work/plain",
+        scripts: [],
+      },
+      {
+        id: apiId,
+        environmentId: EnvironmentId.make("environment"),
+        title: "API Repo",
+        workspaceRoot: "/work/api-repo",
+        scripts: [],
+      },
+    ],
+  });
+  await using _screen = await render(
+    <Panel fixture={fixture} isEphemeral withScripts showOpenInPicker />,
+  );
+  await expect.element(page.getByRole("region", { name: "Super Project" })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("region", { name: "Managed projects" }))
+    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Workspace" })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("region", { name: "Version Control" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Choose project action" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Initialize Git" }))
+    .not.toBeInTheDocument();
+  await expect.element(page.getByText("#27513")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("group", { name: "Repository API Repo" }))
+    .not.toBeInTheDocument();
 });

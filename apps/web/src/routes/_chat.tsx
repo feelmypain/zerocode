@@ -16,8 +16,9 @@ import { shouldBlockLeavingEphemeralThread } from "../lib/ephemeralLeaveGuard";
 import {
   deleteSessionEphemeralThreadOnLeave,
   isActiveSessionEphemeralThread,
+  trackSessionEphemeralThread,
 } from "../lib/ephemeralThreads";
-import { readThreadShell } from "../state/entities";
+import { readThreadShell, useQuietThreadShell } from "../state/entities";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
@@ -68,13 +69,32 @@ function ChatRouteLayout() {
     activeEnvironmentId !== null && activeThreadId !== null
       ? scopedThreadKey({ environmentId: activeEnvironmentId, threadId: activeThreadId })
       : null;
+  const isServerRouteOrPromoted =
+    shownTarget?.kind === "server" ||
+    shownDraftSession?.promotedTo != null ||
+    shownDraftRedirect != null;
+  const activeThreadShell = useQuietThreadShell(isServerRouteOrPromoted ? activeThreadRef : null);
   const isEphemeralServerThread =
     activeThreadRef !== null &&
-    (shownTarget?.kind === "server" ||
-      shownDraftSession?.promotedTo != null ||
-      shownDraftRedirect != null) &&
-    isActiveSessionEphemeralThread(activeThreadRef);
+    isServerRouteOrPromoted &&
+    (activeThreadShell !== null
+      ? activeThreadShell.ephemeral === true && isActiveSessionEphemeralThread(activeThreadRef)
+      : isActiveSessionEphemeralThread(activeThreadRef));
   const leavePromptInFlightRef = useRef(false);
+
+  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- registers active ephemeral server threads for pagehide cleanup even after reload, HMR, or direct URL navigation
+  useEffect(() => {
+    if (
+      activeEnvironmentId !== null &&
+      activeThreadId !== null &&
+      activeThreadShell?.ephemeral === true
+    ) {
+      const ref = scopeThreadRef(activeEnvironmentId, activeThreadId);
+      if (isActiveSessionEphemeralThread(ref)) {
+        trackSessionEphemeralThread(ref);
+      }
+    }
+  }, [activeEnvironmentId, activeThreadId, activeThreadShell?.ephemeral]);
 
   useBlocker({
     shouldBlockFn: async ({ current, next }) => {
@@ -93,31 +113,31 @@ function ChatRouteLayout() {
       }
       if (leavePromptInFlightRef.current) return true;
       leavePromptInFlightRef.current = true;
-      try {
-        const shell = activeThreadRef ? readThreadShell(activeThreadRef) : null;
-        const isRunning = shell !== null && threadRuntimeIsActive(shell.runtime);
-        const message = isRunning
-          ? [
-              gt("Leave this ephemeral chat?"),
-              gt(
-                "If you leave now, this chat's history will be lost and its current progress will be stopped. Use Keep in the header first if you'd like to save it.",
-              ),
-            ].join("\n")
-          : [
-              gt("Leave this ephemeral chat?"),
-              gt(
-                "If you leave now, this chat's history will be lost. Use Keep in the header first if you'd like to save it.",
-              ),
-            ].join("\n");
-        const confirmed = await (requestConfirmDialog(message, {
+      const shell = activeThreadRef ? readThreadShell(activeThreadRef) : null;
+      const isRunning = shell !== null && threadRuntimeIsActive(shell.runtime);
+      const message = isRunning
+        ? [
+            gt("Leave this ephemeral chat?"),
+            gt(
+              "If you leave now, this chat's history will be lost and its current progress will be stopped. Use Keep in the header first if you'd like to save it.",
+            ),
+          ].join("\n")
+        : [
+            gt("Leave this ephemeral chat?"),
+            gt(
+              "If you leave now, this chat's history will be lost. Use Keep in the header first if you'd like to save it.",
+            ),
+          ].join("\n");
+      const confirmed = await (
+        requestConfirmDialog(message, {
           variant: "destructive",
           cancelLabel: gt("Stay"),
           confirmLabel: gt("Leave chat"),
-        }) ?? Promise.resolve(true));
-        return !confirmed;
-      } finally {
+        }) ?? Promise.resolve(true)
+      ).finally(() => {
         leavePromptInFlightRef.current = false;
-      }
+      });
+      return !confirmed;
     },
     enableBeforeUnload: () =>
       activeThreadRef !== null &&
@@ -158,7 +178,9 @@ function ChatRouteLayout() {
           }
         : null;
     const prev = previousActiveEntryRef.current;
-    if (prev !== null && prev.key !== nextEntry?.key) {
+    const isSameDraft =
+      prev !== null && prev.draftId !== null && prev.draftId === nextEntry?.draftId;
+    if (prev !== null && prev.key !== nextEntry?.key && !isSameDraft) {
       handleLeaveChatRouteEntry(prev);
     }
     previousActiveEntryRef.current = nextEntry;

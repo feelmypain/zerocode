@@ -16,7 +16,9 @@ import { msg, T, useGT } from "gt-react";
 import { FolderIcon, LayersIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useState } from "react";
 
+import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import { m } from "~/i18n/messages";
+import { cn } from "~/lib/utils";
 import { useProjects, useQuietThreadShell, useServerConfigs } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
@@ -51,7 +53,10 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
   const isKeptSuperProject = useUiStateStore((state) =>
     state.keptSuperProjectThreadKeys.includes(threadKey),
   );
+  const sidebarProjectScopeKeys = useUiStateStore((state) => state.sidebarProjectScopeKeys);
+  const setSidebarProjectScopeKeys = useUiStateStore((state) => state.setSidebarProjectScopeKeys);
   const projects = useProjects();
+  const projectGroups = useSidebarProjectGroups();
   const serverConfig = useServerConfigs().get(props.environmentId);
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const setManagedProjects = useOrchestrationCommand(threadEnvironment.setManagedProjects, {
@@ -67,6 +72,14 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
   const environmentProjects = projects.filter(
     (project) => project.environmentId === props.environmentId,
   );
+  const projectById = new Map(environmentProjects.map((project) => [project.id, project] as const));
+  const projectGroupByMemberKey = new Map(
+    projectGroups.flatMap((group) =>
+      group.memberProjectRefs.map(
+        (ref) => [`${ref.environmentId}:${ref.projectId}`, group] as const,
+      ),
+    ),
+  );
   const hasOtherEligibleProject = environmentProjects.some(
     (candidate) =>
       candidate.id !== props.projectId &&
@@ -74,17 +87,138 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
       !isScratchProject(candidate, serverConfig?.scratchWorkspaceRoot),
   );
 
+  const handleDetach = async (projectIdToRemove: ProjectId) => {
+    if (detachingId !== null) return;
+    if (managedIds.length === 1) {
+      openSuperProjectDissolveDialog({
+        threadRef,
+        removedProjectIds: [projectIdToRemove],
+        remainingProjectId: props.projectId,
+        removingPrimary: false,
+        initialStep: "keep-or-delete",
+      });
+      return;
+    }
+    setDetachingId(projectIdToRemove);
+    const nextIds = managedIds.filter((id) => id !== projectIdToRemove);
+    const result = await setManagedProjects({
+      environmentId: props.environmentId,
+      input: {
+        threadId: props.threadId,
+        managedProjectIds: nextIds,
+      },
+    });
+    setDetachingId(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Could not remove project")),
+          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+        }),
+      );
+    }
+  };
+
+  const renderProjectRow = (projectId: ProjectId, isPrimary: boolean) => {
+    const project = projectById.get(projectId) ?? null;
+    const displayName = project
+      ? project.isScratch || isScratchProject(project, serverConfig?.scratchWorkspaceRoot)
+        ? gt("No project")
+        : project.title
+      : projectId;
+    const workspaceRoot = project?.workspaceRoot ?? null;
+    const projectGroup = projectGroupByMemberKey.get(`${props.environmentId}:${projectId}`) ?? null;
+    const canFilter = projectGroup !== null && !projectGroup.archived;
+    const isFiltered =
+      canFilter &&
+      sidebarProjectScopeKeys.length === 1 &&
+      sidebarProjectScopeKeys[0] === projectGroup.projectKey;
+
+    return (
+      <div
+        key={projectId}
+        data-testid="thread-details-managed-project-row"
+        data-managed-project-id={projectId}
+        data-super-project-member={isPrimary ? "primary" : "managed"}
+        data-filtered={isFiltered ? "true" : undefined}
+        className={cn(
+          "group/managed-project-detail flex min-h-8 min-w-0 items-center gap-1 rounded-lg pr-1 transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.08]",
+          isFiltered && "bg-primary/10 hover:bg-primary/15 dark:hover:bg-primary/15",
+        )}
+      >
+        <SharedTooltipTrigger
+          disabled={!canFilter}
+          label={
+            isFiltered
+              ? gt("Show all projects")
+              : gt("Filter sidebar to {project}", { project: displayName })
+          }
+          render={
+            <button
+              type="button"
+              disabled={!canFilter}
+              aria-pressed={canFilter ? isFiltered : undefined}
+              onClick={() => {
+                if (!projectGroup || projectGroup.archived) return;
+                setSidebarProjectScopeKeys(isFiltered ? [] : [projectGroup.projectKey]);
+              }}
+              className={cn(
+                "flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                canFilter ? "cursor-pointer" : "cursor-default",
+              )}
+            />
+          }
+        >
+          {project ? (
+            <ProjectFavicon project={project} className="size-4 shrink-0" />
+          ) : (
+            <FolderIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-xs font-medium text-foreground/85">
+              {displayName}
+            </span>
+            {workspaceRoot ? (
+              <SharedTooltipTrigger
+                render={<span className="block truncate text-2xs text-muted-foreground" />}
+                label={workspaceRoot}
+              >
+                {formatShortWorkspacePath(workspaceRoot)}
+              </SharedTooltipTrigger>
+            ) : null}
+          </span>
+          {isPrimary ? (
+            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+              <T>Primary</T>
+            </span>
+          ) : null}
+        </SharedTooltipTrigger>
+        {!isPrimary && canOperate ? (
+          <SharedTooltipTrigger
+            render={
+              <ThreadDetailsControl
+                size="sm"
+                variant="ghost"
+                part="icon"
+                tone="muted"
+                disabled={detachingId !== null}
+                aria-label={gt("Remove {project} from thread", { project: displayName })}
+                onClick={() => void handleDetach(projectId)}
+              />
+            }
+            label={<T>Remove project from thread</T>}
+          >
+            <XIcon className="size-3.5" aria-hidden />
+          </SharedTooltipTrigger>
+        ) : null}
+      </div>
+    );
+  };
+
   if (managedIds.length === 0) {
     if (isKeptSuperProject) {
-      const primaryProject =
-        environmentProjects.find((project) => project.id === props.projectId) ?? null;
-      const primaryDisplayName = primaryProject
-        ? primaryProject.isScratch ||
-          isScratchProject(primaryProject, serverConfig?.scratchWorkspaceRoot)
-          ? gt("No project")
-          : primaryProject.title
-        : props.projectId;
-      const primaryWorkspaceRoot = primaryProject?.workspaceRoot ?? null;
       return (
         <ThreadDetailsSection
           headingId="thread-details-managed-projects-heading"
@@ -104,32 +238,7 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
           }
         >
           <div className="flex flex-col gap-0.5" data-testid="thread-details-managed-projects-list">
-            <div
-              data-testid="thread-details-managed-project-row"
-              className="group/managed-project-detail flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 py-1 hover:bg-black/[0.035] dark:hover:bg-white/[0.08]"
-            >
-              {primaryProject ? (
-                <ProjectFavicon project={primaryProject} className="size-4 shrink-0" />
-              ) : (
-                <FolderIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-medium text-foreground/85">
-                  {primaryDisplayName}
-                </div>
-                {primaryWorkspaceRoot ? (
-                  <SharedTooltipTrigger
-                    render={<div className="truncate text-2xs text-muted-foreground" />}
-                    label={primaryWorkspaceRoot}
-                  >
-                    {formatShortWorkspacePath(primaryWorkspaceRoot)}
-                  </SharedTooltipTrigger>
-                ) : null}
-              </div>
-              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
-                <T>Primary</T>
-              </span>
-            </div>
+            {renderProjectRow(props.projectId, true)}
             {canOperate ? (
               <ThreadDetailsControl
                 size="sm"
@@ -185,46 +294,10 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
     );
   }
 
-  const handleDetach = async (projectIdToRemove: ProjectId) => {
-    if (detachingId !== null) return;
-    if (managedIds.length === 1) {
-      openSuperProjectDissolveDialog({
-        threadRef,
-        removedProjectIds: [projectIdToRemove],
-        remainingProjectId: props.projectId,
-        removingPrimary: false,
-        initialStep: "keep-or-delete",
-      });
-      return;
-    }
-    setDetachingId(projectIdToRemove);
-    const nextIds = managedIds.filter((id) => id !== projectIdToRemove);
-    const result = await setManagedProjects({
-      environmentId: props.environmentId,
-      input: {
-        threadId: props.threadId,
-        managedProjectIds: nextIds,
-      },
-    });
-    setDetachingId(null);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: m(msg("Could not remove project")),
-          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
-        }),
-      );
-    }
-  };
-
-  const projectById = new Map(environmentProjects.map((project) => [project.id, project] as const));
-
   return (
     <ThreadDetailsSection
       headingId="thread-details-managed-projects-heading"
-      title={gt("Managed projects")}
+      title={gt("Super Project")}
       actions={
         canOperate ? (
           <ThreadDetailsControl
@@ -240,58 +313,8 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
       }
     >
       <div className="flex flex-col gap-0.5" data-testid="thread-details-managed-projects-list">
-        {managedIds.map((managedId) => {
-          const managedProject = projectById.get(managedId) ?? null;
-          const displayName = managedProject
-            ? managedProject.isScratch ||
-              isScratchProject(managedProject, serverConfig?.scratchWorkspaceRoot)
-              ? gt("No project")
-              : managedProject.title
-            : managedId;
-          const workspaceRoot = managedProject?.workspaceRoot ?? null;
-          return (
-            <div
-              key={managedId}
-              data-testid="thread-details-managed-project-row"
-              className="group/managed-project-detail flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 py-1 hover:bg-black/[0.035] dark:hover:bg-white/[0.08]"
-            >
-              {managedProject ? (
-                <ProjectFavicon project={managedProject} className="size-4 shrink-0" />
-              ) : (
-                <FolderIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-medium text-foreground/85">{displayName}</div>
-                {workspaceRoot ? (
-                  <SharedTooltipTrigger
-                    render={<div className="truncate text-2xs text-muted-foreground" />}
-                    label={workspaceRoot}
-                  >
-                    {formatShortWorkspacePath(workspaceRoot)}
-                  </SharedTooltipTrigger>
-                ) : null}
-              </div>
-              {canOperate ? (
-                <SharedTooltipTrigger
-                  render={
-                    <ThreadDetailsControl
-                      size="sm"
-                      variant="ghost"
-                      part="icon"
-                      tone="muted"
-                      disabled={detachingId !== null}
-                      aria-label={gt("Remove {project} from thread", { project: displayName })}
-                      onClick={() => void handleDetach(managedId)}
-                    />
-                  }
-                  label={<T>Remove project from thread</T>}
-                >
-                  <XIcon className="size-3.5" aria-hidden />
-                </SharedTooltipTrigger>
-              ) : null}
-            </div>
-          );
-        })}
+        {renderProjectRow(props.projectId, true)}
+        {managedIds.map((managedId) => renderProjectRow(managedId, false))}
       </div>
     </ThreadDetailsSection>
   );

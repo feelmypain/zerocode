@@ -66,6 +66,7 @@ interface ThreadDetailsPanelProps extends Pick<
   projectId: ProjectId;
   worktreePath: string | null;
   isServerThread: boolean;
+  isEphemeral?: boolean | undefined;
   draftId?: DraftId;
   composerDraftTarget: ComposerThreadTarget;
   activeProjectName: string | undefined;
@@ -108,18 +109,19 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const gt = useGT();
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
-  const t3File = useZeroCodeProjectFileState(
-    props.environmentId,
-    props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
-  );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const thread = useQuietThreadShell(props.isServerThread ? activeThreadRef : null);
+  const isEphemeral = props.isEphemeral === true || thread?.ephemeral === true;
+  const t3File = useZeroCodeProjectFileState(
+    props.environmentId,
+    !isEphemeral && props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
+  );
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const projects = useProjects();
   const serverConfig = useServerConfigs().get(props.environmentId);
   const isSubagentThread = thread?.lineage?.relationshipToParent === "subagent";
   const managedProjectIds =
-    props.isServerThread && !isSubagentThread
+    !isEphemeral && props.isServerThread && !isSubagentThread
       ? normalizeManagedProjectIds(thread?.managedProjectIds, props.projectId)
       : [];
   const managedRepositories: Array<ThreadManagedRepository> = managedProjectIds.flatMap(
@@ -152,7 +154,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
     // Asked whatever the project tracks now: a thread keeps its task folder when that changes.
-    props.isServerThread && props.worktreePath !== null
+    !isEphemeral && props.isServerThread && props.worktreePath !== null
       ? filesystemEnvironment.taskFolder({
           environmentId: props.environmentId,
           input: { worktreePath: props.worktreePath },
@@ -161,10 +163,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   );
   const taskFolder = taskFolderQuery.data?.taskFolder ?? null;
   // A task folder's plain project directory can sit inside someone else's repository.
-  const folderIsRepo = props.isGitRepo && taskFolder?.projectIsWorktree !== false;
+  const folderIsRepo = !isEphemeral && props.isGitRepo && taskFolder?.projectIsWorktree !== false;
   // A No project thread's folder sits inside the shared scratch root, so it must never get git.
   // Until the config and project load, a No project thread looks like any other folder.
   const offersGit =
+    !isEphemeral &&
     props.gitCwd !== null &&
     serverConfig !== undefined &&
     project !== null &&
@@ -200,9 +203,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
-      contentKey={THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
+      contentKey={`${isEphemeral ? "ephemeral:" : ""}${THREAD_DETAILS_ITEMS.filter(
+        (item) => visible[item.id],
+      )
         .map((item) => item.id)
-        .join(",")}
+        .join(",")}`}
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.
@@ -225,20 +230,23 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       {(density) => {
         // Section flags follow the rows that will render, so no empty section steals the divider rule.
         const show = {
-          environment: density === "full" && visible.environment,
-          openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
-          scripts: visible.scripts && props.activeProjectScripts !== undefined,
-          branch: offersGit && folderIsRepo && visible.branch,
+          environment: !isEphemeral && density === "full" && visible.environment,
+          openIn:
+            !isEphemeral && density !== "essential" && visible.openIn && props.showOpenInPicker,
+          scripts: !isEphemeral && visible.scripts && props.activeProjectScripts !== undefined,
+          branch: !isEphemeral && offersGit && folderIsRepo && visible.branch,
           // Without a branch selector, linked pull requests still need somewhere to show.
-          pullRequests: !(offersGit && folderIsRepo) && visible.branch,
+          pullRequests: !isEphemeral && !(offersGit && folderIsRepo) && visible.branch,
           // A plain folder that tracks repositories is not asked to become one itself.
           git:
+            !isEphemeral &&
             offersGit &&
             props.activeProjectName !== undefined &&
             (folderIsRepo || (!tracksFolders && taskFolder === null)) &&
             (visible.gitActions || (visible.changes && folderIsRepo)),
           // Also for a project that tracks nothing: a thread can change a submodule or manage other projects.
           repositories:
+            !isEphemeral &&
             (offersGit || managedRepositories.length > 0) &&
             density !== "essential" &&
             visible.gitActions,
@@ -299,7 +307,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 </ThreadDetailsSection>
               ) : null}
 
-              {density !== "essential" &&
+              {!isEphemeral &&
+              density !== "essential" &&
               props.isServerThread &&
               !props.draftId &&
               visible.managedProjects &&

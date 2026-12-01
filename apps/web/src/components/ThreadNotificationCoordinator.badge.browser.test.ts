@@ -308,7 +308,7 @@ it.each([
 });
 
 it.each([false, true])(
-  "presents one completion when a monitor ends with a final wake (disconnected: %s)",
+  "presents one completion when a detached monitor ends with a final wake (disconnected: %s)",
   async (disconnect) => {
     await using app = setup();
     using _timers = fakeTimers();
@@ -319,7 +319,11 @@ it.each([false, true])(
       turnState: string,
       completedAt: string | null,
       latestRunBackgroundWake: boolean,
-      pendingBackgroundTasks: ReadonlyArray<{ taskId: string; kind: "monitor" }>,
+      pendingBackgroundTasks: ReadonlyArray<{
+        taskId: string;
+        kind: "monitor" | "command";
+        awaited?: boolean;
+      }>,
     ) => ({
       status: "live",
       snapshot: Option.some({
@@ -335,7 +339,7 @@ it.each([false, true])(
         ],
       }),
     });
-    const monitor = [{ taskId: "watch", kind: "monitor" as const }];
+    const monitor = [{ taskId: "watch", kind: "monitor" as const, awaited: false as const }];
     const titles = () => TestNotification.sent.map(({ title }) => title);
     state.shells.set(
       "one",
@@ -369,6 +373,45 @@ it.each([false, true])(
     expect(state.sound).toHaveBeenCalledTimes(2);
   },
 );
+
+it("waits to notify completion until an active background command finishes", async () => {
+  await using app = setup();
+  using _timers = fakeTimers();
+  state.mode = "notifications-and-sound";
+  app.start();
+  const snapshotWith = (
+    turnId: string,
+    turnState: string,
+    completedAt: string | null,
+    pendingBackgroundTasks: ReadonlyArray<{ taskId: string; kind: "command"; awaited?: boolean }>,
+  ) => ({
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            latestTurn: { turnId, state: turnState, completedAt },
+          }),
+          pendingBackgroundTasks,
+        },
+      ],
+    }),
+  });
+  const command = [{ taskId: "bg-build", kind: "command" as const }];
+  const titles = () => TestNotification.sent.map(({ title }) => title);
+
+  state.shells.set("one", snapshotWith("turn-1", "running", null, []));
+  state.shells.set("one", snapshotWith("turn-1", "completed", "2026-09-13T07:00:01.000Z", command));
+  vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+  expect(titles()).toEqual([]);
+  expect(state.sound).toHaveBeenCalledTimes(0);
+
+  state.shells.set("one", snapshotWith("turn-1", "completed", "2026-09-13T07:00:01.000Z", []));
+  vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+  expect(titles()).toEqual(["Thread completed"]);
+  expect(state.sound).toHaveBeenCalledTimes(1);
+});
 
 it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   "notifies for offline completion and %s once across reconnects",

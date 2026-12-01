@@ -107,6 +107,28 @@ describe("compatibility banners", () => {
       broken.message,
     );
   });
+
+  it("suppresses compatibility advisories while unauthenticated in warning state", () => {
+    const signedOutAntigravity: ServerProvider = {
+      ...provider,
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      status: "warning",
+      auth: { status: "unauthenticated" },
+      compatibilityAdvisory: {
+        status: "broken",
+        message: "Incompatible Antigravity version.",
+        recommendedVersion: "2.0.0",
+        recommendedRange: null,
+      },
+    };
+    expect(getProviderStatusBannerKey(signedOutAntigravity)).toBe(
+      ["antigravity", "warning", "unauthenticated", ""].join("\u0000"),
+    );
+    expect(getProviderStatusMessage(signedOutAntigravity)).toBe(
+      "Open provider setup to sign in with Google.",
+    );
+  });
 });
 
 describe("banner dismissal", () => {

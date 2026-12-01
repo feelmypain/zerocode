@@ -21,6 +21,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
@@ -604,12 +605,24 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   };
   const sendStandaloneCommandStable = useStableCallback(sendStandaloneCommand);
   const activeGoal = activeThreadShell?.goal ?? null;
+  const activeGoalInstanceId =
+    activeThreadShell?.modelSelection?.instanceId ?? activeThread?.modelSelection?.instanceId;
+  const activeGoalDriver =
+    (activeGoalInstanceId === undefined
+      ? undefined
+      : serverConfig?.settings.providerInstances[activeGoalInstanceId]?.driver) ??
+    (activeThreadShell?.runtime?.providerInstanceId === activeGoalInstanceId &&
+    (activeThreadShell?.runtime?.providerName === "antigravity" ||
+      activeThreadShell?.runtime?.providerName === "claudeAgent")
+      ? ProviderDriverKind.make(activeThreadShell.runtime.providerName)
+      : undefined);
   const goalNow =
     activeThread && activeGoal !== null
       ? goalNowItem(
           {
             threadId: activeThread.id,
             goal: activeGoal,
+            driver: activeGoalDriver ?? null,
             isWorking,
             onSendCommand: sendStandaloneCommandStable,
           },

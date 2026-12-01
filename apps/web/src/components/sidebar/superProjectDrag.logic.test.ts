@@ -4,7 +4,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   formatSuperProjectTitle,
   planSuperProjectRemoval,
+  resolveAttachableSuperProjects,
   resolveAttachProjectToThread,
+  resolveNewSuperProjectPeers,
   resolveProjectMergePair,
   type SuperProjectCandidateProject,
 } from "./superProjectDrag.logic";
@@ -13,7 +15,7 @@ const ENV_LOCAL = EnvironmentId.make("env-local");
 const ENV_REMOTE = EnvironmentId.make("env-remote");
 
 function makeProject(
-  overrides: Partial<SuperProjectCandidateProject> & {
+  overrides: Omit<Partial<SuperProjectCandidateProject>, "id"> & {
     readonly id: string;
     readonly environmentId?: EnvironmentId;
   },
@@ -586,5 +588,87 @@ describe("formatSuperProjectTitle", () => {
     const singleLong = formatSuperProjectTitle("", "z".repeat(150));
     expect(singleLong.length).toBeLessThanOrEqual(120);
     expect(singleLong.endsWith("…")).toBe(true);
+  });
+});
+
+describe("resolveAttachableSuperProjects and resolveNewSuperProjectPeers", () => {
+  it("lists only eligible same-environment Super Projects not already containing the project", () => {
+    const alpha = makeProject({ id: "alpha", title: "Alpha" });
+    const beta = makeProject({ id: "beta", title: "Beta" });
+    const gamma = makeProject({ id: "gamma", title: "Gamma" });
+    const remoteAlpha = makeProject({ id: "remote-alpha", environmentId: ENV_REMOTE });
+    const scratch = makeProject({ id: "scratch", isScratch: true });
+
+    const eligibleSuper = {
+      id: "super-1",
+      environmentId: ENV_LOCAL,
+      projectId: alpha.id,
+      managedProjectIds: [beta.id],
+    };
+    const alreadyMemberSuper = {
+      id: "super-2",
+      environmentId: ENV_LOCAL,
+      projectId: alpha.id,
+      managedProjectIds: [gamma.id],
+    };
+    const remoteSuper = {
+      id: "super-remote",
+      environmentId: ENV_REMOTE,
+      projectId: remoteAlpha.id,
+      managedProjectIds: [],
+    };
+    const subagentSuper = {
+      id: "super-subagent",
+      environmentId: ENV_LOCAL,
+      projectId: alpha.id,
+      managedProjectIds: [beta.id],
+      lineage: { relationshipToParent: "subagent" as const },
+    };
+
+    const matches = resolveAttachableSuperProjects({
+      sourceProjects: [gamma],
+      superProjectThreads: [eligibleSuper, alreadyMemberSuper, remoteSuper, subagentSuper],
+      scratchWorkspaceRootByEnv: new Map([[ENV_LOCAL, "/workspaces/_scratch"]]),
+      canOperateEnv: () => true,
+    });
+
+    expect(matches.map((entry) => entry.thread.id)).toEqual(["super-1"]);
+    expect(matches[0]?.plan.nextManagedProjectIds).toEqual([beta.id, gamma.id]);
+
+    expect(
+      resolveAttachableSuperProjects({
+        sourceProjects: [scratch],
+        superProjectThreads: [eligibleSuper],
+        scratchWorkspaceRootByEnv: new Map(),
+        canOperateEnv: () => true,
+      }),
+    ).toEqual([]);
+  });
+
+  it("lists eligible peer groups in the same operable environment for creating a new Super Project", () => {
+    const alpha = makeProject({ id: "alpha", title: "Alpha" });
+    const beta = makeProject({ id: "beta", title: "Beta" });
+    const archived = makeProject({ id: "archived", archivedAt: "2026-01-01T00:00:00.000Z" });
+    const remote = makeProject({ id: "remote", environmentId: ENV_REMOTE });
+
+    const peers = resolveNewSuperProjectPeers({
+      sourceProjects: [alpha],
+      candidateGroups: [
+        { key: "alpha", memberProjects: [alpha] },
+        { key: "beta", memberProjects: [beta] },
+        { key: "archived", memberProjects: [archived] },
+        { key: "remote", memberProjects: [remote] },
+      ],
+      scratchWorkspaceRootByEnv: new Map(),
+      canOperateEnv: () => true,
+    });
+
+    expect(peers.map((entry) => entry.group.key)).toEqual(["beta"]);
+    expect(peers[0]?.plan).toEqual({
+      kind: "merge",
+      environmentId: ENV_LOCAL,
+      sourceProject: alpha,
+      targetProject: beta,
+    });
   });
 });

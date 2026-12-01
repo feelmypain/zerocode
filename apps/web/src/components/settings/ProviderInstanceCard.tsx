@@ -1474,14 +1474,16 @@ export function ProviderInstanceCard({
       {driverOption !== undefined ? (
         <SettingsSection title={gt("Models")}>
           <div className="px-3 py-3 sm:px-4">
-            <p className="mb-3 text-xs text-muted-foreground">
-              <T>
-                Model preferences and custom models are saved on the selected environment and shared
-                across connected devices.
-              </T>
-            </p>
+            {instance.driver !== "antigravity" ? (
+              <p className="mb-3 text-xs text-muted-foreground">
+                <T>
+                  Model preferences and custom models are saved on the selected environment and
+                  shared across connected devices.
+                </T>
+              </p>
+            ) : null}
             <ProviderModelsSection
-              canManageCustomModels={!readOnly}
+              canManageCustomModels={!readOnly && instance.driver !== "antigravity"}
               canWritePreferences={canWriteSettings}
               instanceId={instanceId}
               driverKind={driverKind}

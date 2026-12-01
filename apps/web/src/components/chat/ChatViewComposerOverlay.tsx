@@ -140,22 +140,25 @@ export function ChatViewComposerOverlay(props: ChatViewComposerOverlayProps) {
     onRuntimeModeChange,
   } = props;
 
+  const isEphemeral = activeThread.ephemeral === true;
+  const effectiveMultipleModelSelections = isEphemeral ? null : multipleModelSelections;
+
   const branchToolbarProps: ComponentProps<typeof BranchToolbar> = {
-    forceNewWorktree: multipleModelSelections !== null,
+    forceNewWorktree: effectiveMultipleModelSelections !== null,
     ref: branchToolbarRef,
     environmentId: activeThread.environmentId,
     threadId: activeThread.id,
     projectId: activeThread.projectId,
     worktreePath: activeThread.worktreePath,
     isServerThread,
-    showGitControls: workspaceModesOffered,
-    showBranchControls: isGitRepo,
+    showGitControls: !isEphemeral && workspaceModesOffered,
+    showBranchControls: !isEphemeral && isGitRepo,
     ...(routeKind === "draft" && draftId ? { draftId } : {}),
     onEnvModeChange,
     startFromOrigin,
     onStartFromOriginChange,
     envMode,
-    ...(canOverrideServerThreadEnvMode
+    ...(canOverrideServerThreadEnvMode && !isEphemeral
       ? {
           activeThreadBranchOverride: activeThreadBranch,
           onActiveThreadBranchOverrideChange,
@@ -163,7 +166,7 @@ export function ChatViewComposerOverlay(props: ChatViewComposerOverlayProps) {
       : {}),
     envLocked,
     onComposerFocusRequest,
-    ...(canCheckoutPullRequestIntoThread ? { onCheckoutPullRequestRequest } : {}),
+    ...(canCheckoutPullRequestIntoThread && !isEphemeral ? { onCheckoutPullRequestRequest } : {}),
     ...(canChangeEnvironment ? { onEnvironmentChange } : {}),
     autoEnvironmentLabel,
     onAutoEnvironment,
@@ -177,7 +180,7 @@ export function ChatViewComposerOverlay(props: ChatViewComposerOverlayProps) {
               runtimeMode={runtimeMode}
               supportedRuntimeModes={draftSupportedRuntimeModes(
                 activeProviderStatus?.supportedRuntimeModes,
-                multipleModelSelections,
+                effectiveMultipleModelSelections,
                 providerStatuses,
               )}
               onRuntimeModeChange={onRuntimeModeChange}
@@ -217,6 +220,7 @@ export function ChatViewComposerOverlay(props: ChatViewComposerOverlayProps) {
                   draftId={draftId}
                   activeProjectRef={activeProjectRef}
                   activeProjectTitle={activeProjectTitle}
+                  isEphemeral={isEphemeral}
                 />
               </div>
             </div>

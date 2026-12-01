@@ -49,10 +49,24 @@ const childFixture = {
       type: "PLANNER_RESPONSE",
       status: "DONE",
       thinking: "Check MessagesTimeline footer prop forwarding first.",
-      text: "Found MessagesTimeline renders footer inside TimelineListFooter.",
+      text: "Found **MessagesTimeline** renders footer inside `TimelineListFooter`.",
       toolCalls: [
-        { name: "read_file", input: "apps/web/src/components/chat/MessagesTimeline.tsx" },
+        {
+          name: "view_file",
+          input: JSON.stringify({
+            AbsolutePath: "apps/web/src/components/chat/MessagesTimeline.tsx",
+            StartLine: 1,
+          }),
+        },
       ],
+    },
+    {
+      index: 1,
+      type: "GENERIC",
+      status: "DONE",
+      thinking: null,
+      text: "Tool output payload",
+      toolCalls: [],
     },
   ],
 };
@@ -66,7 +80,7 @@ function setup() {
   state.query.isSuccess = false;
 }
 
-it("opens NativeChildWorkDialog on button click and renders role, model, prompt, collapsible Thinking, toolCalls, and text", async () => {
+it("opens NativeChildWorkDialog on button click and renders formatted role, model, step labels, collapsible tool calls, Thinking, and Markdown text", async () => {
   setup();
   state.query.data = { children: [childFixture] };
   state.query.isSuccess = true;
@@ -86,19 +100,30 @@ it("opens NativeChildWorkDialog on button click and renders role, model, prompt,
   await expect
     .element(dialog.getByRole("heading", { name: childFixture.role, exact: true }))
     .toBeVisible();
-  await expect.element(dialog.getByText(childFixture.model, { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("Gemini 3 Pro", { exact: true })).toBeVisible();
   await expect.element(dialog.getByText(childFixture.prompt, { exact: true })).toBeVisible();
-  await expect
-    .element(dialog.getByText("read_file apps/web/src/components/chat/MessagesTimeline.tsx"))
-    .toBeVisible();
-  await expect.element(dialog.getByText(childFixture.steps[0]!.text)).toBeVisible();
+  await expect.element(dialog.getByText("Assistant", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("Tool output", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("Planner response")).not.toBeInTheDocument();
+  await expect.element(dialog.getByText("Generic")).not.toBeInTheDocument();
+
+  const toolSummary = dialog.getByText("Read apps/web/src/components/chat/MessagesTimeline.tsx", {
+    exact: true,
+  });
+  await expect.element(toolSummary).toBeVisible();
+  await expect.element(dialog.getByText("StartLine")).not.toBeVisible();
+  await toolSummary.click();
+  await expect.element(dialog.getByText("StartLine")).toBeVisible();
+
+  await expect.element(dialog.getByText("TimelineListFooter")).toBeVisible();
+  expect(dialog.element().querySelector("strong")?.textContent).toBe("MessagesTimeline");
 
   const thinkingSummary = dialog.getByText("Thinking", { exact: true });
   await expect.element(thinkingSummary).toBeVisible();
-  await expect.element(dialog.getByText(childFixture.steps[0]!.thinking)).not.toBeVisible();
+  await expect.element(dialog.getByText(childFixture.steps[0]!.thinking!)).not.toBeVisible();
 
   await thinkingSummary.click();
-  await expect.element(dialog.getByText(childFixture.steps[0]!.thinking)).toBeVisible();
+  await expect.element(dialog.getByText(childFixture.steps[0]!.thinking!)).toBeVisible();
 });
 
 it("renders NativeChildWorkInlineHistory inline when children exist and renders nothing when empty", async () => {
@@ -115,17 +140,19 @@ it("renders NativeChildWorkInlineHistory inline when children exist and renders 
   await expect
     .element(screen.getByRole("heading", { name: childFixture.role, exact: true }))
     .toBeVisible();
-  await expect.element(screen.getByText(childFixture.model, { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Gemini 3 Pro", { exact: true })).toBeVisible();
   await expect.element(screen.getByText(childFixture.prompt, { exact: true })).toBeVisible();
   await expect
-    .element(screen.getByText("read_file apps/web/src/components/chat/MessagesTimeline.tsx"))
+    .element(
+      screen.getByText("Read apps/web/src/components/chat/MessagesTimeline.tsx", { exact: true }),
+    )
     .toBeVisible();
-  await expect.element(screen.getByText(childFixture.steps[0]!.text)).toBeVisible();
+  await expect.element(screen.getByText("TimelineListFooter")).toBeVisible();
 
   const thinkingSummary = screen.getByText("Thinking", { exact: true });
-  await expect.element(screen.getByText(childFixture.steps[0]!.thinking)).not.toBeVisible();
+  await expect.element(screen.getByText(childFixture.steps[0]!.thinking!)).not.toBeVisible();
   await thinkingSummary.click();
-  await expect.element(screen.getByText(childFixture.steps[0]!.thinking)).toBeVisible();
+  await expect.element(screen.getByText(childFixture.steps[0]!.thinking!)).toBeVisible();
 
   await screen.getByRole("button", { name: "Refresh", exact: true }).click();
   expect(state.query.refresh).toHaveBeenCalledTimes(1);

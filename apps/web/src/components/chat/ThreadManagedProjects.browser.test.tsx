@@ -304,9 +304,21 @@ it("lists and detaches managed projects in ThreadManagedProjectsSection and open
     </RegistryContext.Provider>,
   );
 
+  await expect.element(screen.getByText("Primary", { exact: true }).first()).toBeVisible();
+  const primaryRow = screen.container.querySelector<HTMLElement>(
+    `[data-testid="thread-details-managed-project-row"][data-super-project-member="primary"]`,
+  );
+  expect(primaryRow).not.toBeNull();
   await expect.element(screen.getByText("API Service")).toBeVisible();
   await expect.element(screen.getByText("Web Client")).toBeVisible();
   await expect.element(screen.getByText("…/team/api")).toBeVisible();
+
+  // Clicking a project row filters the sidebar to that project and clicking again clears it.
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
+  await screen.getByRole("button", { name: /^API Service/ }).click();
+  expect(useUiStateStore.getState().sidebarProjectScopeKeys).toHaveLength(1);
+  await screen.getByRole("button", { name: /^API Service/ }).click();
+  expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
 
   await screen.getByRole("button", { name: "Remove API Service from thread" }).click();
   expect(state.setManagedProjects).toHaveBeenCalledExactlyOnceWith({

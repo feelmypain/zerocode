@@ -17,6 +17,7 @@ import {
   deliverSnapShot,
   dismissFailedSnapShot,
   resolveExistingSnapShotTarget,
+  resolveRememberedProjectKey,
   resolveSnapShotAttachmentTarget,
   resolveSnapShotDeliveryTarget,
 } from "./SnapShotCoordinator";
@@ -298,4 +299,58 @@ describe("snapshot destination ownership", () => {
       );
     },
   );
+});
+
+describe("remembering last used project", () => {
+  const realProject = { workspaceRoot: "/work/app" };
+  const scratchProject = {
+    workspaceRoot: "/home/user/.zerocode/scratch",
+    isScratch: true as const,
+  };
+  const scratchByRoot = { workspaceRoot: "/home/user/.zerocode/scratch" };
+  const config = { scratchWorkspaceRoot: "/home/user/.zerocode/scratch" };
+
+  it("remembers a regular project once server config is loaded", () => {
+    expect(
+      resolveRememberedProjectKey({
+        currentThread: { environmentId, projectId: projectRef.projectId },
+        project: realProject,
+        serverConfig: config,
+      }),
+    ).toBe(`${environmentId}:${projectRef.projectId}`);
+  });
+
+  it("does not overwrite last-used project for ephemeral threads, scratch projects, or unloaded config", () => {
+    expect(
+      resolveRememberedProjectKey({
+        currentThread: { environmentId, projectId: projectRef.projectId, ephemeral: true },
+        project: realProject,
+        serverConfig: config,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveRememberedProjectKey({
+        currentThread: { environmentId, projectId: projectRef.projectId },
+        project: scratchProject,
+        serverConfig: config,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveRememberedProjectKey({
+        currentThread: { environmentId, projectId: projectRef.projectId },
+        project: scratchByRoot,
+        serverConfig: config,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveRememberedProjectKey({
+        currentThread: { environmentId, projectId: projectRef.projectId },
+        project: realProject,
+        serverConfig: undefined,
+      }),
+    ).toBeNull();
+  });
 });

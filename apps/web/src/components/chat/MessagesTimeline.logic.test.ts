@@ -17,6 +17,7 @@ import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   workEntryDisplayIndicatesToolFailure,
   type TimelineEntry,
+  type WorkLogEntry,
 } from "../../session-logic";
 import {
   makeStreamingTimelineFixture,
@@ -5279,5 +5280,88 @@ describe("workEntryReadOutput", () => {
         "/workspace/zerocode",
       ),
     ).toBe("/workspace/zerocode/src/app.ts\n~/.claude/CLAUDE.md\n~/.gitconfig");
+  });
+});
+
+describe("workEntryDisplayLabel for Antigravity tools", () => {
+  const now = DateTime.makeUnsafe("2026-10-01T00:00:00Z");
+
+  it("keeps detached subagent read_file titles with PascalCase Path or empty input", () => {
+    const basePayload = {
+      id: TurnItemId.make("read-1"),
+      threadId: ThreadId.make("thread-1"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: "Read README.md",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: now,
+      type: "dynamic_tool" as const,
+      toolName: "read_file",
+      input: { Path: "/repo/README.md" },
+    };
+    const withPath: WorkLogEntry = {
+      id: "read-1",
+      createdAt: "2026-10-01T00:00:00Z",
+      label: "Read README.md",
+      toolTitle: "Read README.md",
+      tone: "tool",
+      itemType: "dynamic_tool",
+      toolData: { input: { Path: "/repo/README.md" } },
+      structuredPayload: basePayload,
+    };
+    expect(workEntryDisplayLabel(withPath, "/repo")).toBe("Read repo/README.md");
+    expect(workEntryDisplayLabel(withPath, undefined)).toBe("Read /repo/README.md");
+
+    const withoutInput: WorkLogEntry = {
+      ...withPath,
+      id: "read-2",
+      toolData: { input: {} },
+      structuredPayload: {
+        ...basePayload,
+        input: {},
+      },
+    };
+    expect(workEntryDisplayLabel(withoutInput, "/repo")).toBe("Read README.md");
+  });
+
+  it("preserves generate_image title even when viewedImagePath is attached", () => {
+    const entry: WorkLogEntry = {
+      id: "gen-1",
+      createdAt: "2026-10-01T00:00:00Z",
+      label: "Generate image",
+      toolTitle: "Generate image",
+      tone: "tool",
+      itemType: "dynamic_tool",
+      viewedImagePath: "/repo/out/banner.png",
+      toolData: { input: { Prompt: "sunset", Path: "/repo/out/banner.png" } },
+      structuredPayload: {
+        id: TurnItemId.make("gen-1"),
+        threadId: ThreadId.make("thread-1"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: "Generate image",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: now,
+        type: "dynamic_tool",
+        toolName: "generate_image",
+        input: { Prompt: "sunset", Path: "/repo/out/banner.png" },
+        viewedImagePath: "/repo/out/banner.png",
+      },
+    };
+    expect(workEntryDisplayLabel(entry, "/repo")).toBe("Generate image");
   });
 });

@@ -565,6 +565,11 @@ export default function DiffPanel({
   const preview = branchDiffPreview.data;
   const gitDiff = selectedGitSource?.diff;
 
+  const isToolCallSnippetEdit =
+    toolCallSelection &&
+    toolCallItem?.type === "file_change" &&
+    toolCallItem.oldStr !== undefined &&
+    toolCallItem.newStr !== undefined;
   const toolCallPreview =
     toolCallSelection && toolCallItem?.type === "file_change"
       ? toolCallDiff(toolCallItem, activeCwd, messages)
@@ -1628,14 +1633,34 @@ export default function DiffPanel({
             {!renderablePatch && toolCallPreview && toolCallPreview.content.length > 0 ? (
               <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs">
                 <p className="text-muted-foreground">
-                  <T>The provider recorded file content without a diff.</T>
+                  {isToolCallSnippetEdit ? (
+                    <T>The provider recorded an edit snippet without line numbers.</T>
+                  ) : (
+                    <T>The provider recorded file content without a diff.</T>
+                  )}
                 </p>
-                {toolCallPreview.content.map(({ label, text }) => (
+                {toolCallPreview.content.map(({ label, text }, index) => (
                   <div key={label} className="space-y-1">
-                    <p className="text-muted-foreground">{label}</p>
+                    <p
+                      className={cn(
+                        "font-medium",
+                        isToolCallSnippetEdit
+                          ? index === 0
+                            ? "text-diff-deletion-foreground"
+                            : "text-diff-addition-foreground"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      {label}
+                    </p>
                     <pre
                       className={cn(
-                        "overflow-auto font-mono text-2xs",
+                        "overflow-auto rounded-md border p-2.5 font-mono text-2xs",
+                        isToolCallSnippetEdit
+                          ? index === 0
+                            ? "border-diff-deletion/30 bg-diff-deletion/5"
+                            : "border-diff-addition/30 bg-diff-addition/5"
+                          : "border-border/60 bg-muted/20",
                         wordWrap && "whitespace-pre-wrap wrap-break-word",
                       )}
                     >

@@ -1081,10 +1081,91 @@ export function sidebarFolderExpansionKeys(group: {
   ];
 }
 
+export function isSuperProjectThread(
+  thread: Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage" | "managedProjectIds">,
+  keptSuperProjectThreadKeys?: ReadonlySet<string>,
+): boolean {
+  if (thread.lineage?.relationshipToParent === "subagent") return false;
+  if (thread.managedProjectIds.length > 0) return true;
+  if (keptSuperProjectThreadKeys && keptSuperProjectThreadKeys.size > 0) {
+    return keptSuperProjectThreadKeys.has(
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    );
+  }
+  return false;
+}
+
 /**
- * Boring sidebar folders. Folders follow `groups` order and threads keep their
- * input order. A project with no threads gets a folder only when `keepEmpty` says so.
- * A thread whose project is in no group has no folder and is left out.
+ * Project keys (`${environmentId}:${projectId}`) belonging to any active Super Project
+ * (primary project + managed projects). Used to avoid duplicating those projects as
+ * standalone top-level folders or standalone dropdown entries.
+ */
+export function collectActiveSuperProjectMemberKeys(
+  threads: ReadonlyArray<
+    Pick<
+      SidebarThreadSummary,
+      "environmentId" | "id" | "projectId" | "lineage" | "managedProjectIds"
+    >
+  >,
+  keptSuperProjectThreadKeys?: ReadonlySet<string>,
+): Set<string> {
+  const memberKeys = new Set<string>();
+  for (const thread of threads) {
+    if (!isSuperProjectThread(thread, keptSuperProjectThreadKeys)) continue;
+    memberKeys.add(`${thread.environmentId}:${thread.projectId}`);
+    for (const managedProjectId of thread.managedProjectIds) {
+      memberKeys.add(`${thread.environmentId}:${managedProjectId}`);
+    }
+  }
+  return memberKeys;
+}
+
+/**
+ * Chats belonging to a member project inside a Super Project (excluding the Super Project
+ * itself, other Super Projects, subagents, ephemeral, and archived threads), newest first.
+ */
+export function resolveSuperProjectChildThreads<
+  T extends Pick<
+    SidebarThreadSummary,
+    | "environmentId"
+    | "id"
+    | "projectId"
+    | "archivedAt"
+    | "ephemeral"
+    | "lineage"
+    | "managedProjectIds"
+    | "createdAt"
+    | "updatedAt"
+    | "latestUserMessageAt"
+    | "latestRun"
+  >,
+>(input: {
+  readonly threads: readonly T[];
+  readonly environmentId: EnvironmentId;
+  readonly memberProjectId: string;
+  readonly superThreadId: ThreadId;
+  readonly keptSuperProjectThreadKeys?: ReadonlySet<string>;
+}): T[] {
+  const matching = input.threads.filter(
+    (thread) =>
+      thread.environmentId === input.environmentId &&
+      thread.projectId === input.memberProjectId &&
+      thread.id !== input.superThreadId &&
+      thread.archivedAt === null &&
+      thread.ephemeral !== true &&
+      thread.lineage?.relationshipToParent !== "subagent" &&
+      !isSuperProjectThread(thread, input.keptSuperProjectThreadKeys),
+  );
+  return matching.toSorted((left, right) => {
+    const byTime =
+      getThreadSortTimestamp(right, "updated_at") - getThreadSortTimestamp(left, "updated_at");
+    return byTime !== 0 ? byTime : left.id.localeCompare(right.id);
+  });
+}
+
+/**
+ * Boring sidebar folders in `groups` order; empty folders stay only when `keepEmpty` says so.
+ * Falls back to `managedProjectIds` so scoping to a managed child project still shows its Super Project.
  */
 export function groupSidebarThreadsByProject<
   TGroup extends {
@@ -1093,7 +1174,9 @@ export function groupSidebarThreadsByProject<
       readonly projectId: string;
     }>;
   },
-  TThread extends Pick<SidebarThreadSummary, "environmentId" | "projectId">,
+  TThread extends Pick<SidebarThreadSummary, "environmentId" | "projectId"> & {
+    readonly managedProjectIds?: ReadonlyArray<string> | undefined;
+  },
 >(
   groups: readonly TGroup[],
   threads: readonly TThread[],
@@ -1107,7 +1190,21 @@ export function groupSidebarThreadsByProject<
     }
   }
   for (const thread of threads) {
-    folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
+    const primaryFolder = folderByProject.get(`${thread.environmentId}:${thread.projectId}`);
+    if (primaryFolder !== undefined) {
+      primaryFolder.threads.push(thread);
+      continue;
+    }
+    if (thread.managedProjectIds && thread.managedProjectIds.length > 0) {
+      const matchedFolders = new Set<(typeof folders)[number]>();
+      for (const managedProjectId of thread.managedProjectIds) {
+        const managedFolder = folderByProject.get(`${thread.environmentId}:${managedProjectId}`);
+        if (managedFolder !== undefined && !matchedFolders.has(managedFolder)) {
+          matchedFolders.add(managedFolder);
+          managedFolder.threads.push(thread);
+        }
+      }
+    }
   }
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }

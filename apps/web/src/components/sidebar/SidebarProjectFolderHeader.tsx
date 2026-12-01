@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@zerocode/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@zerocode/client-runtime/environment";
 import type { ContextMenuSource } from "@zerocode/contracts";
-import { ChevronDownIcon, LayersIcon, SquarePenIcon } from "lucide-react";
+import { ChevronDownIcon, GripVerticalIcon, LayersIcon, SquarePenIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
 
@@ -57,6 +57,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const { group, collapsed, hiddenThreads } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
   const canDragOrDropProject = !group.archived && !group.isScratch;
+  const canDragProject = canDragOrDropProject && props.onProjectDragStart !== undefined;
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const dot = collapsed
     ? resolveSidebarFolderDot(
@@ -105,8 +106,17 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             contextMenuSourceOf(event),
           );
         }}
-        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-data-[super-project-drop-over]/project-folder:bg-primary/10 group-data-[super-project-drop-over]/project-folder:ring-2 group-data-[super-project-drop-over]/project-folder:ring-inset group-data-[super-project-drop-over]/project-folder:ring-primary"
+        className={cn(
+          "relative flex h-8 w-full items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-data-[super-project-drop-over]/project-folder:bg-primary/10 group-data-[super-project-drop-over]/project-folder:outline-2 group-data-[super-project-drop-over]/project-folder:outline-dashed group-data-[super-project-drop-over]/project-folder:-outline-offset-2 group-data-[super-project-drop-over]/project-folder:outline-primary",
+          canDragProject ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
+        )}
       >
+        {canDragProject ? (
+          <GripVerticalIcon
+            aria-hidden
+            className="pointer-events-none absolute left-0 size-2.5 text-sidebar-muted-foreground opacity-0 transition-opacity group-hover/project-folder:opacity-60 group-focus-within/project-folder:opacity-60"
+          />
+        ) : null}
         <ProjectFavicon project={group} className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">
           {group.displayName}

@@ -35,12 +35,14 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   markSessionEphemeralThreadKept,
   trackSessionEphemeralThread,
   unmarkSessionEphemeralThreadKept,
 } from "../lib/ephemeralThreads";
+import { moveDraftToProject } from "../lib/moveDraftToProject";
 import { readThreadShell } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -259,13 +261,17 @@ export default function ChatView(props: ChatViewProps) {
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = route.isProviderSubagent;
   const composerMounted = !showProviderSubagentBar;
+  const isEphemeralActiveThread = route.activeThread?.ephemeral === true;
+  const effectiveMultipleModelSelections = isEphemeralActiveThread
+    ? null
+    : route.multipleModelSelections;
   const showComposerContextStrip =
     !embedded &&
     shouldShowComposerContextStrip({
       isDraftHeroState: timeline.isDraftHeroState,
       persistInActiveThreads: route.settings.persistComposerContextStrip,
       hasActiveProject: workspace.activeProject !== null && !showProviderSubagentBar,
-      isGitRepo: workspace.isGitRepo,
+      isGitRepo: isEphemeralActiveThread ? false : workspace.isGitRepo,
       showEnvironmentIndicator: workspace.showComposerEnvironmentIndicator,
     });
 
@@ -479,7 +485,7 @@ export default function ChatView(props: ChatViewProps) {
     providerInstanceEntries: workspace.providerInstanceEntries,
     composerModelSelectionApplies: workspace.composerModelSelectionApplies,
     composerSelectedModelSelection: route.composerSelectedModelSelection,
-    multipleModelSelections: route.multipleModelSelections,
+    multipleModelSelections: effectiveMultipleModelSelections,
     manualCompactionProviderAvailable: workspace.manualCompactionProviderAvailable,
     activeEnvironmentUnavailable: workspace.activeEnvironmentUnavailable,
     isGitRepo: workspace.isGitRepo,
@@ -603,7 +609,7 @@ export default function ChatView(props: ChatViewProps) {
       providerStatuses: workspace.providerStatuses,
       lockedProvider: workspace.lockedProvider,
       supportsProviderSwitchingViaHandoff: route.supportsProviderSwitchingViaHandoff,
-      multipleModelSelections: route.multipleModelSelections,
+      multipleModelSelections: effectiveMultipleModelSelections,
       runtimeMode: workspace.runtimeMode,
       isLocalDraftThread,
       canOverrideServerThreadEnvMode: workspace.canOverrideServerThreadEnvMode,
@@ -755,7 +761,7 @@ export default function ChatView(props: ChatViewProps) {
     hasMultipleRegisteredEnvironments: route.environments.length > 1,
     automaticEnvironment: workspace.automaticEnvironment,
     autoUpdateEnvironments: workspace.autoUpdateEnvironments,
-    multipleModelSelections: route.multipleModelSelections,
+    multipleModelSelections: effectiveMultipleModelSelections,
     composerModelSelectionExplicit: route.composerModelSelectionExplicit,
     composerSelectedModelSelection: route.composerSelectedModelSelection,
     feedbackSubmissions: route.feedbackSubmissions,
@@ -846,6 +852,10 @@ export default function ChatView(props: ChatViewProps) {
 
   // Above the early return, where React Compiler can cache it for the side chat pane.
   const handleNewThread = useNewThreadHandler();
+  const { scratchEnvironmentId, openScratchProject, startScratchThread } = useScratchProject();
+  const scratchTargetEnvironmentId = scratchEnvironmentId(
+    workspace.activeProject?.environmentId ?? environmentId,
+  );
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -887,18 +897,56 @@ export default function ChatView(props: ChatViewProps) {
         keepEphemeralThreadStable();
         return;
       }
-      const project = workspace.activeProject;
-      if (!project) return;
-      void handleNewThread(scopeProjectRef(project.environmentId, project.id), {
-        ephemeral: true,
+      if (scratchTargetEnvironmentId === null) return;
+      void startScratchThread(scratchTargetEnvironmentId, { ephemeral: true });
+      return;
+    }
+    if (draftId === null) return;
+    const nextEphemeral = !(route.draftThread?.ephemeral === true);
+    if (!nextEphemeral) {
+      useComposerDraftStore.getState().setDraftThreadContext(draftId, {
+        ephemeral: false,
       });
       return;
     }
-    if (draftId !== null) {
+    route.setMultipleModelSelectionsStable(null);
+    if (workspace.activeProjectIsScratch) {
       useComposerDraftStore.getState().setDraftThreadContext(draftId, {
-        ephemeral: !(route.draftThread?.ephemeral === true),
+        ephemeral: true,
+        envMode: "local",
+        branch: null,
+        worktreePath: null,
+        startFromOrigin: false,
       });
+      return;
     }
+    if (scratchTargetEnvironmentId === null) return;
+    const startingRouteThreadKey = route.routeThreadKey;
+    void openScratchProject(scratchTargetEnvironmentId).then((scratchProject) => {
+      if (scratchProject === null || currentRouteThreadKeyRef.current !== startingRouteThreadKey) {
+        return;
+      }
+      const store = useComposerDraftStore.getState();
+      const session = store.getDraftSession(draftId);
+      if (session === null || session.promotedTo != null) return;
+      if (moveDraftToProject(draftId, scratchProject)) {
+        store.setDraftThreadContext(draftId, {
+          ephemeral: true,
+          envMode: "local",
+          branch: null,
+          worktreePath: null,
+          startFromOrigin: false,
+        });
+        return;
+      }
+      void handleNewThread(scopeProjectRef(scratchProject.environmentId, scratchProject.id), {
+        ephemeral: true,
+        envMode: "local",
+        branch: null,
+        worktreePath: null,
+        startFromOrigin: false,
+      });
+    });
   });
   const sideChatParentPanel = {
     hostRef: scopeThreadRef(environmentId, threadId),
@@ -910,6 +958,12 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
   const activeThread = route.activeThread;
+  const isEphemeral = activeThread.ephemeral === true;
+  const canToggleEphemeral =
+    !embedded &&
+    (isEphemeral ||
+      (!route.isServerThread && workspace.activeProjectIsScratch) ||
+      scratchTargetEnvironmentId !== null);
 
   const panelToggleControlProps = {
     terminalAvailable: workspace.activeProject !== null,
@@ -952,8 +1006,9 @@ export default function ChatView(props: ChatViewProps) {
   const composerProps: ChatComposerProps = {
     canOperateThread: route.canOperateThread,
     reportedModelSelection: route.reportedModelSelection,
-    multipleModelSelections: route.multipleModelSelections,
+    multipleModelSelections: effectiveMultipleModelSelections,
     supportsMultipleModels:
+      !isEphemeral &&
       workspace.serverConfig?.environment.capabilities.requiredWorktreeBootstrap === true,
     onMultipleModelSelectionsChange: route.setMultipleModelSelectionsStable,
     composerRef,
@@ -1007,7 +1062,7 @@ export default function ChatView(props: ChatViewProps) {
     sideChatAvailable: panels.sideChat.available,
     sideChatDisabledReason: panels.sideChatDisabledReason,
     onFreshSession: freshSessionCommandAvailable ? armFreshSessionStable : undefined,
-    onToggleEphemeral: embedded ? undefined : toggleEphemeralStable,
+    onToggleEphemeral: canToggleEphemeral ? toggleEphemeralStable : undefined,
     onUsageLimitsCommand:
       timeline.usageLimitsOffered &&
       timeline.usageLimitsKey !== null &&
@@ -1029,7 +1084,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectDefaultModelSelection: workspace.activeProjectDefaultModelSelection,
     activeThreadModelSelection: activeThread.modelSelection,
     activeProjectId: workspace.activeProject?.id ?? null,
-    projectName: workspace.activeProject?.title,
+    projectName: isEphemeral ? undefined : workspace.activeProject?.title,
     compactThreadUnavailable,
     compactDisabled,
     resolvedTheme: route.resolvedTheme,
@@ -1038,10 +1093,10 @@ export default function ChatView(props: ChatViewProps) {
     getShortcutContext: getShortcutContextStable,
     terminalOpen: Boolean(route.terminalUiState.terminalOpen),
     gitCwd: workspace.gitCwd,
-    pullRequestProjectId: workspace.supportsPullRequests
-      ? (workspace.activeProject?.id ?? null)
-      : null,
-    pullRequestRepository: workspace.supportsPullRequests ? panels.activeProjectRepository : null,
+    pullRequestProjectId:
+      !isEphemeral && workspace.supportsPullRequests ? (workspace.activeProject?.id ?? null) : null,
+    pullRequestRepository:
+      !isEphemeral && workspace.supportsPullRequests ? panels.activeProjectRepository : null,
     threadPullRequests: (route.activeThreadShell ?? activeThread).pullRequests,
     onComposerOverlayHeightChange: publishComposerOverlayHeightStable,
     permissionsShownInStrip: showComposerContextStrip && !route.isServerThread,
@@ -1128,10 +1183,8 @@ export default function ChatView(props: ChatViewProps) {
               rightPanelOpen: panels.inlineRightPanelOwnsTitleBar,
               onNewThreadInProject: workspace.handleNewThreadInActiveProjectStable,
               onKeepEphemeralThread:
-                route.isServerThread && activeThread.ephemeral === true
-                  ? keepEphemeralThreadStable
-                  : undefined,
-              ...(workspace.activeDraftLogicalProjectKey
+                route.isServerThread && isEphemeral ? keepEphemeralThreadStable : undefined,
+              ...(!isEphemeral && workspace.activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: workspace.handleOpenDraftProjectSettingsStable }
                 : {}),
               ...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {}),
@@ -1353,9 +1406,9 @@ export default function ChatView(props: ChatViewProps) {
               composerProps={composerProps}
               composerBannerItems={composerBannerItems}
               branchToolbarRef={branchToolbarRef}
-              multipleModelSelections={route.multipleModelSelections}
-              workspaceModesOffered={workspace.workspaceModesOffered}
-              isGitRepo={workspace.isGitRepo}
+              multipleModelSelections={effectiveMultipleModelSelections}
+              workspaceModesOffered={!isEphemeral && workspace.workspaceModesOffered}
+              isGitRepo={!isEphemeral && workspace.isGitRepo}
               onEnvModeChange={turnActions.onEnvModeChangeStable}
               startFromOrigin={workspace.startFromOrigin}
               onStartFromOriginChange={turnActions.onStartFromOriginChange}
@@ -1365,7 +1418,9 @@ export default function ChatView(props: ChatViewProps) {
               onActiveThreadBranchOverrideChange={workspace.setPendingServerThreadBranch}
               envLocked={workspace.envLocked}
               onComposerFocusRequest={scheduleComposerFocusStable}
-              canCheckoutPullRequestIntoThread={workspace.canCheckoutPullRequestIntoThread}
+              canCheckoutPullRequestIntoThread={
+                !isEphemeral && workspace.canCheckoutPullRequestIntoThread
+              }
               onCheckoutPullRequestRequest={workspace.openPullRequestDialogStable}
               canChangeEnvironment={workspace.canChangeEnvironment}
               onEnvironmentChange={onEnvironmentChangeStable}
@@ -1398,24 +1453,27 @@ export default function ChatView(props: ChatViewProps) {
               threadDetailsProps={{
                 anchor: threadPanelPopoverAnchorRef,
                 handle: panels.threadPanelPopoverHandle,
-                forceNewWorktree: route.multipleModelSelections !== null,
+                forceNewWorktree: effectiveMultipleModelSelections !== null,
                 environmentId: activeThread.environmentId,
                 threadId: activeThread.id,
                 projectId: activeThread.projectId,
                 worktreePath: activeThread.worktreePath,
                 isServerThread: route.isServerThread,
+                isEphemeral,
                 ...(draftId ? { draftId } : {}),
                 composerDraftTarget: route.composerDraftTarget,
-                activeProjectName: workspace.activeProject?.title,
-                activeProjectScripts: workspace.activeProject
-                  ? workspace.activeProjectScripts
-                  : undefined,
-                preferredScriptId: workspace.activeProject
-                  ? (panels.lastInvokedScriptByProjectId[workspace.activeProject.id] ?? null)
-                  : null,
+                activeProjectName: isEphemeral ? undefined : workspace.activeProject?.title,
+                activeProjectScripts:
+                  !isEphemeral && workspace.activeProject
+                    ? workspace.activeProjectScripts
+                    : undefined,
+                preferredScriptId:
+                  !isEphemeral && workspace.activeProject
+                    ? (panels.lastInvokedScriptByProjectId[workspace.activeProject.id] ?? null)
+                    : null,
                 keybindings: workspace.keybindings,
                 availableEditors: workspace.availableEditors,
-                showOpenInPicker: workspace.showOpenInPicker,
+                showOpenInPicker: !isEphemeral && workspace.showOpenInPicker,
                 openInShortcutEnabled: !(
                   panels.rightPanelOpen &&
                   panels.renderedRightPanelSurface?.kind === "file" &&
@@ -1423,8 +1481,8 @@ export default function ChatView(props: ChatViewProps) {
                 ),
                 gitCwd: workspace.gitCwd,
                 workspaceMutationId: workspace.workspaceRevision.revision,
-                isGitRepo: workspace.isGitRepo,
-                offersWorkspaceModes: workspace.workspaceModesOffered,
+                isGitRepo: !isEphemeral && workspace.isGitRepo,
+                offersWorkspaceModes: !isEphemeral && workspace.workspaceModesOffered,
                 envLocked: workspace.envLocked,
                 availableEnvironments: workspace.logicalProjectEnvironments,
                 autoEnvironmentLabel,
@@ -1440,7 +1498,7 @@ export default function ChatView(props: ChatViewProps) {
                   : {}),
                 onEnvModeChange: turnActions.onEnvModeChangeStable,
                 envMode,
-                ...(workspace.canOverrideServerThreadEnvMode
+                ...(workspace.canOverrideServerThreadEnvMode && !isEphemeral
                   ? {
                       activeThreadBranchOverride: workspace.activeThreadBranch,
                       onActiveThreadBranchOverrideChange: workspace.setPendingServerThreadBranch,
@@ -1448,11 +1506,11 @@ export default function ChatView(props: ChatViewProps) {
                   : {}),
                 startFromOrigin: workspace.startFromOrigin,
                 onStartFromOriginChange: turnActions.onStartFromOriginChange,
-                ...(workspace.canCheckoutPullRequestIntoThread
+                ...(!isEphemeral && workspace.canCheckoutPullRequestIntoThread
                   ? { onCheckoutPullRequestRequest: workspace.openPullRequestDialogStable }
                   : {}),
                 onComposerFocusRequest: scheduleComposerFocusStable,
-                ...(route.isServerThread && workspace.isGitRepo
+                ...(!isEphemeral && route.isServerThread && workspace.isGitRepo
                   ? { onOpenChanges: panels.openChangesFromThreadPanelStable }
                   : {}),
                 onRunProjectScript: panels.runProjectScriptStable,
@@ -1537,10 +1595,10 @@ export default function ChatView(props: ChatViewProps) {
             onAddSideChat: panels.sideChatsOffered ? panels.openSideChatStable : undefined,
             browserAvailable: panels.canOperatePreview && workspace.browserAvailable,
             terminalAvailable: workspace.activeProject !== null && route.canOperateTerminal,
-            diffAvailable: route.isServerThread && workspace.diffAvailable,
+            diffAvailable: !isEphemeral && route.isServerThread && workspace.diffAvailable,
             filesAvailable: workspace.activeProject !== null,
-            pullRequestAvailable: panels.pullRequestSurfaceAvailable,
-            pullRequestsAvailable: panels.linkedItemsSurfaceAvailable,
+            pullRequestAvailable: !isEphemeral && panels.pullRequestSurfaceAvailable,
+            pullRequestsAvailable: !isEphemeral && panels.linkedItemsSurfaceAvailable,
             deviceAvailable: workspace.activeThreadRef !== null,
             sideChatAvailable: panels.sideChat.available,
             sideChatDisabledReason: panels.sideChatDisabledReason,
@@ -1587,10 +1645,11 @@ export default function ChatView(props: ChatViewProps) {
                   ? panels.addPullRequestsSurfaceStable
                   : undefined,
             },
-            issuesSupported: workspace.serverConfig?.environment.capabilities.issues === true,
+            issuesSupported:
+              !isEphemeral && workspace.serverConfig?.environment.capabilities.issues === true,
             files: {
               projectId: workspace.activeProject?.id,
-              projectName: workspace.activeProject?.title ?? null,
+              projectName: isEphemeral ? null : (workspace.activeProject?.title ?? null),
               workspaceRoot: workspace.activeWorkspaceRoot,
               availableEditors: workspace.availableEditors,
               pendingSurfaceIds: workspace.pendingFileSurfaceIds,

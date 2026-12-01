@@ -195,7 +195,7 @@ describe("resolveBackgroundThreadRunStatus", () => {
     readonly pendingBackgroundTasks?: ReadonlyArray<{
       readonly taskId: string;
       readonly kind: "command" | "monitor" | "subagent" | "background_task";
-      readonly awaited?: true;
+      readonly awaited?: boolean;
     }>;
     readonly latestRunBackgroundWake?: boolean;
     readonly latestRunStopRequested?: boolean;
@@ -212,18 +212,22 @@ describe("resolveBackgroundThreadRunStatus", () => {
     });
   };
 
-  it("suppresses Done while awaited background work or a monitor wake holds completion, or when stop was requested", () => {
+  it("suppresses Done while active background work or a monitor wake holds completion, or when stop was requested", () => {
     const heldCases = [
       { latestRunStopRequested: true },
       { pendingBackgroundTasks: [{ taskId: "sub-1", kind: "subagent" as const }] },
+      { pendingBackgroundTasks: [{ taskId: "cmd-0", kind: "command" as const }] },
       {
         pendingBackgroundTasks: [
           { taskId: "cmd-1", kind: "command" as const, awaited: true as const },
         ],
       },
+      { pendingBackgroundTasks: [{ taskId: "mon-0", kind: "monitor" as const }] },
       {
         latestRunBackgroundWake: true,
-        pendingBackgroundTasks: [{ taskId: "mon-1", kind: "monitor" as const }],
+        pendingBackgroundTasks: [
+          { taskId: "mon-1", kind: "monitor" as const, awaited: false as const },
+        ],
       },
     ];
     for (const input of heldCases) {
@@ -231,16 +235,16 @@ describe("resolveBackgroundThreadRunStatus", () => {
     }
   });
 
-  it("keeps Done for unawaited background work and keeps non-completed outcomes", () => {
+  it("keeps Done for detached background work and keeps non-completed outcomes", () => {
     expect(
       threadStatus({
-        pendingBackgroundTasks: [{ taskId: "cmd-1", kind: "command" }],
+        pendingBackgroundTasks: [{ taskId: "cmd-1", kind: "command", awaited: false }],
       }),
     ).toBe("completed");
     expect(
       threadStatus({
         latestRunBackgroundWake: false,
-        pendingBackgroundTasks: [{ taskId: "mon-1", kind: "monitor" }],
+        pendingBackgroundTasks: [{ taskId: "mon-1", kind: "monitor", awaited: false }],
       }),
     ).toBe("completed");
     expect(

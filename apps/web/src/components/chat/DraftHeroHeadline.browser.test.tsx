@@ -92,3 +92,30 @@ it("the new-thread project picker follows the manual sidebar project order", asy
     ]);
   });
 });
+
+it("renders only the plain headline with no project picker or mentions on an ephemeral draft", async () => {
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: ProjectId.make("project-alpha"), title: "alpha" }],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-ephemeral-hero");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      ephemeral: true,
+    });
+
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  await expect
+    .element(page.getByRole("heading", { level: 1, name: "What should we work on?" }))
+    .toBeVisible();
+  expect(document.querySelector("[data-draft-project-trigger]")).toBeNull();
+  await expect.element(page.getByText("or start without a project")).not.toBeInTheDocument();
+  await expect.element(page.getByText("No project")).not.toBeInTheDocument();
+});

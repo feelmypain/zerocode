@@ -306,3 +306,95 @@ it("shows a kept 1-project Super Project badge on a single-project server thread
     .element(screen.getByTestId("chat-header-managed-projects-badge"))
     .not.toBeInTheDocument();
 });
+
+it("hides project breadcrumb, managed projects badge, and draft project settings on ephemeral chats", async () => {
+  const environmentId = EnvironmentId.make("environment");
+  const threadId = ThreadId.make("thread");
+  const scratchProject: EnvironmentProject = {
+    id: ProjectId.make("scratch"),
+    environmentId,
+    title: "Scratch",
+    workspaceRoot: "/scratch",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+    isScratch: true,
+    projectIcon: { kind: "emoji", emoji: "📝" },
+  };
+  const apiProject: EnvironmentProject = {
+    id: ProjectId.make("api"),
+    environmentId,
+    title: "API",
+    workspaceRoot: "/work/api",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+  };
+  entitiesState.projects = [scratchProject, apiProject];
+  entitiesState.shell = {
+    id: threadId,
+    environmentId,
+    projectId: scratchProject.id,
+    managedProjectIds: [apiProject.id],
+    ephemeral: true,
+    lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+  };
+  useUiStateStore.getState().markSuperProjectKept(scopedThreadKey({ environmentId, threadId }));
+  const showContextMenu = vi.fn(async () => null);
+  using _bridge = stubGlobal("desktopBridge", {
+    contextMenu: { show: showContextMenu, close: () => {} },
+  });
+  using _reset = {
+    [Symbol.dispose]: () => {
+      entitiesState.shell = null;
+      entitiesState.projects = [];
+      useUiStateStore.setState({ keptSuperProjectThreadKeys: [] });
+    },
+  };
+
+  const renderHeader = (options: { isServerThread: boolean; activeThreadEphemeral: boolean }) => (
+    <ChatHeader
+      activeThreadEnvironmentId={environmentId}
+      activeThreadId={threadId}
+      activeThreadTitle="Quick question"
+      activeThreadEphemeral={options.activeThreadEphemeral}
+      isServerThread={options.isServerThread}
+      activeProject={scratchProject}
+      parentThreadLink={null}
+      onOpenThread={() => {}}
+      rightPanelOpen={false}
+      onNewThreadInProject={() => {}}
+      onOpenProjectSettings={() => {}}
+    />
+  );
+
+  await using screen = await render(
+    renderHeader({ isServerThread: true, activeThreadEphemeral: true }),
+  );
+  await expect.element(screen.getByTestId("chat-header-ephemeral-badge")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "New thread in No project" }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByText("No project")).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByTestId("chat-header-managed-projects-badge"))
+    .not.toBeInTheDocument();
+
+  // Ephemeral draft header context menu does not offer Project settings.
+  await screen.rerender(renderHeader({ isServerThread: false, activeThreadEphemeral: true }));
+  screen
+    .getByText("Quick question")
+    .element()
+    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  expect(showContextMenu).not.toHaveBeenCalled();
+
+  // Keeping the chat restores the project breadcrumb.
+  await screen.rerender(renderHeader({ isServerThread: true, activeThreadEphemeral: false }));
+  await expect
+    .element(screen.getByRole("button", { name: "New thread in No project" }))
+    .toBeVisible();
+});

@@ -286,7 +286,11 @@ function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
 export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   const thread = readThreadShell(threadRef);
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
-  if (!thread?.worktreePath || config?.environment.capabilities.threadProjectFromScratch !== true) {
+  if (
+    !thread?.worktreePath ||
+    thread.ephemeral === true ||
+    config?.environment.capabilities.threadProjectFromScratch !== true
+  ) {
     return false;
   }
   const project = readProject({
@@ -310,6 +314,7 @@ export function getMoveToProjectTargets(
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
   if (
     thread === null ||
+    thread.ephemeral === true ||
     thread.lineage.parentThreadId !== null ||
     config?.environment.capabilities.threadMoveProject !== true
   ) {
@@ -374,6 +379,7 @@ export function canManageThreadProjects(
   const thread = readThreadShell(threadRef);
   if (
     thread === null ||
+    thread.ephemeral === true ||
     thread.archivedAt != null ||
     thread.lineage?.relationshipToParent === "subagent"
   ) {

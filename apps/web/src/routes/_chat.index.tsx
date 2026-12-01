@@ -14,13 +14,14 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
 import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
   useProjects,
   useVisibleThreadShells,
 } from "../state/entities";
-import { useEnvironments } from "../state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -38,13 +39,27 @@ function IndexDraftLanding() {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const { environments, isReady: environmentsReady } = useEnvironments();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const handleNewThread = useNewThreadHandler();
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
+  const openScratch = useEffectEvent(openScratchProject);
+  const openThread = useEffectEvent(handleNewThread);
   const startedAttemptRef = useRef<number | null>(null);
   const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
 
+  const scratchTargetEnvironmentId = scratchEnvironmentId(primaryEnvironmentId);
+  const awaitingScratchAvailability =
+    scratchTargetEnvironmentId === null &&
+    (!environmentsReady ||
+      environments.some(
+        (environment) =>
+          environment.connection.phase === "connecting" ||
+          (environment.connection.phase === "connected" && environment.serverConfig === null),
+      ));
   const mostRecentProject =
     sortScopedProjectsForSidebar(
       projects.filter((project) => project.archivedAt == null),
@@ -53,10 +68,37 @@ function IndexDraftLanding() {
     )[0] ?? null;
   const attempt = startState.retryRequest;
 
-  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
+  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- opens a No project draft when scratch is available (otherwise falls back to the most recent project) while still on the index
   useEffect(() => {
     // Starting a draft after the user has left would replace the page they picked.
-    if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
+    if (awaitingScratchAvailability || startedAttemptRef.current === attempt || !isStillOnIndex()) {
+      return;
+    }
+    if (scratchTargetEnvironmentId !== null) {
+      startedAttemptRef.current = attempt;
+      void openScratch(scratchTargetEnvironmentId)
+        .then((project) => {
+          if (!isStillOnIndex()) return;
+          if (project === null) {
+            setStartState((state) => ({ ...state, failed: true }));
+            return;
+          }
+          return openThread(scopeProjectRef(project.environmentId, project.id), {
+            replace: true,
+          }).then((opened) => {
+            if (opened === null && isStillOnIndex()) {
+              setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));
+            }
+          });
+        })
+        .catch(() => {
+          if (isStillOnIndex()) {
+            setStartState((state) => ({ ...state, failed: true }));
+          }
+        });
+      return;
+    }
+    if (mostRecentProject === null) {
       return;
     }
     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
@@ -64,18 +106,20 @@ function IndexDraftLanding() {
       return;
     }
     startedAttemptRef.current = attempt;
-    void handleNewThread(projectRef, { replace: true })
+    void openThread(projectRef, { replace: true })
       .then((opened) => {
-        if (opened === null) {
+        if (opened === null && isStillOnIndex()) {
           setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));
         }
       })
       .catch(() => {
-        setStartState((state) => ({ ...state, failed: true }));
+        if (isStillOnIndex()) {
+          setStartState((state) => ({ ...state, failed: true }));
+        }
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [attempt, awaitingScratchAvailability, mostRecentProject, scratchTargetEnvironmentId]);
 
-  if (mostRecentProject !== null) {
+  if (scratchTargetEnvironmentId !== null || mostRecentProject !== null) {
     return startState.failed ? (
       <DraftStartError
         onRetry={() => {
@@ -88,7 +132,7 @@ function IndexDraftLanding() {
     ) : null;
   }
   // A pending environment cannot prove the workspace is empty.
-  return bootstrapped ? <NoProjectsHero /> : null;
+  return bootstrapped && !awaitingScratchAvailability ? <NoProjectsHero /> : null;
 }
 
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {

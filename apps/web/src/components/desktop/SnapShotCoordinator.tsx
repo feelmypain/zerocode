@@ -3,8 +3,10 @@ import {
   type DesktopBridge,
   type DesktopPendingSnapShot,
   type DesktopSnapShotEvent,
+  type EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type ProjectId,
   type ScopedThreadRef,
 } from "@zerocode/contracts";
 import { msg } from "gt-react";
@@ -23,11 +25,12 @@ import {
   lastUsedProjectKeySchema,
   useHandleNewThread,
 } from "../../hooks/useHandleNewThread";
-import { scopedProjectKey } from "@zerocode/client-runtime/environment";
+import { scopedProjectKey, scopeProjectRef } from "@zerocode/client-runtime/environment";
+import { isScratchProject } from "@zerocode/client-runtime/state/projects";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { readThreadShell } from "../../state/entities";
+import { readThreadShell, useProject, useServerConfigs } from "../../state/entities";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
 import {
   beginSnapShotAnimation,
@@ -229,6 +232,28 @@ export async function deliverSnapShot(
   dispatchSnapShotComposerFocus();
 }
 
+export function resolveRememberedProjectKey(input: {
+  readonly currentThread:
+    | {
+        readonly environmentId: EnvironmentId;
+        readonly projectId: ProjectId;
+        readonly ephemeral?: boolean | undefined;
+      }
+    | null
+    | undefined;
+  readonly project: { readonly workspaceRoot: string; readonly isScratch?: true } | null;
+  readonly serverConfig: { readonly scratchWorkspaceRoot?: string | null | undefined } | undefined;
+}): string | null {
+  const { currentThread, project, serverConfig } = input;
+  if (!currentThread || currentThread.ephemeral === true || project === null) return null;
+  if (project.isScratch === true || serverConfig === undefined) return null;
+  if (isScratchProject(project, serverConfig.scratchWorkspaceRoot)) return null;
+  return scopedProjectKey({
+    environmentId: currentThread.environmentId,
+    projectId: currentThread.projectId,
+  });
+}
+
 export function SnapShotCoordinator() {
   const {
     activeDraftThread,
@@ -244,13 +269,17 @@ export function SnapShotCoordinator() {
     null,
     lastUsedProjectKeySchema,
   );
-  const currentProject = activeThread ?? activeDraftThread;
-  const currentProjectKey = currentProject
-    ? scopedProjectKey({
-        environmentId: currentProject.environmentId,
-        projectId: currentProject.projectId,
-      })
+  const currentThread = activeThread ?? activeDraftThread;
+  const currentProjectRef = currentThread
+    ? scopeProjectRef(currentThread.environmentId, currentThread.projectId)
     : null;
+  const currentProject = useProject(currentProjectRef);
+  const serverConfigs = useServerConfigs();
+  const currentProjectKey = resolveRememberedProjectKey({
+    currentThread,
+    project: currentProject,
+    serverConfig: currentThread ? serverConfigs.get(currentThread.environmentId) : undefined,
+  });
   const rememberProject = useEffectEvent((projectKey: string) => {
     if (projectKey !== lastUsedProjectKey) setLastUsedProjectKey(projectKey);
   });

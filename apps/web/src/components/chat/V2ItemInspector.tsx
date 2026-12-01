@@ -350,7 +350,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                 <span className="text-diff-deletion">-{formatDiffCount(item.deletions ?? 0)}</span>
               </span>
             ) : null}
-            {props.onOpenToolDiff ? (
+            {props.onOpenToolDiff && item.diffAvailable !== false ? (
               <Button
                 size="xs"
                 variant="outline"

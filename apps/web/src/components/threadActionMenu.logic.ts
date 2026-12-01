@@ -265,7 +265,7 @@ export function buildThreadActionMenuItems(
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
       : []),
-    ...(state.projectFilter
+    ...(!state.isEphemeral && state.projectFilter
       ? [
           {
             id: "filter-by-project" as const,
@@ -276,7 +276,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.canTurnIntoProject
+    ...(!state.isEphemeral && state.canTurnIntoProject
       ? [
           {
             id: "turn-into-project" as const,
@@ -286,7 +286,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.moveToProjectTargets && state.moveToProjectTargets.length > 0
+    ...(!state.isEphemeral && state.moveToProjectTargets && state.moveToProjectTargets.length > 0
       ? [
           {
             id: "move-to-project" as const,
@@ -304,7 +304,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.canManageProjects
+    ...(!state.isEphemeral && state.canManageProjects
       ? [
           {
             id: "manage-projects" as const,
@@ -362,7 +362,15 @@ export function buildThreadActionMenuItems(
         { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
       ],
     },
-    { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
+    ...(!state.isEphemeral
+      ? [
+          {
+            id: "project-settings" as const,
+            label: resolve(msg("Project settings")),
+            icon: "settings",
+          },
+        ]
+      : []),
     {
       id: "archive",
       label: resolve(msg("Archive thread")),

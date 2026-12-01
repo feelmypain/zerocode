@@ -107,14 +107,17 @@ export const ChatHeader = memo(function ChatHeader({
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
   );
+  const isEphemeral = activeThreadEphemeral === true;
   const activeThreadShell = useQuietThreadShell(isServerThread ? activeThreadRef : null);
   const projects = useProjects();
   const showKeptSuperProjectBadge =
+    !isEphemeral &&
     isServerThread &&
     activeThreadShell !== null &&
     activeThreadShell.lineage.relationshipToParent !== "subagent" &&
     isKeptSuperProject;
   const managedProjectNames =
+    !isEphemeral &&
     isServerThread &&
     activeThreadShell !== null &&
     activeThreadShell.lineage.relationshipToParent !== "subagent" &&
@@ -192,6 +195,7 @@ export const ChatHeader = memo(function ChatHeader({
     // Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
     activeProjectName,
     activeThreadTitle,
+    isEphemeral,
     parentThreadLink,
     interfaceFont,
     isRenamingTitle,
@@ -259,7 +263,7 @@ export const ChatHeader = memo(function ChatHeader({
   };
   const handleHeaderContextMenu = (event: ReactMouseEvent) => {
     if (renamingTitle !== null) return;
-    if (!isServerThread && onOpenProjectSettings === undefined) return;
+    if (!isServerThread && (isEphemeral || onOpenProjectSettings === undefined)) return;
     event.preventDefault();
     if (!isServerThread) {
       const api = readLocalApi();
@@ -301,7 +305,7 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt("Thread breadcrumb")}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        {activeProject && !isEphemeral ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               <SharedTooltipTrigger

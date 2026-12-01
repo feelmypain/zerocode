@@ -147,7 +147,7 @@ export function useThreadActionMenu(input: {
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
       canRename: onStartRename !== undefined,
-      branch: thread.branch ?? null,
+      branch: thread.ephemeral === true ? null : (thread.branch ?? null),
       projectFilter: null,
       isPinned: thread.pinnedAt != null,
       isEphemeral: thread.ephemeral === true,

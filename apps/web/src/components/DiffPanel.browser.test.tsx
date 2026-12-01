@@ -527,3 +527,30 @@ it("opens a file from a tool call's diff by the path its agent recorded", async 
     ).toMatchObject({ activeSurfaceId: "file:src/a.ts" }),
   );
 });
+
+it("describes recorded edit snippets separately from content-only writes", async () => {
+  const context = setup(null);
+  state.toolCallItem = {
+    type: "file_change",
+    fileName: "src/a.ts",
+    oldStr: "const count = 1;",
+    newStr: "const count = 2;",
+  };
+  useDiffPanelStore.getState().selectToolCall(context.threadRef, {
+    threadId: context.threadRef.threadId,
+    itemId: TurnItemId.make("snippet-edit"),
+    revision: "1",
+  });
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div className="flex h-[600px] flex-col">
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect
+    .element(screen.getByText("The provider recorded an edit snippet without line numbers."))
+    .toBeVisible();
+  await expect.element(screen.getByText("const count = 1;")).toBeVisible();
+  await expect.element(screen.getByText("const count = 2;")).toBeVisible();
+});

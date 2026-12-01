@@ -1320,42 +1320,6 @@ function OpenCommandPaletteDialog(props: {
           });
         },
       });
-      actionItems.push({
-        kind: "action",
-        value: "action:new-ephemeral-chat",
-        searchTerms: [
-          "ephemeral",
-          "temporary",
-          "temp",
-          "incognito",
-          "ephemere",
-          "éphémère",
-          "quick",
-          "chat",
-        ],
-        title: (
-          <T>
-            New ephemeral chat in{" "}
-            <span className="font-semibold">
-              <Var>{activeProjectTitle}</Var>
-            </span>
-          </T>
-        ),
-        searchTitle: gt("New ephemeral chat in {project}", { project: activeProjectTitle }),
-        description: gt("Deletes when you leave this chat"),
-        icon: <MessageCircleDashedIcon className={ITEM_ICON_CLASS} />,
-        run: async () => {
-          await startNewThreadFromContext(
-            {
-              activeDraftThread,
-              activeThread: activeThread ?? undefined,
-              defaultProjectRef,
-              handleNewThread,
-            },
-            { ephemeral: true },
-          );
-        },
-      });
     }
 
     actionItems.push({
@@ -1378,6 +1342,24 @@ function OpenCommandPaletteDialog(props: {
       icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.newWithoutProject",
       run: () => startScratchThread(scratchTargetEnvironmentId),
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:new-ephemeral-chat",
+      searchTerms: [
+        "ephemeral",
+        "temporary",
+        "temp",
+        "incognito",
+        "ephemere",
+        "éphémère",
+        "quick",
+        "chat",
+      ],
+      title: gt("New ephemeral chat"),
+      description: gt("Deletes when you leave this chat"),
+      icon: <MessageCircleDashedIcon className={ITEM_ICON_CLASS} />,
+      run: () => startScratchThread(scratchTargetEnvironmentId, { ephemeral: true }),
     });
   }
 
@@ -1493,7 +1475,8 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (
-    activeThread !== null &&
+    activeThread != null &&
+    activeThread.ephemeral !== true &&
     threadPullRequestLinkMode(activeThreadServerConfig?.environment.capabilities) !== "unsupported"
   ) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);

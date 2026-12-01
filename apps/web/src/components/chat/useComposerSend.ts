@@ -67,6 +67,7 @@ import { recordPromptSent } from "../GitHubStarPrompt";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   flushPendingEphemeralLeaveDeletion,
+  isPendingEphemeralLeaveDeletion,
   trackSessionEphemeralThread,
   untrackSessionEphemeralThread,
 } from "../../lib/ephemeralThreads";
@@ -1410,6 +1411,7 @@ export function useComposerSend(input: ComposerSendInput) {
         buildOutgoingMessageContext,
         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
         draftChangedDuringPreparation,
+        ...(draftThread?.ephemeral === true ? { ephemeral: true } : {}),
       });
       return;
     }
@@ -1466,9 +1468,12 @@ export function useComposerSend(input: ComposerSendInput) {
     const isEphemeralThread = isLocalDraftThread
       ? draftThread?.ephemeral === true
       : activeThread.ephemeral === true;
+    const ephemeralThreadRef = isEphemeralThread
+      ? scopeThreadRef(environmentId, threadIdForSend)
+      : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
-    if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
     if (createdEphemeralThreadRef) trackSessionEphemeralThread(createdEphemeralThreadRef);
+    if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
     clearComposerDraftContent(composerDraftTarget);
     // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
@@ -1507,6 +1512,36 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
+    const abortIfEphemeralLeft = (): boolean => {
+      if (ephemeralThreadRef === null || !isPendingEphemeralLeaveDeletion(ephemeralThreadRef)) {
+        return false;
+      }
+      if (createdEphemeralThreadRef && readThreadShell(createdEphemeralThreadRef) === null) {
+        untrackSessionEphemeralThread(createdEphemeralThreadRef);
+      } else if (createdEphemeralThreadRef) {
+        flushPendingEphemeralLeaveDeletion(createdEphemeralThreadRef);
+      }
+      if (sentDraftThreadRef) {
+        finalizePromotedDraftThreadByRef(sentDraftThreadRef);
+        clearBackgroundDraftSubmissionByRef(sentDraftThreadRef);
+      }
+      setOptimisticUserMessages((existing) => {
+        const next = existing.filter((message) => message.id !== messageIdForSend);
+        return next.length === existing.length ? existing : next;
+      });
+      optimisticBlobPreviews.release(optimisticMessage);
+      if (turnUsesAttachmentUploads) {
+        releaseDraftAttachments(composerAttachmentsSnapshot);
+      }
+      sendInFlightRef.current = false;
+      setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
+      setDockedDraftHeroThreadKey((currentThreadKey) =>
+        currentThreadKey === activeThreadKey ? null : currentThreadKey,
+      );
+      if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
+      return true;
+    };
+
     const turnAttachmentsResult = await settlePromise(async () => {
       const turnAttachments = await turnAttachmentsPromise;
       const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
@@ -1515,6 +1550,9 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return turnAttachments;
     });
+    if (abortIfEphemeralLeft()) {
+      return;
+    }
     if (failure === null && turnAttachmentsResult._tag === "Failure") {
       failure = turnAttachmentsResult;
     }
@@ -1538,6 +1576,9 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       if (compactResult._tag === "Failure") {
         failure = compactResult;
+      }
+      if (abortIfEphemeralLeft()) {
+        return;
       }
     }
 
@@ -1693,6 +1734,9 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     if (failure !== null) {
+      if (abortIfEphemeralLeft()) {
+        return;
+      }
       if (createdEphemeralThreadRef && readThreadShell(createdEphemeralThreadRef) === null) {
         untrackSessionEphemeralThread(createdEphemeralThreadRef);
       }

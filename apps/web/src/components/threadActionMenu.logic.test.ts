@@ -169,4 +169,35 @@ describe("buildThreadActionMenuItems", () => {
     });
     expect(readOnly.find((item) => item.id === "manage-projects")?.disabled).toBe(true);
   });
+
+  it("omits all project actions on ephemeral threads and restores them once kept", () => {
+    const projectState: ThreadActionMenuState = {
+      ...baseState,
+      projectFilter: { label: "ZeroCode", isActive: false },
+      canTurnIntoProject: true,
+      moveToProjectTargets: [{ projectId: "project-b", label: "Beta", icon: "folder" }],
+      canManageProjects: true,
+    };
+    const ephemeralIds = buildThreadActionMenuItems({
+      ...projectState,
+      isEphemeral: true,
+    }).map((item) => item.id);
+    expect(ephemeralIds).toContain("keep-ephemeral");
+    expect(ephemeralIds).not.toContain("project-settings");
+    expect(ephemeralIds).not.toContain("filter-by-project");
+    expect(ephemeralIds).not.toContain("turn-into-project");
+    expect(ephemeralIds).not.toContain("move-to-project");
+    expect(ephemeralIds).not.toContain("manage-projects");
+
+    const keptIds = buildThreadActionMenuItems({
+      ...projectState,
+      isEphemeral: false,
+    }).map((item) => item.id);
+    expect(keptIds).not.toContain("keep-ephemeral");
+    expect(keptIds).toContain("project-settings");
+    expect(keptIds).toContain("filter-by-project");
+    expect(keptIds).toContain("turn-into-project");
+    expect(keptIds).toContain("move-to-project");
+    expect(keptIds).toContain("manage-projects");
+  });
 });

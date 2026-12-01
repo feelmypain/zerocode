@@ -1,7 +1,12 @@
 import * as Cause from "effect/Cause";
 import { scopedThreadKey, scopeThreadRef } from "@zerocode/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@zerocode/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@zerocode/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+} from "@zerocode/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -103,6 +108,8 @@ function RestoreBranchHarness(props: {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly refreshGitStatus: () => void;
   readonly focusComposer: () => void;
+  readonly activeThreadShell?: EnvironmentThreadShell | null;
+  readonly serverConfig?: Parameters<typeof useThreadLifecycle>[0]["serverConfig"];
 }) {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
@@ -110,11 +117,11 @@ function RestoreBranchHarness(props: {
     currentRouteThreadKeyRef: props.currentRouteThreadKeyRef,
     canOperateThread: true,
     clientSettingsHydrated: true,
-    activeThreadShell: null,
+    activeThreadShell: props.activeThreadShell ?? null,
     limitRecoveryHoldsSnooze: false,
     activeLatestRun: null as never,
     activeProjectCwd: "/repo",
-    serverConfig: null,
+    serverConfig: props.serverConfig ?? null,
     runtimeMode: "full-access" as never,
     isWorking: false,
     runIsLive: false,
@@ -139,6 +146,7 @@ function RestoreBranchHarness(props: {
     <>
       {lifecycle.childInputNow?.description}
       {lifecycle.childInputNow?.actions}
+      {lifecycle.goalNow?.actions}
       {lifecycle.workNow?.actions}
       <button
         type="button"
@@ -268,3 +276,53 @@ it.each(["Success", "Failure"] as const)(
     completions[1]!({ _tag: "Success", value: undefined });
   },
 );
+
+it.each([
+  { driver: "antigravity" as const, resume: false, clear: false },
+  { driver: "claudeAgent" as const, resume: false, clear: true },
+  { driver: "codex" as const, resume: true, clear: true },
+])("gates goal bar actions for $driver", async ({ driver, resume, clear }) => {
+  setup();
+  const thread = threadInput(`goal-${driver}`, "main");
+  const instanceId = ProviderInstanceId.make(`provider-${driver}`);
+  await using screen = await render(
+    <RestoreBranchHarness
+      thread={thread}
+      currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+      refreshGitStatus={() => undefined}
+      focusComposer={() => undefined}
+      activeThreadShell={
+        {
+          id: thread.activeThreadId,
+          environmentId,
+          modelSelection: { instanceId, model: "default" },
+          goal: { objective: "Finish the audit", status: "paused" },
+        } as unknown as EnvironmentThreadShell
+      }
+      serverConfig={
+        {
+          settings: {
+            providerInstances: {
+              [instanceId]: { driver: ProviderDriverKind.make(driver) },
+            },
+          },
+        } as unknown as Parameters<typeof useThreadLifecycle>[0]["serverConfig"]
+      }
+    />,
+  );
+
+  if (resume) {
+    await expect.element(screen.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
+  } else {
+    await expect
+      .element(screen.getByRole("button", { name: "Resume", exact: true }))
+      .not.toBeInTheDocument();
+  }
+  if (clear) {
+    await expect.element(screen.getByRole("button", { name: "Clear", exact: true })).toBeVisible();
+  } else {
+    await expect
+      .element(screen.getByRole("button", { name: "Clear", exact: true }))
+      .not.toBeInTheDocument();
+  }
+});

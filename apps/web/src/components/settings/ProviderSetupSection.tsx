@@ -90,7 +90,6 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
           instanceId={props.instanceId}
           provider={props.provider}
           binaryPath={props.binaryPath}
-          authMethod={props.authMethod ?? "oauth-personal"}
           enabled={props.enabled}
         />
       )}
@@ -110,7 +109,6 @@ function ProviderSetupActions({
   "environmentId" | "environmentLabel" | "instanceId" | "enabled" | "binaryPath"
 > & {
   readonly provider: ServerProvider;
-  readonly authMethod: AntigravityAuthMethod;
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };

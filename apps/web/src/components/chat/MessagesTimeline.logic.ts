@@ -146,6 +146,20 @@ function workEntryReadPaths(entry: WorkLogEntry, workspaceRoot: string | undefin
   );
 }
 
+const GENERIC_READ_HEADINGS = new Set([
+  "",
+  "read",
+  "readfile",
+  "viewfile",
+  "clientviewfile",
+  "tool",
+  "toolcall",
+]);
+
+function isGenericReadHeading(heading: string): boolean {
+  return GENERIC_READ_HEADINGS.has(heading.replace(/[_\s-]/gu, "").toLowerCase());
+}
+
 /** Components pass `useMessages()` so the label follows a language switch. */
 export function workEntryDisplayLabel(
   entry: WorkLogEntry,
@@ -168,10 +182,13 @@ export function workEntryDisplayLabel(
   if (commandless) return commandless;
   const action = toolGroupAction(entry);
   if (action === "code-search" || action === "search") {
+    const searchData =
+      workEntryToolDataRecord(entry) ??
+      (entry.structuredPayload?.type === "dynamic_tool"
+        ? { input: entry.structuredPayload.input }
+        : undefined);
     const searchLabel =
-      entry.itemType === "file_search"
-        ? entry.label
-        : formatSearchToolLabel(workEntryToolDataRecord(entry), resolve);
+      entry.itemType === "file_search" ? entry.label : formatSearchToolLabel(searchData, resolve);
     if (searchLabel) return searchLabel;
   }
   const readPaths = action === "read" ? workEntryReadPaths(entry, workspaceRoot) : [];
@@ -204,10 +221,10 @@ export function workEntryDisplayLabel(
           }),
         );
   }
-  if (action === "read" && !entry.viewedImagePath) {
+  const heading = normalizeCompactToolLabel(entry.toolTitle || entry.label);
+  if (action === "read" && !entry.viewedImagePath && isGenericReadHeading(heading)) {
     return resolve(msg("Read file"));
   }
-  const heading = normalizeCompactToolLabel(entry.toolTitle || entry.label);
   return `${heading.charAt(0).toUpperCase()}${heading.slice(1)}`;
 }
 

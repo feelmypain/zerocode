@@ -20,13 +20,14 @@ import {
 import { isMacPlatform } from "@zerocode/shared/keybindings";
 import type { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -65,6 +66,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
+vi.mock("../hooks/useScratchProject", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
@@ -159,12 +161,27 @@ describe("sidebar header new thread", () => {
       expect(startThread).not.toHaveBeenCalled();
     } else {
       expect(openCommandPalette).not.toHaveBeenCalled();
-      expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
+      expect(startThread).toHaveBeenCalledTimes(1);
+      expect(startThread.mock.calls[0]?.[0]).toEqual(currentProjectRef);
     }
   });
 
-  it("navigates to home when clicking New Conversation", async () => {
+  it("opens a scratch No project conversation when clicking New Conversation if scratch is available, and falls back to home otherwise", async () => {
+    using stack = new DisposableStack();
     const activeProject = project("active");
+    const previousUseScratch = vi.mocked(useScratchProject).getMockImplementation();
+    stack.defer(() => {
+      if (previousUseScratch) vi.mocked(useScratchProject).mockImplementation(previousUseScratch);
+      else vi.mocked(useScratchProject).mockReset();
+    });
+    const startScratchThread = vi.fn().mockResolvedValue(undefined);
+    const scratchEnvironmentId = vi.fn().mockReturnValue(activeProject.environmentId);
+    vi.mocked(useScratchProject).mockReturnValue({
+      scratchWorkspaceRootFor: vi.fn().mockReturnValue("/scratch"),
+      scratchEnvironmentId,
+      openScratchProject: vi.fn().mockResolvedValue(null),
+      startScratchThread,
+    });
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
@@ -189,6 +206,11 @@ describe("sidebar header new thread", () => {
     const button = screen.getByRole("button", { name: "New Conversation", exact: true });
     await userEvent.click(button);
 
+    expect(startScratchThread).toHaveBeenCalledExactlyOnceWith(activeProject.environmentId);
+    expect(navigate).not.toHaveBeenCalled();
+
+    scratchEnvironmentId.mockReturnValueOnce(null);
+    await userEvent.click(button);
     expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: "/" });
   });
 });
@@ -1334,14 +1356,15 @@ describe("sidebar super project drag and drop", () => {
     });
   });
 
-  it("dragging a managed project back onto its own project folder removes it from the Super Project", async () => {
+  it("elevates active Super Projects in boring sidebar without duplicate member folders, attaches dragged Gamma, and restores Beta when dissolved", async () => {
     using stack = new DisposableStack();
     const environmentId = EnvironmentId.make("local");
     const alpha = { ...project("alpha"), title: "Alpha" };
     const beta = { ...project("beta"), title: "Beta" };
+    const gamma = { ...project("gamma"), title: "Gamma" };
     const superThread = makeThreadFixture({
       environmentId,
-      id: ThreadId.make("super-folder-detach"),
+      id: ThreadId.make("super-boring"),
       projectId: alpha.id,
       title: "Alpha + Beta",
       managedProjectIds: [beta.id],
@@ -1352,11 +1375,85 @@ describe("sidebar super project drag and drop", () => {
       projectId: beta.id,
       title: "Beta home thread",
     });
-    const threadRef = scopeThreadRef(environmentId, superThread.id);
+    const gammaThread = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("gamma-home"),
+      projectId: gamma.id,
+      title: "Gamma home thread",
+    });
+    const { createThreadSpy, setManagedProjectsSpy } = await setupSuperProjectSidebarHarness(
+      stack,
+      {
+        projects: [alpha, beta, gamma],
+        threads: [superThread, betaThread, gammaThread],
+        boringSidebarEnabled: true,
+      },
+    );
+
+    const tree = () => (
+      <SidebarProvider style={{ height: 600, minHeight: 600 }}>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(tree());
+
+    // Alpha and Beta are inside the active Super Project, so only Gamma has a standalone folder.
+    const folders = [
+      ...screen.container.querySelectorAll('[data-testid="sidebar-project-folder"]'),
+    ];
+    expect(folders).toHaveLength(1);
+    expect(folders[0]?.textContent).toContain("Gamma");
+
+    // Super Project is elevated to the top level with a Super Project badge (no duplicate primary project title).
+    const superCard = screen
+      .getByTestId("sidebar-row-card")
+      .filter({ hasText: "Alpha + Beta" })
+      .element();
+    expect(
+      superCard.querySelector('[data-testid="sidebar-super-project-badge"]')?.textContent,
+    ).toContain("Super Project · 2 projects");
+
+    const gammaButton = folders[0]!.querySelector("button")!;
+    await dragElementToPoint(gammaButton, elementCenter(superCard), () => {
+      expect(superCard.closest("li")?.getAttribute("data-super-project-drop-over")).toBe("add");
+    });
+
+    await vi.waitFor(() => {
+      expect(setManagedProjectsSpy).toHaveBeenCalledExactlyOnceWith({
+        environmentId,
+        input: { threadId: superThread.id, managedProjectIds: [beta.id, gamma.id] },
+      });
+    });
+    expect(createThreadSpy).not.toHaveBeenCalled();
+
+    // Dissolving the Super Project immediately restores Beta as a standalone folder.
+    const dissolvedThread = { ...superThread, managedProjectIds: [] };
+    vi.mocked(useQuietThreadShells).mockReturnValue([dissolvedThread, betaThread, gammaThread]);
+    await screen.rerender(tree());
+    await vi.waitFor(() => {
+      const folderNames = [
+        ...screen.container.querySelectorAll('[data-testid="sidebar-project-folder"]'),
+      ].map((el) => el.textContent ?? "");
+      expect(folderNames.some((text) => text.includes("Beta"))).toBe(true);
+    });
+  });
+
+  it("dismisses Projects dropdown on drag activation, avoids duplicate member projects, and drops Gamma onto a Super Project underneath", async () => {
+    using stack = new DisposableStack();
+    const environmentId = EnvironmentId.make("local");
+    const alpha = { ...project("alpha"), title: "Alpha" };
+    const beta = { ...project("beta"), title: "Beta" };
+    const gamma = { ...project("gamma"), title: "Gamma" };
+    const superThread = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("super-dropdown"),
+      projectId: alpha.id,
+      title: "Alpha + Beta",
+      managedProjectIds: [beta.id],
+    });
     const { setManagedProjectsSpy } = await setupSuperProjectSidebarHarness(stack, {
-      projects: [alpha, beta],
-      threads: [superThread, betaThread],
-      boringSidebarEnabled: true,
+      projects: [alpha, beta, gamma],
+      threads: [superThread],
     });
 
     await using screen = await render(
@@ -1365,28 +1462,273 @@ describe("sidebar super project drag and drop", () => {
       </SidebarProvider>,
     );
 
-    const betaMemberRow = screen.container.querySelector<HTMLElement>(
-      `[data-testid="sidebar-managed-project-row"][data-managed-project-id="${beta.id}"]`,
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects" }));
+    await expect.element(page.getByTestId("sidebar-scope-super-project")).toBeVisible();
+
+    // Alpha and Beta appear indented under the Super Project and NOT duplicated in the standalone list.
+    const groupedMembers = [
+      ...document.querySelectorAll('[data-testid="sidebar-scope-super-project-member"]'),
+    ];
+    expect(groupedMembers.map((el) => el.getAttribute("data-managed-project-id"))).toEqual([
+      alpha.id,
+      beta.id,
+    ]);
+    const standaloneProjects = [
+      ...document.querySelectorAll('[data-testid="sidebar-scope-project"]'),
+    ];
+    expect(standaloneProjects).toHaveLength(1);
+    expect(standaloneProjects[0]?.textContent).toContain("Gamma");
+
+    const superCard = screen
+      .getByTestId("sidebar-row-card")
+      .filter({ hasText: "Alpha + Beta" })
+      .element();
+    const gammaItem = standaloneProjects[0]!;
+
+    await dragElementToPoint(gammaItem, elementCenter(superCard), () => {
+      expect(superCard.closest("li")?.getAttribute("data-super-project-drop-over")).toBe("add");
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-slot="combobox-popup"]')).toBeNull();
+      expect(setManagedProjectsSpy).toHaveBeenCalledExactlyOnceWith({
+        environmentId,
+        input: { threadId: superThread.id, managedProjectIds: [beta.id, gamma.id] },
+      });
+    });
+  });
+
+  it("attaches a project via inline + Add project quick-picker and Boring Sidebar folder Add to Super Project context menu", async () => {
+    using stack = new DisposableStack();
+    const environmentId = EnvironmentId.make("local");
+    const alpha = { ...project("alpha"), title: "Alpha" };
+    const beta = { ...project("beta"), title: "Beta" };
+    const gamma = { ...project("gamma"), title: "Gamma" };
+    const superThread = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("super-quick-add"),
+      projectId: alpha.id,
+      title: "Alpha + Beta",
+      managedProjectIds: [beta.id],
+    });
+    const gammaThread = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("gamma-thread"),
+      projectId: gamma.id,
+      title: "Gamma task",
+    });
+    const { setManagedProjectsSpy } = await setupSuperProjectSidebarHarness(stack, {
+      projects: [alpha, beta, gamma],
+      threads: [superThread, gammaThread],
+      boringSidebarEnabled: true,
+    });
+
+    const superKey = scopedThreadKey(scopeThreadRef(environmentId, superThread.id));
+    const show = vi.fn().mockResolvedValueOnce(`attach-super-project:${superKey}`);
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+
+    await using screen = await render(
+      <SidebarProvider style={{ height: 600, minHeight: 600 }}>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    // 1) Inline + Add project quick-picker attaches Gamma in 1 click without a Save button.
+    await screen.getByTestId("sidebar-add-managed-project-trigger").click();
+    await expect.element(page.getByTestId("sidebar-add-managed-project-popover")).toBeVisible();
+    await page
+      .getByTestId("sidebar-add-managed-project-option")
+      .filter({ hasText: "Gamma" })
+      .click();
+
+    await vi.waitFor(() => {
+      expect(setManagedProjectsSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(setManagedProjectsSpy).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { threadId: superThread.id, managedProjectIds: [beta.id, gamma.id] },
+    });
+
+    // 2) Right-clicking Gamma's folder offers "Add to Super Project" listing Alpha + Beta + "New Super Project…".
+    const gammaFolder = screen.getByTestId("sidebar-project-folder").filter({ hasText: "Gamma" });
+    await userEvent.click(gammaFolder, { button: "right" });
+
+    await vi.waitFor(() => {
+      expect(setManagedProjectsSpy).toHaveBeenCalledTimes(2);
+    });
+    const menuItems = show.mock.calls[0]?.[0] as ReadonlyArray<ContextMenuItem<string>>;
+    const addSubmenu = menuItems.find((item) => item.id === "add-to-super-project");
+    expect(addSubmenu?.children?.map((child) => child.label)).toEqual([
+      "Alpha + Beta",
+      "New Super Project…",
+    ]);
+  });
+
+  it("expands a child project's own chats on click, opens nested chats, keeps header click opening the Super Project, and opens child context menu on right-click", async () => {
+    using stack = new DisposableStack();
+    const environmentId = EnvironmentId.make("local");
+    const alpha = { ...project("alpha"), title: "Alpha" };
+    const beta = { ...project("beta"), title: "Beta" };
+    const superThread = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("super-expand"),
+      projectId: alpha.id,
+      title: "Alpha + Beta",
+      managedProjectIds: [beta.id],
+    });
+    const betaOlder = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("beta-older"),
+      projectId: beta.id,
+      title: "Beta older chat",
+      updatedAt: "2026-03-01T10:00:00.000Z",
+    });
+    const betaNewer = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("beta-newer"),
+      projectId: beta.id,
+      title: "Beta newer chat",
+      updatedAt: "2026-03-02T10:00:00.000Z",
+    });
+    await setupSuperProjectSidebarHarness(stack, {
+      projects: [alpha, beta],
+      threads: [superThread, betaOlder, betaNewer],
+    });
+
+    const show = vi.fn().mockResolvedValueOnce(null);
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+
+    await using screen = await render(
+      <SidebarProvider style={{ height: 600, minHeight: 600 }}>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/local/super-expand" },
+    );
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+
+    const betaMemberButton = screen.container.querySelector<HTMLButtonElement>(
+      `[data-testid="sidebar-managed-project-row"][data-managed-project-id="${beta.id}"] > button`,
     )!;
-    const betaFolderButton = screen
-      .getByTestId("sidebar-project-folder")
-      .filter({ hasText: "Beta" })
-      .element()
-      .querySelector("button")!;
-    const threadItem = betaMemberRow.closest("li")!;
+    await act(() => betaMemberButton.click());
 
-    await dragElementToPoint(betaMemberRow, elementCenter(betaFolderButton), () => {
-      expect(threadItem.getAttribute("data-super-project-detaching")).toBe("true");
+    // Clicking Beta expands its nested chats rather than redirecting to the Super Project.
+    expect(navigate).not.toHaveBeenCalled();
+    const nestedRows = [
+      ...screen.container.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="sidebar-managed-project-thread-row"]',
+      ),
+    ];
+    expect(nestedRows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Beta newer chat"),
+      expect.stringContaining("Beta older chat"),
+    ]);
+
+    // Clicking a nested chat navigates to that child project's chat.
+    await act(() => nestedRows[1]!.click());
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ params: expect.objectContaining({ threadId: betaOlder.id }) }),
+    );
+
+    // Clicking the Super Project header opens the Super Project's own conversation.
+    navigate.mockClear();
+    const superHeader = screen
+      .getByTestId("sidebar-row-card")
+      .filter({ hasText: "Alpha + Beta" })
+      .element() as HTMLElement;
+    await act(() => superHeader.click());
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ params: expect.objectContaining({ threadId: superThread.id }) }),
+    );
+
+    // Right-clicking Beta opens the child project context menu instead of jumping straight to Manage projects.
+    await userEvent.click(betaMemberButton, { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    const childMenuItems = show.mock.calls[0]?.[0] as ReadonlyArray<ContextMenuItem<string>>;
+    expect(childMenuItems.map((item) => item.id)).toEqual([
+      "new-thread",
+      "filter-project",
+      "manage-projects",
+      "remove-from-super-project",
+      "project-settings",
+    ]);
+
+    // Auto-expands a child project when one of its threads is the active route thread.
+    const betaOlderRef = scopeThreadRef(environmentId, betaOlder.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: betaOlderRef });
+    await act(() => betaMemberButton.click());
+    await screen.rerender(
+      <SidebarProvider style={{ height: 600, minHeight: 600 }}>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await vi.waitFor(() => {
+      const activeChild = screen.container.querySelector<HTMLElement>(
+        `[data-testid="sidebar-managed-project-thread-row"][data-thread-key="${scopedThreadKey(betaOlderRef)}"]`,
+      );
+      expect(activeChild?.getAttribute("aria-current")).toBe("page");
+    });
+  });
+
+  it("exposes a draggable project handle on slim rows in the Settled shelf", async () => {
+    using stack = new DisposableStack();
+    const environmentId = EnvironmentId.make("local");
+    const alpha = { ...project("alpha"), title: "Alpha" };
+    const beta = { ...project("beta"), title: "Beta" };
+    const activeAlpha = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("active-alpha"),
+      projectId: alpha.id,
+      title: "Active Alpha",
+    });
+    const settledBeta = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("settled-beta"),
+      projectId: beta.id,
+      title: "Settled Beta",
+      settledOverride: "settled",
+      settledAt: "2026-03-01T10:00:00.000Z",
+    });
+    const { setManagedProjectsSpy } = await setupSuperProjectSidebarHarness(stack, {
+      projects: [alpha, beta],
+      threads: [activeAlpha, settledBeta],
     });
 
-    expect(openSuperProjectDissolveDialog).toHaveBeenCalledExactlyOnceWith({
-      threadRef,
-      removedProjectIds: [beta.id],
-      remainingProjectId: alpha.id,
-      removingPrimary: false,
-      initialStep: "keep-or-delete",
-      onRemoved: undefined,
+    await using screen = await render(
+      <SidebarProvider style={{ height: 600, minHeight: 600 }}>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const shelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (shelf.getAttribute("aria-expanded") === "false") {
+      await act(() => shelf.click());
+    }
+
+    const slimRow = screen
+      .getByTestId("sidebar-row-slim")
+      .filter({ hasText: "Settled Beta" })
+      .element();
+    const slimHandle = slimRow.querySelector<HTMLElement>(
+      '[data-testid="sidebar-thread-project-handle"]',
+    )!;
+    expect(slimHandle).not.toBeNull();
+
+    const alphaCard = screen
+      .getByTestId("sidebar-row-card")
+      .filter({ hasText: "Active Alpha" })
+      .element();
+
+    await dragElementToPoint(slimHandle, elementCenter(alphaCard), () => {
+      expect(alphaCard.closest("li")?.getAttribute("data-super-project-drop-over")).toBe("add");
     });
-    expect(setManagedProjectsSpy).not.toHaveBeenCalled();
+
+    await vi.waitFor(() => {
+      expect(setManagedProjectsSpy).toHaveBeenCalledExactlyOnceWith({
+        environmentId,
+        input: { threadId: activeAlpha.id, managedProjectIds: [beta.id] },
+      });
+    });
   });
 });

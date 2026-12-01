@@ -18,6 +18,8 @@ const entities = vi.hoisted(() => ({
   activeThread: undefined as Thread | undefined,
   delegatedUnderParent: new Set<string>() as ReadonlySet<string>,
   handleNewThread: vi.fn(async () => undefined),
+  scratchEnvironmentId: null as EnvironmentId | null,
+  startScratchThread: vi.fn(async () => undefined),
 }));
 vi.mock("../state/server", async (original) => {
   const actual = await original<typeof import("../state/server")>();
@@ -44,6 +46,17 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
     }),
   };
 });
+vi.mock("../hooks/useScratchProject", async (original) => {
+  const actual = await original<typeof import("../hooks/useScratchProject")>();
+  return {
+    ...actual,
+    useScratchProject: () => ({
+      ...actual.useScratchProject(),
+      scratchEnvironmentId: () => entities.scratchEnvironmentId,
+      startScratchThread: entities.startScratchThread,
+    }),
+  };
+});
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
@@ -61,6 +74,8 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.activeThread = state.activeThread;
   entities.delegatedUnderParent = state.delegatedUnderParent ?? new Set();
   entities.handleNewThread.mockClear();
+  entities.scratchEnvironmentId = state.scratchEnvironmentId ?? null;
+  entities.startScratchThread.mockClear();
 }
 
 function makeProject(title: string): Project {
@@ -383,5 +398,24 @@ describe("CommandPalette open intents", () => {
 
     await userEvent.keyboard("{Escape}");
     await expect.element(palette).not.toBeInTheDocument();
+  });
+
+  it("offers project-free New ephemeral chat whenever scratch is available and opens a scratch ephemeral thread", async () => {
+    const localEnv = EnvironmentId.make("local");
+    setup({
+      projects: [],
+      scratchEnvironmentId: localEnv,
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "ephemeral" });
+    const row = page.getByRole("option", { name: /^New ephemeral chat/ });
+    await expect.element(row).toBeVisible();
+    expect(row.element().textContent).not.toContain(" in ");
+
+    await userEvent.click(row);
+    expect(entities.startScratchThread).toHaveBeenCalledExactlyOnceWith(localEnv, {
+      ephemeral: true,
+    });
   });
 });

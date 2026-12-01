@@ -8,8 +8,11 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
+  collectActiveSuperProjectMemberKeys,
   filterSidebarProjectScopeItems,
   filterSidebarV2VisibleThreads,
+  isSuperProjectThread,
+  resolveSuperProjectChildThreads,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
@@ -1106,18 +1109,32 @@ describe("navigation after parking a thread", () => {
 describe("unseen completion with background work", () => {
   it.each([
     {
-      roster: "dev server",
-      task: { kind: "command" },
+      roster: "detached dev server",
+      task: { kind: "command", awaited: false },
       status: "ready",
       receded: false,
       pill: "Completed",
     },
     {
-      roster: "dev server watchdog",
-      task: { kind: "monitor" },
+      roster: "detached watchdog monitor",
+      task: { kind: "monitor", awaited: false },
       status: "ready",
       receded: false,
       pill: "Completed",
+    },
+    {
+      roster: "active command",
+      task: { kind: "command" },
+      status: "waiting",
+      receded: true,
+      pill: "Waiting",
+    },
+    {
+      roster: "active monitor",
+      task: { kind: "monitor" },
+      status: "waiting",
+      receded: true,
+      pill: "Waiting",
     },
     {
       roster: "awaited command",
@@ -1808,6 +1825,157 @@ describe("groupSidebarThreadsByProject", () => {
       { projectKey: "zerocode", threads: ["a", "b"] },
       { projectKey: "fleet", threads: [] },
     ]);
+  });
+
+  it("places a Super Project thread into a managed child project folder when scoped to that child project", () => {
+    const alpha = ProjectId.make("alpha");
+    const beta = ProjectId.make("beta");
+    const betaRemote = ProjectId.make("beta-remote");
+    const superThread = {
+      id: "super-1",
+      environmentId: localEnvironmentId,
+      projectId: alpha,
+      managedProjectIds: [beta, betaRemote],
+    };
+    const betaOnlyGroups = [
+      {
+        projectKey: "beta",
+        memberProjectRefs: [
+          { environmentId: localEnvironmentId, projectId: beta },
+          { environmentId: localEnvironmentId, projectId: betaRemote },
+        ],
+      },
+    ];
+
+    const folders = groupSidebarThreadsByProject(betaOnlyGroups, [superThread], () => false);
+    expect(
+      folders.map((folder) => ({
+        projectKey: folder.group.projectKey,
+        threads: folder.threads.map((entry) => entry.id),
+      })),
+    ).toEqual([{ projectKey: "beta", threads: ["super-1"] }]);
+  });
+});
+
+describe("super project sidebar helpers", () => {
+  it("identifies active Super Projects and collects their primary + managed member keys", () => {
+    const alpha = ProjectId.make("alpha");
+    const beta = ProjectId.make("beta");
+    const gamma = ProjectId.make("gamma");
+    const superThread = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("super-1"),
+      projectId: alpha,
+      managedProjectIds: [beta],
+    });
+    const keptSuper = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("kept-1"),
+      projectId: gamma,
+      managedProjectIds: [],
+    });
+    const regularThread = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("regular-1"),
+      projectId: ProjectId.make("delta"),
+    });
+    const subagentThread = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("sub-1"),
+      projectId: ProjectId.make("epsilon"),
+      managedProjectIds: [ProjectId.make("zeta")],
+      lineage: {
+        rootThreadId: superThread.id,
+        parentThreadId: superThread.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const keptKeys = new Set([scopedThreadKey(scopeThreadRef(localEnvironmentId, keptSuper.id))]);
+
+    expect(isSuperProjectThread(superThread, keptKeys)).toBe(true);
+    expect(isSuperProjectThread(keptSuper, keptKeys)).toBe(true);
+    expect(isSuperProjectThread(regularThread, keptKeys)).toBe(false);
+    expect(isSuperProjectThread(subagentThread, keptKeys)).toBe(false);
+
+    expect([
+      ...collectActiveSuperProjectMemberKeys(
+        [superThread, keptSuper, regularThread, subagentThread],
+        keptKeys,
+      ),
+    ]).toEqual([
+      `${localEnvironmentId}:${alpha}`,
+      `${localEnvironmentId}:${beta}`,
+      `${localEnvironmentId}:${gamma}`,
+    ]);
+  });
+
+  it("resolves a member project's child chats newest first and excludes Super Projects, subagents, ephemeral, and archived threads", () => {
+    const alpha = ProjectId.make("alpha");
+    const beta = ProjectId.make("beta");
+    const superId = ThreadId.make("super-1");
+    const olderBeta = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("beta-older"),
+      projectId: beta,
+      updatedAt: "2026-03-01T10:00:00.000Z",
+    });
+    const newerBeta = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("beta-newer"),
+      projectId: beta,
+      updatedAt: "2026-03-02T10:00:00.000Z",
+    });
+    const archivedBeta = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("beta-archived"),
+      projectId: beta,
+      archivedAt: "2026-03-03T10:00:00.000Z",
+    });
+    const ephemeralBeta = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("beta-ephemeral"),
+      projectId: beta,
+      ephemeral: true,
+    });
+    const anotherSuperInBeta = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("beta-super"),
+      projectId: beta,
+      managedProjectIds: [alpha],
+    });
+    const subagentInBeta = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("beta-subagent"),
+      projectId: beta,
+      lineage: {
+        rootThreadId: newerBeta.id,
+        parentThreadId: newerBeta.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const superThread = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: superId,
+      projectId: beta,
+      managedProjectIds: [alpha],
+    });
+
+    const resolved = resolveSuperProjectChildThreads({
+      threads: [
+        olderBeta,
+        newerBeta,
+        archivedBeta,
+        ephemeralBeta,
+        anotherSuperInBeta,
+        subagentInBeta,
+        superThread,
+      ],
+      environmentId: localEnvironmentId,
+      memberProjectId: beta,
+      superThreadId: superId,
+    });
+
+    expect(resolved.map((thread) => thread.id)).toEqual([newerBeta.id, olderBeta.id]);
   });
 });
 

@@ -256,6 +256,76 @@ export function resolveAttachProjectToThread(input: {
   };
 }
 
+export function resolveAttachableSuperProjects<
+  TThread extends {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly managedProjectIds: ReadonlyArray<ProjectId>;
+    readonly lineage?: { readonly relationshipToParent?: string | null | undefined } | undefined;
+  },
+>(input: {
+  readonly sourceProjects: ReadonlyArray<SuperProjectCandidateProject>;
+  readonly superProjectThreads: ReadonlyArray<TThread>;
+  readonly scratchWorkspaceRootByEnv: ReadonlyMap<EnvironmentId, string | null>;
+  readonly canOperateEnv: (envId: EnvironmentId) => boolean;
+}): Array<{
+  readonly thread: TThread;
+  readonly plan: Extract<SuperProjectAttachPlan, { readonly kind: "attach" }>;
+}> {
+  const results: Array<{
+    readonly thread: TThread;
+    readonly plan: Extract<SuperProjectAttachPlan, { readonly kind: "attach" }>;
+  }> = [];
+  for (const thread of input.superProjectThreads) {
+    const plan = resolveAttachProjectToThread({
+      sourceProjects: input.sourceProjects,
+      thread: {
+        environmentId: thread.environmentId,
+        projectId: thread.projectId,
+        managedProjectIds: thread.managedProjectIds,
+        isSubagent: thread.lineage?.relationshipToParent === "subagent",
+      },
+      scratchWorkspaceRoot: input.scratchWorkspaceRootByEnv.get(thread.environmentId) ?? null,
+      canOperate: input.canOperateEnv(thread.environmentId),
+    });
+    if (plan.kind === "attach") {
+      results.push({ thread, plan });
+    }
+  }
+  return results;
+}
+
+export function resolveNewSuperProjectPeers<
+  TGroup extends {
+    readonly memberProjects: ReadonlyArray<SuperProjectCandidateProject>;
+  },
+>(input: {
+  readonly sourceProjects: ReadonlyArray<SuperProjectCandidateProject>;
+  readonly candidateGroups: ReadonlyArray<TGroup>;
+  readonly scratchWorkspaceRootByEnv: ReadonlyMap<EnvironmentId, string | null>;
+  readonly canOperateEnv: (envId: EnvironmentId) => boolean;
+}): Array<{
+  readonly group: TGroup;
+  readonly plan: Extract<SuperProjectMergePlan, { readonly kind: "merge" }>;
+}> {
+  const results: Array<{
+    readonly group: TGroup;
+    readonly plan: Extract<SuperProjectMergePlan, { readonly kind: "merge" }>;
+  }> = [];
+  for (const group of input.candidateGroups) {
+    const plan = resolveProjectMergePair({
+      sourceProjects: input.sourceProjects,
+      targetProjects: group.memberProjects,
+      scratchWorkspaceRootByEnv: input.scratchWorkspaceRootByEnv,
+      canOperateEnv: input.canOperateEnv,
+    });
+    if (plan.kind === "merge") {
+      results.push({ group, plan });
+    }
+  }
+  return results;
+}
+
 export function planSuperProjectRemoval(input: {
   readonly primaryProjectId: ProjectId;
   readonly managedProjectIds: ReadonlyArray<ProjectId>;

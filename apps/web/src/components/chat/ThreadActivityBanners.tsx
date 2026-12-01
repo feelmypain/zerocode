@@ -3,6 +3,7 @@ import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderSession,
+  ProviderDriverKind,
   ThreadId,
 } from "@zerocode/contracts";
 import type { EnvironmentThreadShell, ThreadStructure } from "@zerocode/client-runtime/state/shell";
@@ -97,13 +98,16 @@ export function goalNowItem(
   input: {
     readonly threadId: ThreadId;
     readonly goal: OrchestrationV2ProviderGoal;
+    readonly driver?: ProviderDriverKind | null;
     readonly isWorking: boolean;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
   },
   resolve: MessageResolver = m,
 ): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
-  const presentation = presentProviderGoal(input.goal, isWorking, resolve);
+  const presentation = presentProviderGoal(input.goal, isWorking, resolve, input.driver);
+  const showResume = presentation.canResume && !isWorking;
+  const showClear = presentation.canClear;
   return {
     id: `goal:${input.threadId}`,
     icon: <TargetIcon />,
@@ -125,28 +129,34 @@ export function goalNowItem(
     ),
     description: presentation.objective,
     // Clear stops goal work; Resume would stop unrelated work, so it waits.
-    actions: (
-      <>
-        {presentation.canResume && !isWorking ? (
-          <>
-            <InlineButton
-              onClick={() =>
-                void onSendCommand("/goal resume", resolve(msg("Failed to resume goal.")))
-              }
-            >
-              <T context="verb, resumes the goal">Resume</T>
-            </InlineButton>
-            <span aria-hidden>·</span>
-          </>
-        ) : null}
-        <InlineButton
-          tone="muted"
-          onClick={() => void onSendCommand("/goal clear", resolve(msg("Failed to clear goal.")))}
-        >
-          <T context="verb, clears the goal">Clear</T>
-        </InlineButton>
-      </>
-    ),
+    ...(showResume || showClear
+      ? {
+          actions: (
+            <>
+              {showResume ? (
+                <InlineButton
+                  onClick={() =>
+                    void onSendCommand("/goal resume", resolve(msg("Failed to resume goal.")))
+                  }
+                >
+                  <T context="verb, resumes the goal">Resume</T>
+                </InlineButton>
+              ) : null}
+              {showResume && showClear ? <span aria-hidden>·</span> : null}
+              {showClear ? (
+                <InlineButton
+                  tone="muted"
+                  onClick={() =>
+                    void onSendCommand("/goal clear", resolve(msg("Failed to clear goal.")))
+                  }
+                >
+                  <T context="verb, clears the goal">Clear</T>
+                </InlineButton>
+              ) : null}
+            </>
+          ),
+        }
+      : {}),
   };
 }
 

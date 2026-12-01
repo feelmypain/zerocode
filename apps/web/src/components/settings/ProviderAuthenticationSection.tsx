@@ -81,6 +81,10 @@ export function ProviderAuthenticationSection({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const antigravityReconnectOnly =
+    provider.driver === "antigravity" &&
+    provider.auth.type !== undefined &&
+    provider.auth.type !== "oauth-personal";
   const accountDescription = active
     ? auth?.phase === "starting"
       ? (auth.message ?? (usesCredentials ? gt("Connecting…") : gt("Starting sign-in…")))
@@ -321,7 +325,9 @@ export function ProviderAuthenticationSection({
                 }
               >
                 {signedIn
-                  ? gt("Change account")
+                  ? antigravityReconnectOnly
+                    ? gt("Reconnect")
+                    : gt("Change account")
                   : auth?.phase === "failed" || auth?.phase === "cancelled"
                     ? usesCredentials
                       ? gt("Retry connection")
