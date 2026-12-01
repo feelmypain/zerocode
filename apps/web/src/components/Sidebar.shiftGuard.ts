@@ -21,11 +21,16 @@ function editsText(event: KeyboardEvent) {
 }
 
 function readTops(list: HTMLElement) {
-  const tops = new Map<HTMLElement, number>();
+  const byElement = new Map<HTMLElement, number>();
+  const byKey = new Map<string, number>();
   for (const child of list.children) {
-    if (child instanceof HTMLElement) tops.set(child, child.offsetTop);
+    if (!(child instanceof HTMLElement)) continue;
+    const top = child.offsetTop;
+    byElement.set(child, top);
+    const key = child.getAttribute("data-thread-item");
+    if (key !== null) byKey.set(key, top);
   }
-  return tops;
+  return { byElement, byKey };
 }
 
 /**
@@ -111,9 +116,13 @@ export function createSidebarShiftGuard(list: HTMLElement) {
       const next = readTops(list);
       const now = performance.now();
       // A list filling from empty slid nothing under the pointer.
-      const ownMove = tops.size === 0 || now - lastInputAt < OWN_INPUT_WINDOW_MS;
-      for (const [row, top] of next) {
-        const previous = tops.get(row);
+      const ownMove = tops.byElement.size === 0 || now - lastInputAt < OWN_INPUT_WINDOW_MS;
+      for (const [row, top] of next.byElement) {
+        const key = row.getAttribute("data-thread-item");
+        // An in-place remount of the same thread (e.g. enabling drag after connect) leaves the
+        // row stationary; compare against its previous offsetTop by thread key.
+        const previous =
+          tops.byElement.get(row) ?? (key !== null ? tops.byKey.get(key) : undefined);
         if (previous === top) continue;
         // A nudge of under half a row, such as a header settling, still leaves the row the pointer
         // aimed at under it.

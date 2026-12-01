@@ -145,13 +145,39 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
             },
           ]),
       );
+      const replacedInPlacePrev = new Set<HTMLElement>();
+      const replacedInPlaceNext = new Set<HTMLElement>();
+      if (positions !== null) {
+        const nextByThreadKey = new Map<string, { node: HTMLElement; position: RowPosition }>();
+        for (const [node, position] of next) {
+          if (positions.has(node)) continue;
+          const key = node.getAttribute("data-thread-item");
+          if (key !== null) nextByThreadKey.set(key, { node, position });
+        }
+        for (const [node, position] of positions) {
+          if (next.has(node)) continue;
+          const key = node.getAttribute("data-thread-item");
+          if (key === null) continue;
+          const replacement = nextByThreadKey.get(key);
+          if (
+            replacement !== undefined &&
+            replacement.position.top === position.top &&
+            replacement.position.height === position.height
+          ) {
+            replacedInPlacePrev.add(node);
+            replacedInPlaceNext.add(replacement.node);
+          }
+        }
+      }
       let fadeCount = 0;
       if (positions !== null) {
         for (const [node, position] of positions) {
-          if (!next.has(node) && position.height > 0) fadeCount++;
+          if (!next.has(node) && !replacedInPlacePrev.has(node) && position.height > 0) fadeCount++;
         }
         for (const [node, position] of next) {
-          if (!positions.has(node) && position.height > 0) fadeCount++;
+          if (!positions.has(node) && !replacedInPlaceNext.has(node) && position.height > 0) {
+            fadeCount++;
+          }
         }
       }
       const shouldAnimate =
@@ -191,8 +217,12 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           movedDelta.set(node, previousTop + remainingOffset(node) - position.top + shift);
         }
         for (const [node, position] of positions!) {
-          if (next.has(node)) continue;
-          const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), (n) => next.has(n));
+          if (next.has(node) || replacedInPlacePrev.has(node)) continue;
+          const delta = ridingDelta(
+            oldOrder,
+            oldOrder.indexOf(node),
+            (n) => next.has(n) || replacedInPlacePrev.has(n),
+          );
           fadeOut(node, position, delta === undefined ? rowTravel(position.height) : -delta, shift);
         }
       }
@@ -207,11 +237,16 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       }
       if (shouldAnimate) {
         for (const [index, node] of nextOrder.entries()) {
+          if (replacedInPlaceNext.has(node)) continue;
           const position = next.get(node)!;
           const previousTop = positions!.get(node)?.top;
           if (previousTop === undefined) {
             if (position.height > 0) {
-              const delta = ridingDelta(nextOrder, index, (n) => positions!.has(n));
+              const delta = ridingDelta(
+                nextOrder,
+                index,
+                (n) => positions!.has(n) || replacedInPlaceNext.has(n),
+              );
               const travel = delta === undefined ? -rowTravel(position.height) : delta;
               const animation = node.animate(
                 [

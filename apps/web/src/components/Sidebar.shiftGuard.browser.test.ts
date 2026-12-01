@@ -174,6 +174,53 @@ describe("sidebar shift guard", () => {
     ).toBe(true);
   });
 
+  it("keeps a row clickable when its DOM element remounts in place with the same thread key", async () => {
+    await using screen = await render(null);
+    using list = mountList(screen.container, ["A", "B", "C"]);
+    using _clock = manualClock();
+
+    const rowB = list.button("B").closest("li")!;
+    rowB.setAttribute("data-thread-item", "env:thread-b");
+    list.guard.update();
+
+    const replacement = document.createElement("li");
+    replacement.style.height = "40px";
+    replacement.setAttribute("data-thread-item", "env:thread-b");
+    const button = document.createElement("button");
+    button.textContent = "B";
+    button.addEventListener("click", () => list.pressed.push("B-remounted"));
+    replacement.append(button);
+    rowB.replaceWith(replacement);
+    list.guard.update();
+
+    await userEvent.click(button);
+    expect(list.pressed).toEqual(["B-remounted"]);
+  });
+
+  it("still guards a remounted row that also slid to a new position", async () => {
+    await using screen = await render(null);
+    using list = mountList(screen.container, ["A", "B", "C"]);
+    using _clock = manualClock();
+
+    const rowB = list.button("B").closest("li")!;
+    rowB.setAttribute("data-thread-item", "env:thread-b");
+    list.guard.update();
+
+    list.remove("A");
+    const replacement = document.createElement("li");
+    replacement.style.height = "40px";
+    replacement.setAttribute("data-thread-item", "env:thread-b");
+    const button = document.createElement("button");
+    button.textContent = "B";
+    button.addEventListener("click", () => list.pressed.push("B-moved"));
+    replacement.append(button);
+    rowB.replaceWith(replacement);
+    list.guard.update();
+
+    await userEvent.click(button);
+    expect(list.pressed).toEqual([]);
+  });
+
   it("ends a dropped press the browser cancels", async () => {
     await using screen = await render(null);
     using list = mountList(screen.container, ["A", "B", "C"]);

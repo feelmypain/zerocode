@@ -32,4 +32,28 @@ describe("sidebar list motion", () => {
 
     expect(above.getBoundingClientRect().top).toBe(before);
   });
+
+  it("does not spawn exit clones or enter animations when a thread row remounts in place", async () => {
+    await using screen = await render(null);
+    const list = document.createElement("ul");
+    list.style.cssText = "position: relative; margin: 0; padding: 0; list-style: none";
+    const row = document.createElement("li");
+    row.style.height = "64px";
+    row.setAttribute("data-thread-item", "env:thread-1");
+    list.append(row);
+    screen.container.append(list);
+
+    const motion = createSidebarListMotion(list);
+    using _motion = { [Symbol.dispose]: () => motion.dispose() };
+    motion.update(false);
+
+    const replacement = document.createElement("li");
+    replacement.style.height = "64px";
+    replacement.setAttribute("data-thread-item", "env:thread-1");
+    row.replaceWith(replacement);
+    motion.update(true);
+
+    expect(list.children).toHaveLength(1);
+    expect(replacement.getAnimations()).toHaveLength(0);
+  });
 });
