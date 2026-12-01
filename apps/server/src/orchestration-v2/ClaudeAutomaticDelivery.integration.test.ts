@@ -1493,24 +1493,25 @@ const exitWhileIdle = (options: {
           }),
         );
         yield* Fiber.join(rostered);
-        if (awaited) {
+        {
           const records = yield* orchestrator.getThreadRecords(threadId, ["providerThreads"]);
           const providerThread = records.providerThreads[0]!;
           const runtime = yield* sessions.get(providerThread.providerSessionId!);
           if (Option.isNone(runtime) || runtime.value.awaitBackgroundTasks === undefined) {
             return yield* Effect.die("Claude runtime must accept background waits");
           }
-          const awaitedRoster = yield* watch(
+          const updatedRoster = yield* watch(
             (event) =>
               event.type === "provider-thread.updated" &&
-              event.payload.pendingBackgroundTasks?.some((task) => task.awaited === true) === true,
+              event.payload.pendingBackgroundTasks?.some((task) => task.awaited === awaited) ===
+                true,
           );
           yield* runtime.value.awaitBackgroundTasks({
             providerThread,
             taskIds: [taskId],
-            awaited: true,
+            awaited,
           });
-          yield* Fiber.join(awaitedRoster);
+          yield* Fiber.join(updatedRoster);
         }
         const settled = yield* watch(
           (event) => event.type === "run.updated" && event.payload.status === "completed",
@@ -1525,7 +1526,7 @@ const exitWhileIdle = (options: {
             task.taskId,
             task.awaited,
           ]),
-          [[taskId, awaited ? true : undefined]],
+          [[taskId, awaited]],
         );
 
         const recorded = yield* watch((event) => event.type === "run.background-work-cancelled");

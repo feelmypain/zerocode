@@ -10,6 +10,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -288,29 +289,31 @@ it.layer(layerTest)("probeAntigravityUsageLimits", (it) => {
     }),
   );
 
-  it.effect("skips spawning for non-OAuth auth methods even if a stale token file exists", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "ag-usage-apikey-" });
-      const acpDir = path.join(root, "antigravity-acp");
-      yield* fs.makeDirectory(acpDir, { recursive: true });
-      yield* fs.writeFileString(path.join(acpDir, "antigravity-oauth-token"), "oauth-token-data");
+  it.effect(
+    "skips spawning for non-personal auth methods including oauth-business even if a stale token file exists",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "ag-usage-apikey-" });
+        const acpDir = path.join(root, "antigravity-acp");
+        yield* fs.makeDirectory(acpDir, { recursive: true });
+        yield* fs.writeFileString(path.join(acpDir, "antigravity-oauth-token"), "oauth-token-data");
 
-      let resolved = 0;
-      for (const authMethod of ["gemini-api-key", "agent-platform"] as const) {
-        const limits = yield* probeAntigravityUsageLimits({
-          profileDirectory: root,
-          authMethod,
-          resolveExecutable: Effect.sync(() => {
-            resolved += 1;
-            return { executablePath: "agy" };
-          }),
-        });
-        expect(limits.unavailable).toEqual({ reason: "unsupported" });
-      }
-      expect(resolved).toBe(0);
-    }),
+        let resolved = 0;
+        for (const authMethod of ["oauth-business", "gemini-api-key", "agent-platform"] as const) {
+          const limits = yield* probeAntigravityUsageLimits({
+            profileDirectory: root,
+            authMethod,
+            resolveExecutable: Effect.sync(() => {
+              resolved += 1;
+              return { executablePath: "agy" };
+            }),
+          });
+          expect(limits.unavailable).toEqual({ reason: "unsupported" });
+        }
+        expect(resolved).toBe(0);
+      }),
   );
 
   it.effect("stages token and settings in a scoped temp home, scrubs env, and parses usage", () =>
@@ -402,7 +405,7 @@ it.layer(layerTest)("probeAntigravityUsageLimits", (it) => {
         "--output-format",
         "json",
         "--print-timeout",
-        "10s",
+        isWindows ? "60s" : "20s",
       ]);
       expect(observedStagedToken).toBe(tokenPayload);
       expect(observedStagedSettings).toBe(settingsPayload);
@@ -524,7 +527,7 @@ it.layer(layerTest)("probeAntigravityUsageLimits", (it) => {
       );
 
       yield* Deferred.await(hungStarted);
-      yield* TestClock.adjust("15 seconds");
+      yield* TestClock.adjust(isWindows ? "75 seconds" : "25 seconds");
       const timedOut = yield* Fiber.join(timedOutFiber);
       expect(timedOut.unavailable).toEqual({ reason: "probeFailed" });
       expect(timedOut.credentialFingerprint).toMatch(/^[a-f0-9]{64}$/);
@@ -563,5 +566,113 @@ it.layer(layerTest)("probeAntigravityUsageLimits", (it) => {
       expect(missingExec.unavailable).toEqual({ reason: "probeFailed" });
       expect(missingExec.credentialFingerprint).toBe(timedOut.credentialFingerprint);
     }),
+  );
+
+  it.effect(
+    "uses platform timeout budgets, custom timeouts, runtimeTemp dir, and catches cleanup errors and defects",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "ag-usage-win-resilience-" });
+        const runtimeTemp = path.join(root, "runtime-tmp");
+        const acpDir = path.join(root, "antigravity-acp");
+        yield* fs.makeDirectory(acpDir, { recursive: true });
+        yield* fs.writeFileString(path.join(acpDir, "antigravity-oauth-token"), "token-win");
+
+        const seenPrintTimeouts: string[] = [];
+        let observedTempParent = "";
+        const okSpawner = ChildProcessSpawner.make((command) =>
+          Effect.sync(() => {
+            if (command._tag === "StandardCommand") {
+              const args = command.args.map(String);
+              const idx = args.indexOf("--print-timeout");
+              if (idx !== -1 && args[idx + 1]) seenPrintTimeouts.push(args[idx + 1]!);
+              const home = command.options.env?.HOME;
+              const homePath = Redacted.isRedacted(home) ? Redacted.value(home) : (home ?? "");
+              observedTempParent = path.dirname(homePath);
+            }
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(55),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.encodeText(Stream.make(VERIFIED_USAGE_JSON)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }),
+        );
+
+        // Windows default uses 60s --print-timeout and creates tempHome inside tempDirectory.
+        const winLimits = yield* probeAntigravityUsageLimits({
+          profileDirectory: root,
+          tempDirectory: runtimeTemp,
+          authMethod: "oauth-personal",
+          resolveExecutable: Effect.succeed({ executablePath: "/opt/bin/agy" }),
+          baseEnv: { PATH: "/usr/bin" },
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, okSpawner),
+        );
+        expect(winLimits.unavailable).toBeUndefined();
+        expect(observedTempParent).toBe(runtimeTemp);
+
+        // Custom timeout overrides platform default and scales --print-timeout cleanly.
+        yield* probeAntigravityUsageLimits({
+          profileDirectory: root,
+          tempDirectory: runtimeTemp,
+          timeoutMs: 10_000,
+          authMethod: "oauth-personal",
+          resolveExecutable: Effect.succeed({ executablePath: "/opt/bin/agy" }),
+          baseEnv: { PATH: "/usr/bin" },
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, okSpawner),
+        );
+        expect(seenPrintTimeouts).toEqual(["60s", "8s"]);
+
+        // EBUSY (typed error or defect) during temp dir removal must not crash or fail the probe result.
+        for (const remove of [
+          () =>
+            Effect.fail(
+              PlatformError.systemError({
+                _tag: "Busy",
+                module: "FileSystem",
+                method: "remove",
+                description: "EBUSY: resource busy or locked",
+              }),
+            ),
+          () => Effect.die("EBUSY: resource busy or locked"),
+        ]) {
+          const busyRemoveFs = FileSystem.FileSystem.of({ ...fs, remove });
+          const afterBusyRemove = yield* probeAntigravityUsageLimits({
+            profileDirectory: root,
+            tempDirectory: runtimeTemp,
+            authMethod: "oauth-personal",
+            resolveExecutable: Effect.succeed({ executablePath: "/opt/bin/agy" }),
+            baseEnv: { PATH: "/usr/bin" },
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, busyRemoveFs),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, okSpawner),
+          );
+          expect(afterBusyRemove.unavailable).toBeUndefined();
+        }
+
+        // Unexpected defects inside the probe convert to probeFailed instead of crashing.
+        const defectLimits = yield* probeAntigravityUsageLimits({
+          profileDirectory: root,
+          tempDirectory: runtimeTemp,
+          authMethod: "oauth-personal",
+          resolveExecutable: Effect.die("unexpected launcher defect"),
+          baseEnv: { PATH: "/usr/bin" },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, okSpawner));
+        expect(defectLimits.unavailable).toEqual({ reason: "probeFailed" });
+        expect(defectLimits.credentialFingerprint).toMatch(/^[a-f0-9]{64}$/);
+      }),
   );
 });

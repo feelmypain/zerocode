@@ -9,12 +9,14 @@ import {
   antigravitySubagentOutput,
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
+  isAntigravityProvisionalSubagentTool,
   isAntigravityUserInputRequest,
   makeAntigravityUserInputResponse,
   normalizeAntigravitySessionUpdate,
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
   makeAntigravityReadRepair,
+  makeAntigravityUpdateStepsPlans,
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
@@ -891,5 +893,286 @@ describe("Antigravity served reads", () => {
       }).toolCall,
     );
     expect(foreignCall.data.rawInput).toEqual({ message: "Hello", toolSummary: "Send greeting" });
+  });
+
+  it("repairs Run client_view_file, statusless tool_call, and Windows case-insensitive paths", () => {
+    const reads = makeAntigravityReadRepair("win32");
+    const announced = reads.repair({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_win",
+        title: "Run client_view_file",
+        kind: "read",
+        rawInput: { AbsolutePath: "C:\\Repo\\App.ts" },
+      },
+    });
+    expect(announced.update).toMatchObject({ toolCallId: "call_win" });
+    expect(reads.attempted("c:/repo/app.ts", true)).toEqual({
+      sessionId: "session-1",
+      toolCallId: "call_win",
+    });
+    expect(flush(reads, "call_win")).toEqual({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_win",
+      status: "completed",
+    });
+  });
+});
+
+describe("Antigravity protocol audit regressions", () => {
+  it("supports reject_always fallback, allow_once warnings, distinct scope names, and valid UTF-16 warning truncation", () => {
+    const longWarning = `${"W".repeat(508)}🧪🚀 trailing`;
+    const request: EffectAcpSchema.RequestPermissionRequest = {
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call_perm", title: "Run command?", kind: "execute" },
+      options: [
+        {
+          optionId: "once",
+          name: "Allow once for git status",
+          kind: "allow_once",
+          _meta: { "agy.security.warning": { message: longWarning } },
+        },
+        {
+          optionId: "always",
+          name: "Allow always in /repo",
+          kind: "allow_always",
+        },
+        {
+          optionId: "deny",
+          name: "Deny permanently",
+          kind: "reject_always",
+        },
+      ],
+    };
+    const options = antigravityApprovalOptions(request);
+    expect(options).toEqual([
+      {
+        decision: "accept",
+        label: "Allow once for git status",
+        warning: `${"W".repeat(508)}...`,
+      },
+      {
+        decision: "acceptForSession",
+        label: "Allow always in /repo",
+      },
+      {
+        decision: "decline",
+        label: "Deny permanently",
+      },
+      { decision: "cancel", label: "Cancel" },
+    ]);
+  });
+
+  it("bounds tool titles without splitting UTF-16 surrogate pairs", () => {
+    const title = `${"T".repeat(7_999)}🚀tail`;
+    const normalized = normalizeAntigravityToolCall({
+      toolCallId: "call_surrogate",
+      title,
+      data: {},
+    });
+    expect(normalized.title).toBeDefined();
+    expect(normalized.title!.startsWith("[Earlier output truncated]\n\n")).toBe(true);
+    expect(normalized.title).not.toMatch(/[\uD800-\uDFFF]/u);
+  });
+
+  it.each(["Run update_steps", "Running update_steps", "Run update_steps?"])(
+    "turns %s into a session-scoped plan_update with a stable planId",
+    (title) => {
+      const plans = makeAntigravityUpdateStepsPlans();
+      const converted = plans({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "steps-1",
+          title,
+          kind: "other",
+          status: "in_progress",
+          rawInput: {
+            steps: [
+              { title: "Inspect", status: "done" },
+              { title: "Optional", status: "skipped" },
+              { title: "Verify", status: "in_progress" },
+            ],
+          },
+        },
+      });
+      expect(converted?.update).toEqual({
+        sessionUpdate: "plan_update",
+        plan: {
+          type: "items",
+          planId: "antigravity-steps",
+          entries: [
+            { content: "Inspect", priority: "medium", status: "completed" },
+            { content: "Optional", priority: "medium", status: "cancelled" },
+            { content: "Verify", priority: "medium", status: "in_progress" },
+          ],
+        },
+      });
+      expect(
+        plans({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "steps-1",
+            status: "completed",
+          },
+        }),
+      ).toBeUndefined();
+    },
+  );
+
+  it("emits one combined patch for multi_replace_file_content and preserves it across unpatched updates", () => {
+    const path = "/workspace/multi.ts";
+    const preEdit = ["line 1", "const a = 1;", "line 3", "line 4", "const b = 2;", "line 6"].join(
+      "\n",
+    );
+    const chunks = [
+      {
+        TargetContent: "const a = 1;",
+        ReplacementContent: "const a = 10;",
+        StartLine: 1,
+        EndLine: 3,
+      },
+      {
+        TargetContent: "const b = 2;",
+        ReplacementContent: "const b = 20;",
+        StartLine: 4,
+        EndLine: 6,
+      },
+    ];
+    const initial = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "edit-multi",
+          title: "Run multi_replace_file_content?",
+          kind: "edit",
+          status: "pending",
+          rawInput: { TargetFile: path, ReplacementChunks: chunks },
+          content: [
+            { type: "diff", path, oldText: "const a = 1;", newText: "const a = 10;" },
+            { type: "diff", path, oldText: "const b = 2;", newText: "const b = 20;" },
+          ],
+        },
+      }).toolCall,
+      () => preEdit,
+    );
+    expect(Array.isArray(initial.data.content)).toBe(true);
+    expect(initial.data.content).toHaveLength(1);
+    const expectedPatch = [
+      `--- ${path}`,
+      `+++ ${path}`,
+      "@@ -2,1 +2,1 @@",
+      "-const a = 1;",
+      "+const a = 10;",
+      "@@ -5,1 +5,1 @@",
+      "-const b = 2;",
+      "+const b = 20;",
+      "",
+    ].join("\n");
+    expect(acpToolCallDiffPatch(initial.data.content)).toBe(expectedPatch);
+
+    // Resending unpatched diff entries on in_progress/completed must keep the placed patch.
+    const resent = parseToolUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "edit-multi",
+        kind: "edit",
+        status: "completed",
+        content: [
+          { type: "diff", path, oldText: "const a = 1;", newText: "const a = 10;" },
+          { type: "diff", path, oldText: "const b = 2;", newText: "const b = 20;" },
+        ],
+      },
+    }).toolCall;
+    const completed = normalizeAntigravityToolCall(mergeToolCallState(initial, resent));
+    expect(acpToolCallDiffPatch(completed.data.content)).toBe(expectedPatch);
+  });
+
+  it("strips leading Created At / Completed At headers from main-thread command outputs", () => {
+    const wrapped =
+      "Created At: 2026-04-12T10:00:00Z\nCompleted At: 2026-04-12T10:00:01Z\nCommand exited with code 0.\n\nCommand output:\nhello\n";
+    const toolCall = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "cmd-ts",
+          kind: "execute",
+          status: "completed",
+          rawInput: { CommandLine: "echo hello" },
+          rawOutput: { combinedOutput: wrapped, output: wrapped, exit_code: 0 },
+          content: [{ type: "content", content: { type: "text", text: wrapped } }],
+        },
+      }).toolCall,
+    );
+    expect(toolCall.data).toMatchObject({
+      item: { aggregatedOutput: "Command exited with code 0.\n\nCommand output:\nhello\n" },
+      rawOutput: {
+        combinedOutput: "Command exited with code 0.\n\nCommand output:\nhello\n",
+        output: "Command exited with code 0.\n\nCommand output:\nhello\n",
+      },
+      content: [{ content: { text: "Command exited with code 0.\n\nCommand output:\nhello\n" } }],
+    });
+  });
+
+  it("handles Run start_subagent, provisional swarm calls, and swarm title updates", () => {
+    expect(
+      classifyAntigravitySubagentToolCall({
+        toolCallId: "s0",
+        kind: "other",
+        title: "Run start_subagent",
+        data: {},
+      }),
+    ).toBe("subagent");
+
+    const initialSwarm = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "swarm-1",
+          kind: "other",
+          title: "Run swarm",
+          status: "in_progress",
+        },
+      }).toolCall,
+    );
+    expect(isAntigravityProvisionalSubagentTool(initialSwarm)).toBe(true);
+
+    const updatedModelSwarm = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        initialSwarm,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "swarm-1",
+            rawInput: { action: "model", name: "worker-a", model: "gemini-3-pro" },
+          },
+        }).toolCall,
+      ),
+    );
+    expect(isAntigravityProvisionalSubagentTool(updatedModelSwarm)).toBe(false);
+    expect(updatedModelSwarm.title).toBe("Switch @worker-a model to gemini-3-pro");
+
+    const updatedAddSwarm = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        initialSwarm,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "swarm-1",
+            rawInput: { action: "add", name: "worker", tasks: ["t1", "t2"] },
+          },
+        }).toolCall,
+      ),
+    );
+    expect(updatedAddSwarm.title).toBe("Add 2 swarm workers (@worker-1..2)");
+    expect(classifyAntigravitySubagentToolCall(updatedAddSwarm)).toBe("subagent");
   });
 });

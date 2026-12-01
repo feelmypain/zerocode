@@ -72,6 +72,7 @@ const thread = (
   overrides: {
     readonly archivedAt?: DateTime.Utc;
     readonly deletedAt?: DateTime.Utc;
+    readonly ephemeral?: boolean;
     readonly subagentOf?: ThreadId;
     readonly sideChatOf?: ThreadId;
     readonly title?: string;
@@ -79,7 +80,7 @@ const thread = (
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
   } = {},
-): OrchestrationV2DomainEvent => ({
+): Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }> => ({
   id: EventId.make(`created:${threadId}`),
   type: "thread.created",
   threadId,
@@ -91,6 +92,7 @@ const thread = (
     id: threadId,
     projectId,
     title: overrides.title ?? threadId,
+    ...(overrides.ephemeral !== undefined ? { ephemeral: overrides.ephemeral } : {}),
     providerInstanceId,
     modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
     runtimeMode: "full-access",
@@ -1541,7 +1543,9 @@ it.effect("searches on the reader worker while the writer is busy", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-thread-search-" });
+    const directory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "zerocode-thread-search-",
+    });
     const layerFile = Layer.mergeAll(
       ThreadSearch.layer,
       ProjectionStore.layer,
@@ -1584,4 +1588,102 @@ it.effect("searches on the reader worker while the writer is busy", () =>
       );
     }).pipe(Effect.provide(layerFile));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([true, false])(
+  "ThreadSearch excludes ephemeral threads from message, title, and older-settled search until kept (indexed: %s)",
+  (indexed) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:ephemeral-search");
+      const ephemeralThread = ThreadId.make("thread:ephemeral-hidden");
+      const ephemeralSettled = ThreadId.make("thread:ephemeral-settled");
+      const normalThread = ThreadId.make("thread:normal-visible");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(ephemeralThread, project, {
+            title: "Secret quartz notes",
+            ephemeral: true,
+          }),
+          thread(ephemeralSettled, project, {
+            title: "Older quartz notes",
+            ephemeral: true,
+            settledAt: at(1),
+          }),
+          thread(normalThread, project, {
+            title: "Regular quartz notes",
+            settledAt: at(1),
+          }),
+          message(ephemeralThread, "ephemeral-msg", "user", "unique obsidian secret text", {
+            minute: 2,
+          }),
+          message(ephemeralSettled, "ephemeral-settled-msg", "user", "unique obsidian older text", {
+            minute: 2,
+          }),
+          message(normalThread, "normal-msg", "user", "unique obsidian normal text", { minute: 2 }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      if (!indexed) {
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_update`;
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_delete`;
+        yield* sql`DROP TABLE orchestration_v2_message_search`;
+      }
+
+      assert.deepEqual(
+        (yield* search.search({ query: "obsidian" })).matches.map((match) => match.threadId),
+        [normalThread],
+      );
+      assert.deepEqual(
+        (yield* search.searchThreads({ query: "quartz", projectId: project })).matches.map(
+          (match) => match.threadId,
+        ),
+        [normalThread],
+      );
+      assert.deepEqual(
+        (yield* search.searchThreads({ query: "obsidian", projectId: project })).matches.map(
+          (match) => match.threadId,
+        ),
+        [normalThread],
+      );
+      assert.deepEqual(
+        yield* search.searchOlderSettled({
+          query: "quartz",
+          before: DateTime.formatIso(at(10)),
+          messageThreadIds: [ephemeralSettled, normalThread],
+        }),
+        [normalThread],
+      );
+
+      const kept = thread(ephemeralThread, project, {
+        title: "Secret quartz notes",
+        ephemeral: false,
+      });
+      yield* projections.apply({
+        ...kept,
+        id: EventId.make("metadata:keep-ephemeral"),
+        type: "thread.metadata-updated",
+        occurredAt: at(3),
+      });
+
+      assert.deepEqual(
+        new Set(
+          (yield* search.search({ query: "obsidian" })).matches.map((match) => match.threadId),
+        ),
+        new Set([normalThread, ephemeralThread]),
+      );
+      assert.deepEqual(
+        new Set(
+          (yield* search.searchThreads({ query: "quartz", projectId: project })).matches.map(
+            (match) => match.threadId,
+          ),
+        ),
+        new Set([normalThread, ephemeralThread]),
+      );
+    }).pipe(Effect.provide(layerTest)),
 );

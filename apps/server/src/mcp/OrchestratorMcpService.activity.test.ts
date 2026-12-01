@@ -291,8 +291,12 @@ it("readThread preserves caller access errors and prefers activity-run status ov
     Object.assign(projection, {
       runs: [makeRun({ id: activeRunId, ordinal: 1, status: "completed" })],
     });
-    // An unawaited command (a dev server) does not hold the thread once its turn ends.
-    pendingBackgroundTasks = [{ taskId: "dev-server", kind: "command" }];
+    // An active background command holds the thread until it ends or is explicitly detached.
+    pendingBackgroundTasks = [{ taskId: "build", kind: "command" }];
+    const activeCommand = yield* service.readThread(makeScope(), { threadId: parentThreadId });
+    expect(activeCommand.thread.status).toBe("waiting");
+
+    pendingBackgroundTasks = [{ taskId: "dev-server", kind: "command", awaited: false }];
     const released = yield* service.readThread(makeScope(), { threadId: parentThreadId });
     expect(released.thread.status).toBe("completed");
 

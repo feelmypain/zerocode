@@ -355,24 +355,58 @@ describe("orchestration V2 wire projection", () => {
     expect(projected).not.toHaveProperty("diffStr");
     expect(projected).not.toHaveProperty("oldStr");
     expect(projected).not.toHaveProperty("newStr");
-    expect(projected).toMatchObject({ fileName: "src/main.ts", additions: 3, deletions: 1 });
+    expect(projected).toMatchObject({
+      fileName: "src/main.ts",
+      additions: 3,
+      deletions: 1,
+      diffAvailable: true,
+    });
+    expect(projectTurnItemForWire(projected)).toEqual(projected);
     expect(item.diffStr).toBe("+new code");
-    expect(projectTurnItemForDetail(item)).toMatchObject({ diffStr: "+new code" });
+    expect(projectTurnItemForDetail(item)).toMatchObject({
+      diffStr: "+new code",
+      diffAvailable: true,
+    });
     expect(projectTurnItemForDetail(item)).not.toHaveProperty("oldStr");
     expect(projectTurnItemForDetail(item)).not.toHaveProperty("newStr");
     const { diffStr: _diff, ...contentOnly } = item;
     expect(projectTurnItemForDetail(contentOnly)).toMatchObject({
       oldStr: "old code",
       newStr: "new code",
+      diffAvailable: true,
     });
     expect(projectTurnItemForWire(contentOnly)).not.toHaveProperty("newStr");
+    expect(projectTurnItemForWire(contentOnly)).toMatchObject({ diffAvailable: true });
+    const { oldStr: _old, newStr: _new, ...noDiff } = contentOnly;
+    const projectedNoDiff = projectTurnItemForWire(noDiff);
+    expect(projectedNoDiff).toMatchObject({ diffAvailable: false });
+    expect(projectTurnItemForWire(projectedNoDiff)).toEqual(projectedNoDiff);
+    expect(
+      decodeTurnItem(decodeTurnItemJson(encodeTurnItemJson(decodeTurnItem(projectedNoDiff)))),
+    ).toMatchObject({ diffAvailable: false });
+    expect(
+      projectTurnItemForWire({
+        ...noDiff,
+        diffStr: "",
+        changes: [{ operation: "add", path: "src/empty.ts" }],
+      }),
+    ).toMatchObject({ diffAvailable: true });
     const failed = projectTurnItemForWire({
       ...item,
       status: "failed",
       diffStr: "String to replace not found",
     });
-    expect(failed).toMatchObject({ diffStr: "String to replace not found" });
+    expect(failed).toMatchObject({ diffStr: "String to replace not found", diffAvailable: true });
     expect(failed).not.toHaveProperty("newStr");
+    const failedWithoutSnippet = projectTurnItemForWire({
+      ...noDiff,
+      status: "failed",
+      diffStr: "String to replace not found",
+    });
+    expect(failedWithoutSnippet).toMatchObject({
+      diffStr: "String to replace not found",
+      diffAvailable: false,
+    });
   });
 
   it("retains only result identities and failure metadata in live tool events", () => {

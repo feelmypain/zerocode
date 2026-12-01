@@ -201,7 +201,21 @@ export function upsertProviderWorkspaceSnapshot(
   };
 }
 
-const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean => {
+const isAntigravityAuthTypeChanged = (
+  previousProvider: ServerProvider | undefined,
+  nextProvider: ServerProvider,
+): boolean =>
+  previousProvider !== undefined &&
+  nextProvider.driver === ProviderDriverKind.make("antigravity") &&
+  previousProvider.driver === ProviderDriverKind.make("antigravity") &&
+  previousProvider.auth.type !== undefined &&
+  nextProvider.auth.type !== undefined &&
+  previousProvider.auth.type !== nextProvider.auth.type;
+
+const shouldRetainMissingProviderModels = (
+  provider: ServerProvider,
+  previousProvider?: ServerProvider,
+): boolean => {
   if (provider.driver === ProviderDriverKind.make("pi")) {
     // Pi auth becomes known only after inventory discovery: empty means unauthenticated; failed/interactive discovery preserves unknown auth and cached models.
     return !(
@@ -249,6 +263,10 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
     return false;
   }
 
+  if (isAntigravityAuthTypeChanged(previousProvider, provider)) {
+    return false;
+  }
+
   // Antigravity's local health check does not authenticate or discover models.
   const isPendingAntigravityAuthentication =
     isAntigravity && provider.status === "warning" && provider.auth.status === "unknown";
@@ -269,8 +287,12 @@ const mergeProviderModels = (
   provider: ServerProvider,
   previousModels: ReadonlyArray<ServerProvider["models"][number]>,
   nextModels: ReadonlyArray<ServerProvider["models"][number]>,
+  previousProvider?: ServerProvider,
 ): ReadonlyArray<ServerProvider["models"][number]> => {
-  const shouldRetainMissingModels = shouldRetainMissingProviderModels(provider);
+  if (isAntigravityAuthTypeChanged(previousProvider, provider)) {
+    return nextModels;
+  }
+  const shouldRetainMissingModels = shouldRetainMissingProviderModels(provider, previousProvider);
   const updateRequiredSlugs = new Set(provider.updateRequiredModels?.map((model) => model.slug));
   const unavailableSubProviders = new Set(
     provider.subProviders?.flatMap((subProvider) =>
@@ -370,7 +392,12 @@ export const mergeProviderSnapshot = (
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
+  const models = mergeProviderModels(
+    nextProvider,
+    previousProvider.models,
+    nextProvider.models,
+    previousProvider,
+  );
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
     ? previousProvider.workspaceSnapshots

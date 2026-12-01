@@ -959,6 +959,23 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         const response = yield* http
           .execute(HttpClientRequest.get(asset.url))
           .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+        const rawContentLength = response.headers["content-length"];
+        const parsedContentLength =
+          typeof rawContentLength === "string" && /^\d+$/u.test(rawContentLength.trim())
+            ? Number(rawContentLength.trim())
+            : Number.NaN;
+        const totalBytes =
+          Number.isSafeInteger(parsedContentLength) &&
+          parsedContentLength > 0 &&
+          parsedContentLength <= MAX_DOWNLOAD_BYTES
+            ? parsedContentLength
+            : null;
+        if (totalBytes !== null) {
+          yield* SubscriptionRef.update(state, (current) => ({
+            ...current,
+            totalBytes,
+          }));
+        }
         yield* response.stream.pipe(
           Stream.tap((chunk) =>
             Effect.gen(function* () {
@@ -1004,7 +1021,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       yield* report("extracting", "Extracting the verified runtime.");
       const executablePath = path.join(pairDirectory, asset.executable.name);
       if (asset.format === "executable") {
-        yield* fs.copyFile(archivePath, executablePath);
+        yield* fs.rename(archivePath, executablePath).pipe(retryWhileWindowsHoldsHandles);
       } else {
         const tar = cliArchiveTarCommand(platform, environment);
         const list = yield* spawner.string(ChildProcess.make(tar, ["-tzf", archivePath]));
@@ -1046,8 +1063,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               "Could not extract the Antigravity executable.",
             );
         }).pipe(Effect.scoped);
+        yield* fs.remove(archivePath);
       }
-      yield* fs.remove(archivePath);
       if (platform !== "win32") yield* fs.chmod(executablePath, 0o755);
       yield* report("verifying", "Checking the downloaded runtime.");
       yield* validate(

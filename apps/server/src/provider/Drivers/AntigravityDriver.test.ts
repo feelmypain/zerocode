@@ -366,9 +366,13 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           "initialize",
           "auth/login",
           "session/new",
+          "session/set_config_option",
+          "session/set_config_option",
           "initialize",
           "auth/login",
           "session/new",
+          "session/set_config_option",
+          "session/set_config_option",
         ]);
         expect(
           requests
@@ -1253,5 +1257,489 @@ it.layer(usageLayerTest)("AntigravityDriver usage limits", (it) => {
         ).toBeCloseTo(25, 6);
       }
     }),
+  );
+
+  it.effect(
+    "tracks usage probe with authFlow.withProcess, uses runtimeTemp, and skips oauth-business",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+
+        // 1. oauth-business must never probe antigravity-oauth-token even if a stale file exists.
+        const businessId = ProviderInstanceId.make("antigravity-usage-business");
+        const businessDirs = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          businessId,
+        );
+        yield* fs.makeDirectory(path.join(businessDirs.profile, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(businessDirs.profile, "antigravity-acp", "antigravity-oauth-token"),
+          "stale-personal-token",
+        );
+        const businessSpawns = yield* Ref.make(0);
+        const businessInstance = yield* AntigravityDriver.create({
+          instanceId: businessId,
+          displayName: "Antigravity Enterprise",
+          enabled: true,
+          config: {
+            ...AntigravityDriver.defaultConfig(),
+            authMethod: "oauth-business",
+            gcpProject: "my-project",
+            gcpLocation: "us-central1",
+          },
+          environment: [],
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+              managedDirectory: config.stateDir,
+              resolve: () =>
+                Effect.succeed({
+                  executablePath: "/mock/agy",
+                  source: "managed" as const,
+                  version: "1.5.20",
+                  managedVersionDirectory: config.stateDir,
+                }),
+              acquire: () =>
+                Effect.succeed({
+                  executablePath: "/mock/agy",
+                  source: "managed" as const,
+                  version: "1.5.20",
+                  managedVersionDirectory: config.stateDir,
+                }),
+            }),
+          ),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() =>
+              Ref.update(businessSpawns, (count) => count + 1).pipe(
+                Effect.andThen(Effect.die("oauth-business must not spawn usage probe")),
+              ),
+            ),
+          ),
+        );
+        const businessSnap = yield* businessInstance.snapshot.refresh;
+        expect(businessSnap.auth.type).toBe("oauth-business");
+        expect(businessSnap.usageLimits).toBeUndefined();
+        expect(yield* Ref.get(businessSpawns)).toBe(0);
+
+        // 2. Active usage probe uses runtimeTemp and its scope is closed when logout runs.
+        const personalId = ProviderInstanceId.make("antigravity-usage-logout-cancel");
+        const personalDirs = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          personalId,
+        );
+        yield* fs.makeDirectory(path.join(personalDirs.profile, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(personalDirs.profile, "antigravity-acp", "antigravity-oauth-token"),
+          "personal-token",
+        );
+        const probeEntered = yield* Deferred.make<void>();
+        const leaseReleased = yield* Deferred.make<void>();
+        let probeTempParent = "";
+        let spawnCalls = 0;
+        const personalInstance = yield* AntigravityDriver.create({
+          instanceId: personalId,
+          displayName: "Antigravity Personal",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+              managedDirectory: config.stateDir,
+              compatibility: () => Effect.undefined,
+              resolve: () =>
+                Effect.succeed({
+                  executablePath: "/mock/agy",
+                  source: "managed" as const,
+                  version: "1.5.20",
+                  managedVersionDirectory: config.stateDir,
+                }),
+              acquire: () =>
+                Effect.gen(function* () {
+                  if (spawnCalls > 0) {
+                    return yield* new AntigravityInstallation.AntigravityInstallationError({
+                      operation: "resolve",
+                      detail: "logout fixture stopped after cancelling usage probe",
+                    });
+                  }
+                  yield* Effect.addFinalizer(() =>
+                    Deferred.succeed(leaseReleased, undefined).pipe(Effect.asVoid),
+                  );
+                  return {
+                    executablePath: "/mock/agy",
+                    source: "managed" as const,
+                    version: "1.5.20",
+                    managedVersionDirectory: config.stateDir,
+                  };
+                }),
+            }),
+          ),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                spawnCalls += 1;
+                if (command._tag === "StandardCommand") {
+                  const home = command.options.env?.HOME;
+                  const homePath = Redacted.isRedacted(home) ? Redacted.value(home) : (home ?? "");
+                  probeTempParent = path.dirname(homePath);
+                }
+                yield* Deferred.succeed(probeEntered, undefined).pipe(Effect.ignore);
+                return ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(205),
+                  exitCode: Effect.never,
+                  isRunning: Effect.succeed(true),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.empty,
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                });
+              }),
+            ),
+          ),
+        );
+
+        yield* Deferred.await(probeEntered);
+        expect(probeTempParent).toBe(personalDirs.runtimeTemp);
+        // Logout stops owned processes, releasing the in-flight usage probe lease immediately.
+        yield* personalInstance.auth!.logout(Effect.void).pipe(Effect.exit);
+        yield* Deferred.await(leaseReleased);
+      }),
+  );
+});
+
+it.layer(layerTest)("AntigravityDriver cross-platform regressions", (it) => {
+  it.effect(
+    "routes Windows .cmd codeLogin via resolveSpawnCommand, checks CLI compatibility, and maps stderr",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+
+        // 1. Incompatible managed CLI version is refused before spawning --login.
+        const oldId = ProviderInstanceId.make("antigravity-codelogin-old-version");
+        const oldSpawnCount = yield* Ref.make(0);
+        const oldInstance = yield* AntigravityDriver.create({
+          instanceId: oldId,
+          displayName: "Old CLI",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+              managedDirectory: config.stateDir,
+              compatibility: (version) =>
+                Effect.succeed(
+                  resolveProviderCompatibility(
+                    ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+                    ProviderDriverKind.make("antigravity"),
+                    version,
+                  ),
+                ),
+              resolve: () => Effect.die("unused"),
+              acquire: () =>
+                Effect.succeed({
+                  executablePath: "C:\\tools\\agy.cmd",
+                  source: "managed" as const,
+                  version: "1.4.5",
+                  managedVersionDirectory: config.stateDir,
+                }),
+            }),
+          ),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                if (command._tag === "StandardCommand" && command.args.includes("--login")) {
+                  yield* Ref.update(oldSpawnCount, (c) => c + 1);
+                }
+                return yield* Effect.die("should not spawn");
+              }),
+            ),
+          ),
+        );
+        const oldFailed = yield* oldInstance.auth!.subscribe("owner-1").pipe(
+          Stream.filter((state) => state.phase === "failed"),
+          Stream.take(1),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* oldInstance.auth!.start("owner-1");
+        const oldState = yield* Fiber.join(oldFailed);
+        expect(oldState._tag).toBe("Some");
+        if (oldState._tag === "Some") {
+          expect(oldState.value.message).toContain("Antigravity 1.4.5 does not work");
+        }
+        expect(yield* Ref.get(oldSpawnCount)).toBe(0);
+
+        // 2. Windows .cmd launcher gets shell dispatch via resolveSpawnCommand and maps stderr.
+        const winId = ProviderInstanceId.make("antigravity-codelogin-win-cmd");
+        let observedLoginShell: boolean | string | undefined;
+        let observedLoginCommand = "";
+        let observedLoginArgs: ReadonlyArray<string> = [];
+        const baseSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const winSpawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (
+              command._tag === "StandardCommand" &&
+              (command.command.includes("--login") || command.args.includes("--login"))
+            ) {
+              observedLoginShell = command.options.shell;
+              observedLoginCommand = command.command;
+              observedLoginArgs = command.args.map(String);
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(301),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(2)),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.empty,
+                stderr: Stream.encodeText(
+                  Stream.make("error: unrecognized arguments: --login secret-token-123\n"),
+                ),
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              });
+            }
+            return yield* baseSpawner.spawn(command);
+          }),
+        );
+        const winInstance = yield* AntigravityDriver.create({
+          instanceId: winId,
+          displayName: "Windows CMD",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+              managedDirectory: config.stateDir,
+              compatibility: () => Effect.undefined,
+              resolve: () => Effect.die("unused"),
+              acquire: () =>
+                Effect.succeed({
+                  executablePath: "C:\\tools\\agy.cmd",
+                  source: "override" as const,
+                  version: null,
+                  managedVersionDirectory: null,
+                }),
+            }),
+          ),
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, winSpawner),
+        );
+        const winFailed = yield* winInstance.auth!.subscribe("owner-win").pipe(
+          Stream.filter((state) => state.phase === "failed"),
+          Stream.take(1),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* winInstance.auth!.start("owner-win");
+        const winState = yield* Fiber.join(winFailed);
+        expect(observedLoginShell).toBe(true);
+        expect(observedLoginCommand).toContain("agy.cmd");
+        expect(observedLoginCommand).toContain("--login");
+        expect(observedLoginArgs).toEqual([]);
+        expect(winState._tag).toBe("Some");
+        if (winState._tag === "Some") {
+          expect(winState.value.message).toContain("does not support Google code sign-in");
+          expect(winState.value.message).not.toContain("secret-token-123");
+        }
+
+        // 3. Rehydrates persisted supportsNativeGoals from zerocode-runtime-modes.json across restarts
+        //    and ignores it when authMethod changes.
+        const persistId = ProviderInstanceId.make("antigravity-persist-goals");
+        const persistDirs = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          persistId,
+        );
+        yield* fs.makeDirectory(persistDirs.profile, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(persistDirs.profile, "zerocode-runtime-modes.json"),
+          JSON.stringify({
+            authMethod: "oauth-personal",
+            modes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
+            supportsNativeGoals: true,
+          }),
+        );
+        const mockInstall = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+          managedDirectory: config.stateDir,
+          resolve: () =>
+            Effect.succeed({
+              executablePath: "/mock/agy",
+              source: "managed" as const,
+              version: "1.5.20",
+              managedVersionDirectory: config.stateDir,
+            }),
+          acquire: () => Effect.die("unused"),
+        });
+        const rehydrated = yield* AntigravityDriver.create({
+          instanceId: persistId,
+          displayName: "Persisted Goals",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(Effect.provide(mockInstall));
+        expect(
+          (yield* rehydrated.orchestrationAdapter.getCapabilities()).turns.supportsNativeGoals,
+        ).toBe(true);
+
+        const switchedAuth = yield* AntigravityDriver.create({
+          instanceId: persistId,
+          displayName: "Switched Auth",
+          enabled: true,
+          config: {
+            ...AntigravityDriver.defaultConfig(),
+            authMethod: "gemini-api-key",
+            apiKey: "test-key",
+          },
+          environment: [],
+        }).pipe(Effect.provide(mockInstall));
+        expect(
+          (yield* switchedAuth.orchestrationAdapter.getCapabilities()).turns.supportsNativeGoals,
+        ).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "probes all catalog models even when initial model lacks thought_level and persists thinkingLevels",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const nodePath = yield* HostProcess.ExecutablePath;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-ag-catalog-probe-" });
+        const instanceId = ProviderInstanceId.make(path.basename(root));
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          instanceId,
+        );
+
+        // Minimal cross-platform ACP agent whose initial model has NO thought_level, while a
+        // second model advertises thought_level, and whose model option uses category: "model".
+        const agentScript = path.join(root, "catalog-agent.mjs");
+        yield* fs.writeFileString(
+          agentScript,
+          [
+            'import readline from "node:readline";',
+            "let currentModel = 'fixed-model';",
+            "const configOptions = () => [",
+            "  { id: 'selected_model', name: 'Model', category: 'model', type: 'select', currentValue: currentModel, options: [",
+            "    { value: 'fixed-model', name: 'Fixed Model' },",
+            "    { value: 'thinking-model', name: 'Thinking Model' },",
+            "  ] },",
+            "  ...(currentModel === 'thinking-model' ? [{ id: 'thought_level', name: 'Thinking Level', category: 'thought_level', type: 'select', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }] }] : []),",
+            "];",
+            "const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n');",
+            "const rl = readline.createInterface({ input: process.stdin });",
+            "rl.on('line', (line) => {",
+            "  const req = JSON.parse(line);",
+            "  if (req.method === 'initialize') {",
+            "    send({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1, agentInfo: { name: 'antigravity-acp', version: '1.5.20' }, authMethods: [{ id: 'oauth-personal', name: 'Google' }] } });",
+            "  } else if (req.method === 'authenticate' || req.method === 'auth/login') {",
+            "    send({ jsonrpc: '2.0', id: req.id, result: {} });",
+            "  } else if (req.method === 'session/new') {",
+            "    send({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-1', configOptions: configOptions() } });",
+            "    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-1', update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'goal', description: 'Run goal' }] } } });",
+            "  } else if (req.method === 'session/set_config_option') {",
+            "    if (req.params?.configId === 'selected_model' || req.params?.configId === 'model') currentModel = req.params.value;",
+            "    send({ jsonrpc: '2.0', id: req.id, result: { configOptions: configOptions() } });",
+            "    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-1', update: { sessionUpdate: 'config_option_update', configOptions: configOptions() } } });",
+            "  }",
+            "});",
+          ].join("\n"),
+        );
+
+        const launcherPath = windowsHost ? path.join(root, "agy.cmd") : path.join(root, "agy");
+        if (windowsHost) {
+          yield* fs.writeFileString(
+            launcherPath,
+            `@echo off\r\n"${nodePath}" "${agentScript}" %*\r\n`,
+          );
+        } else {
+          yield* fs.writeFileString(
+            launcherPath,
+            `#!/bin/sh\nexec "${nodePath}" "${agentScript}" "$@"\n`,
+          );
+          yield* fs.chmod(launcherPath, 0o755);
+        }
+
+        const mockInstall = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+          managedDirectory: config.stateDir,
+          compatibility: () => Effect.undefined,
+          resolve: () =>
+            Effect.succeed({
+              executablePath: launcherPath,
+              source: "override" as const,
+              version: null,
+              managedVersionDirectory: null,
+            }),
+          acquire: () =>
+            Effect.succeed({
+              executablePath: launcherPath,
+              source: "override" as const,
+              version: null,
+              managedVersionDirectory: null,
+            }),
+        });
+
+        const instance = yield* AntigravityDriver.create({
+          instanceId,
+          displayName: "Catalog Probe",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(Effect.provide(mockInstall));
+
+        yield* instance.refreshModels!();
+        const snapshot = yield* instance.snapshot.getSnapshot;
+        expect(
+          snapshot.models.find((model) => model.slug === "thinking-model")?.capabilities
+            ?.optionDescriptors?.[0],
+        ).toMatchObject({ id: "thought_level", currentValue: "medium" });
+        expect(
+          snapshot.models.find((model) => model.slug === "fixed-model")?.capabilities
+            ?.optionDescriptors,
+        ).toEqual([]);
+        expect(
+          (yield* instance.orchestrationAdapter.getCapabilities()).turns.supportsNativeGoals,
+        ).toBe(true);
+
+        // Verify persisted metadata survives driver recreation.
+        const persistedRaw = yield* fs.readFileString(
+          path.join(directories.profile, "zerocode-runtime-modes.json"),
+        );
+        expect(persistedRaw).toContain('"supportsNativeGoals":true');
+        expect(persistedRaw).toContain('"thinking-model"');
+
+        const restarted = yield* AntigravityDriver.create({
+          instanceId,
+          displayName: "Catalog Probe Restarted",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(Effect.provide(mockInstall));
+        expect(
+          (yield* restarted.orchestrationAdapter.getCapabilities()).turns.supportsNativeGoals,
+        ).toBe(true);
+      }),
   );
 });

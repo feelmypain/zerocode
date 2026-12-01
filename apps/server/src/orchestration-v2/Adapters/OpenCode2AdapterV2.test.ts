@@ -1,4 +1,5 @@
 import * as NodeURL from "node:url";
+import { backgroundWorkHoldsCompletion } from "@zerocode/shared/orchestrationV2PendingBackgroundWork";
 import { toolOutputImages } from "@zerocode/shared/toolOutput";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1101,8 +1102,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           Stream.tap((e) =>
             Effect.gen(function* () {
               if (e.type === "provider_thread.updated") {
-                for (const task of e.providerThread.pendingBackgroundTasks ?? [])
+                for (const task of e.providerThread.pendingBackgroundTasks ?? []) {
                   assert.isUndefined(task.awaited);
+                  assert.isTrue(backgroundWorkHoldsCompletion([task]));
+                }
               }
               if (e.type !== "turn_item.updated") return;
               items.push(e.turnItem);
@@ -1127,7 +1130,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               (e) =>
                 e.type === "provider_thread.updated" &&
                 e.providerThread.pendingBackgroundTasks?.some(
-                  (task) => task.taskId === shellID && (task.awaited === true) === awaited,
+                  (task) =>
+                    task.taskId === shellID &&
+                    task.awaited === awaited &&
+                    backgroundWorkHoldsCompletion([task]) === awaited,
                 ) === true,
             ),
             Stream.runHead,

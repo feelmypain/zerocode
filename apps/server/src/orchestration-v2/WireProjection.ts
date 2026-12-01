@@ -157,6 +157,19 @@ function capCheckpointItemFiles(item: OrchestrationV2TurnItem): OrchestrationV2T
   return item.type === "checkpoint" ? capCheckpointFiles(item) : item;
 }
 
+function fileChangeHasDiff(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "file_change" }>,
+): boolean {
+  if (item.oldStr !== undefined || item.newStr !== undefined) return true;
+  if (item.status === "failed") return false;
+  if (item.diffStr !== undefined) {
+    if (item.diffStr.trim().length > 0) return true;
+    const operation = item.changes?.[0]?.operation;
+    if (operation === "add" || operation === "delete") return true;
+  }
+  return false;
+}
+
 export function projectTurnItemForWire(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "checkpoint":
@@ -178,9 +191,11 @@ export function projectTurnItemForWire(item: OrchestrationV2TurnItem): Orchestra
     }
     case "file_change": {
       const { diffStr, oldStr: _old, newStr: _new, ...projected } = item;
+      const diffAvailable =
+        item.diffAvailable !== undefined ? item.diffAvailable : fileChangeHasDiff(item);
       return item.status === "failed" && diffStr?.trim()
-        ? { ...projected, diffStr: truncateDetail(diffStr) }
-        : projected;
+        ? { ...projected, diffAvailable, diffStr: truncateDetail(diffStr) }
+        : { ...projected, diffAvailable };
     }
     case "subagent":
       return {

@@ -3,6 +3,7 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { symlinksSupported } from "@zerocode/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -226,11 +227,13 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       expect(namedChild?.role).toBe(LAUNCH.role);
       expect(namedChild?.steps).toBeNull();
 
-      const linked = yield* makeProfile({ steps: autoApproved });
-      yield* fs.remove(linked.transcriptPath);
-      yield* fs.symlink(secret, linked.transcriptPath);
-      const [linkedChild] = yield* read(linked.profile, `${ROOT}:1`);
-      expect(linkedChild?.steps).toBeNull();
+      if (symlinksSupported) {
+        const linked = yield* makeProfile({ steps: autoApproved });
+        yield* fs.remove(linked.transcriptPath);
+        yield* fs.symlink(secret, linked.transcriptPath);
+        const [linkedChild] = yield* read(linked.profile, `${ROOT}:1`);
+        expect(linkedChild?.steps).toBeNull();
+      }
     }),
   );
 
@@ -281,6 +284,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
 
   it.effect("refuses links between children and sessions inside the same profile", () =>
     Effect.gen(function* () {
+      if (!symlinksSupported) return;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const sibling = "b468c0e1d2f34a5b6c7d8e9f0a1b2c3d";
@@ -785,26 +789,28 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(yield* pending()).toBe(false);
 
         // Symlinked transcript fails closed.
-        const outside = yield* fs.makeTempDirectoryScoped({
-          prefix: "zerocode-agy-pending-outside-",
-        });
-        const external = path.join(outside, "transcript.jsonl");
-        yield* fs.writeFileString(
-          external,
-          `${JSON.stringify({ step_index: 4, type: "SYSTEM_MESSAGE", status: "DONE", content: "priority=MESSAGE_PRIORITY_HIGH" })}\n`,
-        );
-        const transcriptPath = path.join(
-          profile,
-          "antigravity-acp",
-          "brain",
-          ROOT,
-          ".system_generated",
-          "logs",
-          "transcript.jsonl",
-        );
-        yield* fs.remove(transcriptPath);
-        yield* fs.symlink(external, transcriptPath);
-        expect(yield* pending()).toBe(false);
+        if (symlinksSupported) {
+          const outside = yield* fs.makeTempDirectoryScoped({
+            prefix: "zerocode-agy-pending-outside-",
+          });
+          const external = path.join(outside, "transcript.jsonl");
+          yield* fs.writeFileString(
+            external,
+            `${JSON.stringify({ step_index: 4, type: "SYSTEM_MESSAGE", status: "DONE", content: "priority=MESSAGE_PRIORITY_HIGH" })}\n`,
+          );
+          const transcriptPath = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            ROOT,
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+          );
+          yield* fs.remove(transcriptPath);
+          yield* fs.symlink(external, transcriptPath);
+          expect(yield* pending()).toBe(false);
+        }
       }),
   );
 
@@ -1217,6 +1223,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(midSnap).toEqual({
           model: "gemini-3-flash",
           result: null,
+          prompt: "Audit README",
           items: [
             {
               kind: "reasoning",
@@ -1314,6 +1321,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(withoutReport.snapshots.get("call_snap")).toEqual({
           model: "gemini-3-pro",
           result: "Audit complete with lint failure.",
+          prompt: "Audit README",
           items: [
             {
               kind: "reasoning",
@@ -1542,7 +1550,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           ["run_command", "Unit test execution"],
           ["run_command", `Run ${longCommand.slice(0, 80)}…`],
           ["send_message", "Send message"],
-          ["grep_search", "grep_search"],
+          ["grep_search", "Search needle"],
         ]);
         expect(typeof tools[0]?.output).toBe("string");
         expect(String(tools[0]?.output).startsWith("Showing lines 1-800 of 800\nfile-0:")).toBe(
@@ -1587,6 +1595,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(overScan.snapshots.get("call_large")).toEqual({
           model: "gemini-3-flash",
           result: "Final reply after 8 MiB.",
+          prompt: "Refactor large module",
           items: [
             {
               kind: "assistant",
@@ -1892,6 +1901,581 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             setNativeScannerDisabled(prevDisabled);
           }),
         );
+      }),
+  );
+
+  it.effect(
+    "handles tolerant inbox reads, latest-timestamp report selection, and swarm prefix separation",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-agy-tolerant-" });
+        const writeFile = (segments: ReadonlyArray<string>, content: string) => {
+          const target = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(target), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(target, content)));
+        };
+        const childA = "30000000-0000-4000-8000-000000000001";
+        const childA1 = "30000000-0000-4000-8000-000000000002";
+        const siblingCorrupt = "30000000-0000-4000-8000-000000000003";
+
+        // Unrelated sibling has corrupt and oversized (>1 MiB) inbox files; must not abort lookup.
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${siblingCorrupt}.json`],
+          JSON.stringify({ conversationId: siblingCorrupt, state: "SUBAGENT_STATE_COMPLETED" }),
+        );
+        yield* writeFile([siblingCorrupt, ".system_generated", "messages", "broken.json"], "{bad");
+        yield* writeFile(
+          [siblingCorrupt, ".system_generated", "messages", "huge.json"],
+          JSON.stringify({ sender: ROOT, content: "x".repeat(1024 * 1024 + 512) }),
+        );
+
+        // Swarm workers @a and @a-1 in one batch: @a must not prefix-match @a-1.
+        const args = {
+          action: "add",
+          name: "a",
+          brief: "Shared brief",
+          tasks: ["Task for @a-1", "Task for @a-2"],
+        };
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${childA}.json`],
+          JSON.stringify({
+            conversationId: childA,
+            subagentDescriptor: { role: "Swarm Worker (a)" },
+            state: "SUBAGENT_STATE_ALIVE",
+          }),
+        );
+        yield* writeFile(
+          [childA, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            content: "Exact task for @a",
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: "call_prefix", name: "swarm", argumentsJson: JSON.stringify(args) },
+              },
+            },
+          }),
+        );
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${childA1}.json`],
+          JSON.stringify({
+            conversationId: childA1,
+            subagentDescriptor: { role: "Swarm Worker (a-1)" },
+            state: "SUBAGENT_STATE_ALIVE",
+          }),
+        );
+        yield* writeFile(
+          [childA1, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            content: "Fallback for @a-1",
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: "call_prefix", name: "swarm", argumentsJson: JSON.stringify(args) },
+              },
+            },
+          }),
+        );
+
+        // Parent inbox has a corrupt file, an earlier long report, and a newer short report.
+        yield* writeFile([ROOT, ".system_generated", "messages", "corrupt.json"], "{not valid");
+        yield* writeFile(
+          [ROOT, ".system_generated", "messages", "1-early.json"],
+          JSON.stringify({
+            sender: childA,
+            timestamp: "2026-11-29T01:00:00Z",
+            content: "Very long intermediate progress update that should be superseded by latest.",
+          }),
+        );
+        yield* writeFile(
+          [ROOT, ".system_generated", "messages", "2-final.json"],
+          JSON.stringify({
+            sender: childA,
+            timestamp: "2026-11-29T01:05:00Z",
+            content: "Final short result.",
+          }),
+        );
+
+        const batch = yield* read(profile, "call_prefix");
+        expect(batch.map((c) => [c.role, c.prompt])).toEqual([
+          ["@a", "Exact task for @a"],
+          ["@a-1", "Shared brief\n\nTask for @a-1"],
+        ]);
+
+        const statuses = yield* readAntigravityDetachedSubagentStatuses({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_prefix"],
+        });
+        expect(statuses.snapshots.get("call_prefix")?.result).toBe("Final short result.");
+        expect(statuses.snapshots.get("call_prefix")?.title).toBe("@a, @a-1");
+      }),
+  );
+
+  it.effect(
+    "tracks active swarm phases, re-woken reported children, ERROR_MESSAGE/FINISHED outcomes, large wakes, and numeric snapshot ordering",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-agy-status-fixes-" });
+        const writeFile = (segments: ReadonlyArray<string>, content: string) => {
+          const target = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(target), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(target, content)));
+        };
+        const writeChild = (
+          convId: string,
+          callId: string,
+          options?: {
+            readonly role?: string;
+            readonly state?: string;
+            readonly toolName?: "invoke_subagent" | "swarm";
+            readonly content?: string;
+            readonly lines?: ReadonlyArray<Record<string, unknown>>;
+          },
+        ) =>
+          Effect.all([
+            writeFile(
+              [ROOT, ".system_generated", "subagents", `${convId}.json`],
+              JSON.stringify({
+                conversationId: convId,
+                state: options?.state ?? "SUBAGENT_STATE_ALIVE",
+                ...(options?.role !== undefined
+                  ? { subagentDescriptor: { role: options.role } }
+                  : {}),
+              }),
+            ),
+            writeFile(
+              [convId, ".system_generated", "messages", "launch.json"],
+              JSON.stringify({
+                sender: ROOT,
+                content: options?.content ?? `Prompt for ${callId}`,
+                sourceMetadata: {
+                  tool: {
+                    conversationId: ROOT,
+                    toolCall: { id: callId, name: options?.toolName ?? "invoke_subagent" },
+                  },
+                },
+              }),
+            ),
+            ...(options?.lines === undefined
+              ? []
+              : [
+                  writeFile(
+                    [convId, ".system_generated", "logs", "transcript.jsonl"],
+                    options.lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
+                  ),
+                ]),
+          ]);
+
+        // UUID order intentionally reversed vs worker-1 / worker-2 / worker-10.
+        const swarmWorkingMentions = "40000000-0000-4000-8000-000000000001";
+        const swarmStopped = "40000000-0000-4000-8000-000000000002";
+        const rewokenGeneric = "40000000-0000-4000-8000-000000000003";
+        const rewokenSystemWake = "40000000-0000-4000-8000-000000000004";
+        const errorStepChild = "40000000-0000-4000-8000-000000000005";
+        const finishedChild = "40000000-0000-4000-8000-000000000006";
+        const multiW10 = "40000000-0000-4000-8000-00000000000a";
+        const multiW2 = "40000000-0000-4000-8000-00000000000b";
+        const multiW1 = "40000000-0000-4000-8000-00000000000c";
+
+        yield* writeChild(swarmWorkingMentions, "call_swarm_working", {
+          role: "Swarm Worker (active)",
+          toolName: "swarm",
+          lines: [{ step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Round 1" }],
+        });
+        yield* writeChild(swarmStopped, "call_swarm_stopped", {
+          role: "Swarm Worker (stopped)",
+          toolName: "swarm",
+        });
+        yield* writeChild(rewokenGeneric, "call_rewoken_generic", {
+          role: "Auditor",
+          lines: [
+            {
+              step_index: 1,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              tool_calls: [{ name: "read_file", args: { Path: '"/repo/a.ts"' } }],
+            },
+            { step_index: 2, type: "GENERIC", status: "DONE", content: "file a" },
+          ],
+        });
+        yield* writeChild(rewokenSystemWake, "call_rewoken_wake", {
+          role: "Reviewer",
+          lines: [
+            { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Round 1 done" },
+            {
+              step_index: 2,
+              type: "SYSTEM_MESSAGE",
+              status: "DONE",
+              content: "[Message] sender=parent priority=MESSAGE_PRIORITY_HIGH Follow up",
+            },
+          ],
+        });
+        yield* writeChild(errorStepChild, "call_error_msg", {
+          lines: [
+            {
+              step_index: 1,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              tool_calls: [{ name: "run_command", args: { CommandLine: '"pnpm test"' } }],
+            },
+            { step_index: 2, type: "ERROR_MESSAGE", status: "ERROR", error: "Upstream 500" },
+          ],
+        });
+        yield* writeChild(finishedChild, "call_finished", {
+          lines: [
+            { step_index: 1, type: "PLANNER_RESPONSE", status: " FINISHED ", content: "All done" },
+          ],
+        });
+        yield* writeChild(multiW10, "call_multi", {
+          role: "Swarm Worker (shard-10)",
+          toolName: "swarm",
+          content: "Do shard 10",
+          lines: [{ step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "res-10" }],
+        });
+        yield* writeChild(multiW2, "call_multi", {
+          role: "Swarm Worker (shard-2)",
+          toolName: "swarm",
+          content: "Do shard 2",
+          lines: [{ step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "res-2" }],
+        });
+        yield* writeChild(multiW1, "call_multi", {
+          role: "Swarm Worker (shard-1)",
+          toolName: "swarm",
+          content: "Do shard 1",
+          lines: [{ step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "res-1" }],
+        });
+
+        // Historical reports in parent inbox must NOT override active swarmMember or active transcript.
+        for (const sender of [swarmWorkingMentions, rewokenGeneric, rewokenSystemWake]) {
+          yield* writeFile(
+            [ROOT, ".system_generated", "messages", `old-${sender}.json`],
+            JSON.stringify({ sender, content: "Historical round 1 report" }),
+          );
+        }
+
+        yield* writeFile(
+          [ROOT, ".system_generated", "swarm", "members.json"],
+          JSON.stringify({
+            members: {
+              active: {
+                conversation_id: swarmWorkingMentions,
+                role: "worker",
+                phase: "WORKING",
+                wake_mode: "mentions",
+              },
+              stopped: {
+                conversation_id: swarmStopped,
+                role: "worker",
+                desired_state: "STOPPED",
+                phase: "STOPPED",
+                wake_mode: "mentions",
+              },
+            },
+          }),
+        );
+
+        const statuses = yield* readAntigravityDetachedSubagentStatuses({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: [
+            "call_swarm_working",
+            "call_swarm_stopped",
+            "call_rewoken_generic",
+            "call_rewoken_wake",
+            "call_error_msg",
+            "call_finished",
+            "call_multi",
+          ],
+        });
+        expect(statuses.running.toSorted()).toEqual([
+          "call_rewoken_generic",
+          "call_rewoken_wake",
+          "call_swarm_working",
+        ]);
+        expect(Object.fromEntries(statuses.settled)).toEqual({
+          call_swarm_stopped: "cancelled",
+          call_error_msg: "failed",
+          call_finished: "completed",
+          call_multi: "completed",
+        });
+
+        // Unpaired in-flight tool under a failed outcome is marked "failed", not "completed".
+        const errSnap = statuses.snapshots.get("call_error_msg");
+        expect(errSnap?.items).toEqual([
+          expect.objectContaining({ toolName: "run_command", status: "failed" }),
+        ]);
+
+        // Multi-worker swarm snapshot sorted numerically by descriptor (@shard-1, @shard-2, @shard-10).
+        const multiSnap = statuses.snapshots.get("call_multi");
+        expect(multiSnap?.title).toBe("@shard-1, @shard-2, @shard-10");
+        expect(multiSnap?.result).toBe("res-1\n\nres-2\n\nres-10");
+        expect(
+          multiSnap?.items.map((item) => (item.kind === "assistant" ? item.text : "")),
+        ).toEqual(["res-1", "res-2", "res-10"]);
+
+        // Cache reacts immediately when subagent state changes to KILLED without touching transcript.
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${rewokenGeneric}.json`],
+          JSON.stringify({
+            conversationId: rewokenGeneric,
+            state: "SUBAGENT_STATE_KILLED",
+            subagentDescriptor: { role: "Auditor" },
+          }),
+        );
+        const afterKill = yield* readAntigravityDetachedSubagentStatuses({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_rewoken_generic"],
+        });
+        expect(afterKill.running).toEqual([]);
+        expect(afterKill.settled.get("call_rewoken_generic")).toBe("cancelled");
+
+        // readAntigravityPendingReply requires positive wake evidence (unprioritized system notice is false)
+        // and reads waking lines larger than 256 KiB (up to 2 MiB).
+        yield* writeFile(
+          [ROOT, ".system_generated", "logs", "transcript.jsonl"],
+          `${JSON.stringify({
+            step_index: 1,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content: "Context compacted automatically.",
+          })}\n`,
+        );
+        expect(
+          yield* readAntigravityPendingReply({ profileDirectory: profile, sessionId: ROOT }),
+        ).toBe(false);
+
+        yield* writeFile(
+          [ROOT, ".system_generated", "logs", "transcript.jsonl"],
+          `${JSON.stringify({
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "earlier",
+          })}\n${JSON.stringify({
+            step_index: 2,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content: `priority=MESSAGE_PRIORITY_HIGH ${"w".repeat(350 * 1024)}`,
+          })}\n`,
+        );
+        expect(
+          yield* readAntigravityPendingReply({ profileDirectory: profile, sessionId: ROOT }),
+        ).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "matches native Rust and TS fallback on mid-batch malformed lines, surrogate caps, array args, and expanded tool titles",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-agy-parity-fixes-" });
+        const writeFile = (segments: ReadonlyArray<string>, content: string) => {
+          const target = path.join(profile, "antigravity-acp", "brain", ...segments);
+          return fs
+            .makeDirectory(path.dirname(target), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(target, content)));
+        };
+        const childId = "50000000-0000-4000-8000-000000000001";
+        yield* writeFile(
+          [ROOT, ".system_generated", "subagents", `${childId}.json`],
+          JSON.stringify({
+            conversationId: childId,
+            state: "SUBAGENT_STATE_CANCELLED",
+            subagentDescriptor: { role: "Parity Worker" },
+          }),
+        );
+        yield* writeFile(
+          [childId, ".system_generated", "messages", "launch.json"],
+          JSON.stringify({
+            sender: ROOT,
+            content: "Run parity checks",
+            sourceMetadata: {
+              tool: {
+                conversationId: ROOT,
+                toolCall: { id: "call_parity2", name: "invoke_subagent" },
+              },
+            },
+          }),
+        );
+        const emojiThinking = `${"a".repeat(3_999)}🚀🚀`;
+        yield* writeFile(
+          [childId, ".system_generated", "logs", "transcript.jsonl"],
+          [
+            JSON.stringify({
+              step_index: 1,
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              thinking: emojiThinking,
+              tool_calls: [
+                { name: "view_file", args: { AbsolutePath: '"/repo/a.ts"' } },
+                { name: "replace_file_content", args: { TargetFile: '"/repo/b.ts"' } },
+                {
+                  name: "find_by_name",
+                  args: { Pattern: '"*.rs"', SearchDirectory: '"/repo/src"' },
+                },
+                { name: "list_dir", args: { DirectoryPath: '"/repo/apps"' } },
+                { name: "search_web", args: { query: '"effect schema"' } },
+                { name: "read_url_content", args: { Url: '"https://example.com"' } },
+                { name: "custom_array", args: [1, 2, 3] },
+              ],
+            }),
+            JSON.stringify({ step_index: 2, type: "GENERIC", status: "DONE", content: "ok-a" }),
+            "{corrupt mid-batch line",
+            JSON.stringify({
+              step_index: 4,
+              type: "GENERIC",
+              status: "DONE",
+              content: "must not shift onto replace_file_content",
+            }),
+          ].join("\n") + "\n",
+        );
+
+        const prevDisabled = setNativeScannerDisabled(undefined);
+        const query = {
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: ["call_parity2"],
+        };
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            const nativeResult = yield* readAntigravityDetachedSubagentStatuses(query);
+            setNativeScannerDisabled("1");
+            const tsResult = yield* readAntigravityDetachedSubagentStatuses(query);
+            expect(nativeResult).toEqual(tsResult);
+
+            const snap = nativeResult.snapshots.get("call_parity2");
+            expect(snap?.title).toBe("Parity Worker");
+            const thinkingItem = snap?.items.find((i) => i.kind === "reasoning");
+            expect(thinkingItem?.kind === "reasoning" && thinkingItem.text).toBe(
+              `${"a".repeat(3_999)}…`,
+            );
+            const tools = snap?.items.filter((i) => i.kind === "tool") ?? [];
+            expect(tools.map((t) => [t.title, t.status, t.output])).toEqual([
+              ["Read a.ts", "completed", "ok-a"],
+              ["Edit b.ts", "failed", null],
+              ["Find *.rs in src", "failed", null],
+              ["List apps", "failed", null],
+              ["Search web: effect schema", "failed", null],
+              ["Read https://example.com", "failed", null],
+              ["custom_array", "failed", null],
+            ]);
+            expect(tools[6]?.input).toEqual([1, 2, 3]);
+          }),
+          Effect.sync(() => {
+            stopNativeTranscriptScanner();
+            setNativeScannerDisabled(prevDisabled);
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "handles missing steps table, empty logUri, failed sibling spawns, transcriptSteps error/timestamps, and nullable launch schemas",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+
+        // Nullable fields on SwarmAddInput and optional/nullable Role on LaunchInput.
+        expect(
+          antigravitySubagentLaunches({
+            action: "add",
+            name: null,
+            role: null,
+            brief: "Inspect",
+            n: null,
+            tasks: null,
+          }),
+        ).toEqual([{ role: "Swarm worker", prompt: "Inspect" }]);
+        expect(antigravitySubagentLaunches({ Role: null, Prompt: "Check status" })).toEqual([
+          { role: "", prompt: "Check status" },
+        ]);
+        expect(antigravitySubagentLaunches({ Prompt: "No role" })).toEqual([
+          { role: "", prompt: "No role" },
+        ]);
+
+        // SQLite DB without a `steps` table returns [] instead of failing.
+        const emptyDbProfile = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-agy-empty-" });
+        const emptyConv = path.join(emptyDbProfile, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(emptyConv, { recursive: true });
+        yield* fs.writeFileString(path.join(emptyConv, `${ROOT}.db`), "");
+        expect(yield* read(emptyDbProfile, `${ROOT}:1`)).toEqual([]);
+
+        // Omitted logUri + failed sibling spawn (empty conversationId) + transcriptSteps fixes.
+        const other = { role: "Failed Spawn", prompt: "Crash before start" };
+        const { profile } = yield* makeProfile({
+          steps: () => [
+            [
+              1,
+              127,
+              invokeStep({
+                callId: "failed-spawn",
+                launches: [other],
+                children: [{ id: "", logUri: "" }],
+              }),
+            ],
+            [
+              2,
+              127,
+              invokeStep({
+                callId: "good-spawn",
+                launches: [LAUNCH],
+                children: [{ id: CHILD, logUri: "" }],
+              }),
+            ],
+          ],
+          transcript:
+            [
+              {
+                step_index: 0,
+                type: "SYSTEM_MESSAGE",
+                status: "DONE",
+                content:
+                  "<SYSTEM_MESSAGE>\n[Message] sender=root content=different wrapper\n</SYSTEM_MESSAGE>",
+              },
+              {
+                step_index: 1,
+                type: "GENERIC",
+                status: "ERROR",
+                content: "",
+                error:
+                  "Created At: 2026-11-29T14:58:46+01:00\nCompleted At: 2026-11-29T14:58:47+01:00\nTool error detail",
+              },
+            ]
+              .map((line) => JSON.stringify(line))
+              .join("\n") + "\n",
+        });
+
+        const opaque = "35bea692fa95447fbdae6333fec5515f";
+        const [matched] = yield* read(
+          profile,
+          opaque,
+          describeAntigravitySubagentLaunches([LAUNCH]),
+        );
+        expect(matched?.conversationId).toBe(CHILD);
+        expect(matched?.steps).toEqual([
+          {
+            index: 1,
+            type: "GENERIC",
+            status: "ERROR",
+            text: "Tool error detail",
+            thinking: null,
+            createdAt: null,
+            toolCalls: [],
+          },
+        ]);
       }),
   );
 });

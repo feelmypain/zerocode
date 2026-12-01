@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { symlinksSupported } from "@zerocode/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -9,6 +10,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@zerocode/contracts";
 
 import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
+import { ANTIGRAVITY_NATIVE_ID, sameAntigravityPath } from "./AntigravityProfilePaths.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
@@ -358,18 +360,20 @@ describe("watchAntigravityPromptOutcome", () => {
       };
 
       // own.db links to a peer session; the peer's new error step is not this turn's.
-      append(peer, USER_INPUT, Buffer.from("peer"));
-      yield* fs.symlink(
-        path.join(conversations, `${peer}.db`),
-        path.join(conversations, `${own}.db`),
-      );
-      const linked = yield* watchAntigravityPromptOutcome(profileDirectory, own);
-      append(peer, ERROR_MESSAGE, QUOTA_ERROR);
-      assert.isUndefined(yield* linked({ stopReason: "end_turn" }));
-      assert.equal((yield* linked({ stopReason: "refusal" }))?.failure.class, "usage_limit");
+      if (symlinksSupported) {
+        append(peer, USER_INPUT, Buffer.from("peer"));
+        yield* fs.symlink(
+          path.join(conversations, `${peer}.db`),
+          path.join(conversations, `${own}.db`),
+        );
+        const linked = yield* watchAntigravityPromptOutcome(profileDirectory, own);
+        append(peer, ERROR_MESSAGE, QUOTA_ERROR);
+        assert.isUndefined(yield* linked({ stopReason: "end_turn" }));
+        assert.equal((yield* linked({ stopReason: "refusal" }))?.failure.class, "usage_limit");
+        yield* fs.remove(path.join(conversations, `${own}.db`));
+      }
 
       // An unreadable log gives no evidence, but the agent's typed refusal still fails the turn.
-      yield* fs.remove(path.join(conversations, `${own}.db`));
       yield* fs.writeFileString(path.join(conversations, `${own}.db`), "not a database");
       const corrupt = yield* watchAntigravityPromptOutcome(profileDirectory, own);
       assert.isUndefined(yield* corrupt({ stopReason: "end_turn" }));
@@ -383,5 +387,84 @@ describe("watchAntigravityPromptOutcome", () => {
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "detects Turn 1 errors on a fresh profile before antigravity-acp/conversations exists",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const sessionId = "fresh_session_turn_1";
+        assert.isTrue(ANTIGRAVITY_NATIVE_ID.test(sessionId));
+        assert.isFalse(ANTIGRAVITY_NATIVE_ID.test("a".repeat(129)));
+        assert.isTrue(
+          sameAntigravityPath("c:/Users/Test/Profile", "C:\\Users\\test\\profile", "win32"),
+        );
+        assert.isFalse(sameAntigravityPath("/Users/Test", "/Users/test", "linux"));
+
+        // Neither antigravity-acp nor conversations exists yet before Turn 1 starts.
+        const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
+        try {
+          database.exec(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?)");
+          insert.run(0, USER_INPUT, Buffer.from("First prompt"));
+          insert.run(1, ERROR_MESSAGE, QUOTA_ERROR);
+        } finally {
+          database.close();
+        }
+
+        const outcome = yield* check({ stopReason: "end_turn" });
+        assert.equal(outcome?.failure.class, "usage_limit");
+        assert.equal(outcome?.failure.code, "RESOURCE_EXHAUSTED");
+
+        // A foreign non-directory entry at conversations fails closed in `before`.
+        const foreignProfile = yield* fs.makeTempDirectoryScoped();
+        yield* fs.makeDirectory(path.join(foreignProfile, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(foreignProfile, "antigravity-acp", "conversations"),
+          "not a directory",
+        );
+        const foreignCheck = yield* watchAntigravityPromptOutcome(foreignProfile, sessionId);
+        assert.isUndefined(yield* foreignCheck({ stopReason: "end_turn" }));
+        assert.equal(
+          (yield* foreignCheck({ stopReason: "refusal" }))?.failure.class,
+          "usage_limit",
+        );
+
+        // A pre-existing symlinked conversations dir is still rejected in `before`.
+        if (symlinksSupported) {
+          const symlinkedProfile = yield* fs.makeTempDirectoryScoped();
+          const outside = yield* fs.makeTempDirectoryScoped();
+          yield* fs.makeDirectory(path.join(symlinkedProfile, "antigravity-acp"), {
+            recursive: true,
+          });
+          yield* fs.symlink(
+            outside,
+            path.join(symlinkedProfile, "antigravity-acp", "conversations"),
+          );
+          const linkedCheck = yield* watchAntigravityPromptOutcome(symlinkedProfile, sessionId);
+          const outsideDb = new NodeSqlite.DatabaseSync(path.join(outside, `${sessionId}.db`));
+          try {
+            outsideDb.exec(
+              "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+            );
+            outsideDb
+              .prepare("INSERT INTO steps VALUES (?, ?, ?)")
+              .run(0, ERROR_MESSAGE, QUOTA_ERROR);
+          } finally {
+            outsideDb.close();
+          }
+          assert.isUndefined(yield* linkedCheck({ stopReason: "end_turn" }));
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

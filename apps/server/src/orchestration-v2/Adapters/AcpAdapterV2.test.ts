@@ -1041,6 +1041,20 @@ const makeAdvertisedCompactionHarness = Effect.fnUntraced(function* (
           ),
         );
       }),
+    startTurn: (messageText: string) =>
+      Effect.exit(
+        runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread: { ...providerThread, contextUsage: { usedTokens: 1234 } },
+            instanceId,
+            runtimePolicy,
+            now,
+            ordinal: ++ordinal,
+            messageText,
+          }),
+        ),
+      ),
     nextPromptTexts,
   };
 });
@@ -2496,7 +2510,9 @@ describe("AcpAdapterV2", () => {
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-registry-form-" });
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "zerocode-registry-form-",
+      });
       const statusPath = path.join(directory, "status.json");
       const expectedResult = typeof result === "function" ? result(directory) : result;
       let preparedAnswers: ProviderUserInputAnswers | undefined = answers;
@@ -2761,7 +2777,10 @@ describe("AcpAdapterV2", () => {
     {
       // Without a `mode` category, ZeroCode derives no mode state and only the config option switches.
       modeIds: "Copilot URL collaboration_mode",
-      environment: { ZEROCODE_ACP_COPILOT_MODES: "1", ZEROCODE_ACP_MODE_OPTION_CATEGORY: "collaboration_mode" },
+      environment: {
+        ZEROCODE_ACP_COPILOT_MODES: "1",
+        ZEROCODE_ACP_MODE_OPTION_CATEGORY: "collaboration_mode",
+      },
       planModeId: "https://agentclientprotocol.com/protocol/session-modes#plan",
       buildModeId: "https://agentclientprotocol.com/protocol/session-modes#agent",
     },
@@ -3155,6 +3174,52 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live.each([false, true])(
+    "treats /compact with instructions as compaction when compact is advertised (%s)",
+    (advertised) =>
+      Effect.gen(function* () {
+        const harness = yield* makeAdvertisedCompactionHarness({
+          ZEROCODE_ACP_AVAILABLE_COMMANDS: advertised ? "compact,plan" : "plan",
+        });
+        const result = yield* harness.startTurn("/compact keep the plan");
+        assert.equal(Exit.isSuccess(result), advertised);
+        if (advertised) {
+          assert.deepEqual(yield* harness.nextPromptTexts(), [
+            { type: "text", text: "/compact keep the plan" },
+          ]);
+          const events = yield* harness.runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          );
+          assert.isTrue(
+            events.some(
+              (event) =>
+                event.type === "provider_thread.updated" &&
+                event.providerThread.contextUsage === null,
+            ),
+          );
+          assert.isTrue(
+            events.some(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "compaction" &&
+                event.turnItem.status === "completed",
+            ),
+          );
+        } else {
+          const error = Exit.isFailure(result) ? Cause.squash(result.cause) : undefined;
+          assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
+          assert.instanceOf(
+            (error as ProviderAdapter.ProviderAdapterTurnStartError).cause,
+            ProviderAdapter.ProviderCompactionUnsupportedError,
+          );
+          assert.isTrue(
+            (error as ProviderAdapter.ProviderAdapterTurnStartError).refusedBeforePrompt,
+          );
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   // A start that cannot reopen its session may be on a session the agent lost. It is not a refusal
   // before the prompt, so the server's recovery for an unusable session still runs.
   it.live("does not mark a start whose session failed to reopen as refused before its prompt", () =>
@@ -3394,7 +3459,9 @@ describe("AcpAdapterV2", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-acp-mode-only-" });
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "zerocode-acp-mode-only-",
+      });
       const statusPath = path.join(directory, "status.json");
       const sessionId = "mode-only-session";
       const modeOption = (currentValue: string) => ({
@@ -5395,7 +5462,10 @@ describe("AcpAdapterV2", () => {
       assert.deepEqual(webItem("grok-web-search", "completed"), {
         title: "Web search: zerocode",
         patterns: ["zerocode"],
-        results: [{ url: "https://example.com" }, { url: "https://github.com/feelmypain/zerocode" }],
+        results: [
+          { url: "https://example.com" },
+          { url: "https://github.com/feelmypain/zerocode" },
+        ],
       });
       assert.deepEqual(webItem("antigravity-web-search", "completed"), {
         title: "Web search: top story on Hacker News today",
@@ -6321,7 +6391,9 @@ describe("AcpAdapterV2", () => {
       Effect.gen(function* () {
         const harness = yield* makePromptInactivityHarness({
           environment: (runtimeOrdinal) =>
-            runtimeOrdinal === 1 ? { ZEROCODE_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute" } : {},
+            runtimeOrdinal === 1
+              ? { ZEROCODE_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG: "execute" }
+              : {},
         });
         yield* harness.startTurn(1);
         yield* harness.runtime.events.pipe(
@@ -7562,8 +7634,12 @@ describe("AcpAdapterV2", () => {
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-acp-edit-cwd-" });
-    const elsewhere = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-acp-edit-out-" });
+    const workspace = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "zerocode-acp-edit-cwd-",
+    });
+    const elsewhere = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "zerocode-acp-edit-out-",
+    });
     type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
     let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
     let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
@@ -8079,8 +8155,9 @@ describe("AcpAdapterV2", () => {
           ? replacementMcpServer.env
           : undefined;
       assert.equal(
-        replacementMcpEnvironment?.find((variable) => variable.name === "ZEROCODE_ACP_MCP_AUTHORIZATION")
-          ?.value,
+        replacementMcpEnvironment?.find(
+          (variable) => variable.name === "ZEROCODE_ACP_MCP_AUTHORIZATION",
+        )?.value,
         "Bearer rollback-target-token",
       );
       const snapshotAfterRollback = yield* runtime.readThreadSnapshot({
@@ -8128,132 +8205,134 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("resends ZeroCode notes after rollback when the replaced runtime's prompt settles late", () =>
-    Effect.gen(function* () {
-      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const path = yield* Path.Path;
-      const selfInvocation = yield* resolveSelfInvocation();
-      const mockAgentPath = yield* path.fromFileUrl(
-        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
-      );
-      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
-      let firstSessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
-      const firstPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
-      const firstPromptCallbackDone = yield* Deferred.make<void>();
-      const replacementPromptText = yield* Deferred.make<string>();
-      const instanceId = ProviderInstanceId.make("acp-test-late-prompt-rollback");
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        testHooks: {
-          afterPromptCallback: () =>
-            Deferred.succeed(firstPromptCallbackDone, undefined).pipe(Effect.asVoid),
-        },
-        flavor: {
-          driver: ACP_TEST_DRIVER,
-          capabilities: AcpProviderCapabilitiesV2,
-          followAgentWorkState: true,
-          makeRuntime: makeMockRuntime({
-            childProcessSpawner,
-            mockAgentPath,
-            wrapRuntime: (runtime, runtimeOrdinal) =>
-              runtimeOrdinal === 1
-                ? {
-                    ...runtime,
-                    handleSessionUpdate: (handler) =>
-                      Effect.sync(() => {
-                        firstSessionUpdate = handler;
-                      }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
-                    prompt: () => Deferred.await(firstPromptGate),
-                  }
-                : {
-                    ...runtime,
-                    prompt: (payload, options) =>
-                      Deferred.succeed(
-                        replacementPromptText,
-                        payload.prompt
-                          .flatMap((block) => (block.type === "text" ? [block.text] : []))
-                          .join("\n"),
-                      ).pipe(Effect.andThen(runtime.prompt(payload, options))),
-                  },
+  it.effect(
+    "resends ZeroCode notes after rollback when the replaced runtime's prompt settles late",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let firstSessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const firstPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const firstPromptCallbackDone = yield* Deferred.make<void>();
+        const replacementPromptText = yield* Deferred.make<string>();
+        const instanceId = ProviderInstanceId.make("acp-test-late-prompt-rollback");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          testHooks: {
+            afterPromptCallback: () =>
+              Deferred.succeed(firstPromptCallbackDone, undefined).pipe(Effect.asVoid),
+          },
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            followAgentWorkState: true,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime, runtimeOrdinal) =>
+                runtimeOrdinal === 1
+                  ? {
+                      ...runtime,
+                      handleSessionUpdate: (handler) =>
+                        Effect.sync(() => {
+                          firstSessionUpdate = handler;
+                        }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                      prompt: () => Deferred.await(firstPromptGate),
+                    }
+                  : {
+                      ...runtime,
+                      prompt: (payload, options) =>
+                        Deferred.succeed(
+                          replacementPromptText,
+                          payload.prompt
+                            .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                            .join("\n"),
+                        ).pipe(Effect.andThen(runtime.prompt(payload, options))),
+                    },
+            }),
+          },
+          selfInvocation,
+          continuationRequests: { offer: () => Effect.void },
+        });
+        const threadId = ThreadId.make("thread-acp-late-prompt-rollback");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-late-prompt-rollback"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
           }),
-        },
-        selfInvocation,
-        continuationRequests: { offer: () => Effect.void },
-      });
-      const threadId = ThreadId.make("thread-acp-late-prompt-rollback");
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-      });
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("provider-session-acp-late-prompt-rollback"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-      yield* runtime.events.pipe(
-        Stream.runForEach((event) => Queue.offer(events, event)),
-        Effect.forkScoped,
-      );
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      yield* runtime.startTurn(
-        makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          runtimePolicy,
-          now: yield* DateTime.now,
-        }),
-      );
-      if (firstSessionUpdate === undefined) {
-        return yield* Effect.die("the first runtime's session handler must be wired");
-      }
-      // The agent goes idle while its prompt RPC is still open, which ends the turn.
-      yield* firstSessionUpdate({
-        sessionId: "mock-session-1",
-        update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "echo" } },
-      });
-      yield* firstSessionUpdate({
-        sessionId: "mock-session-1",
-        update: { sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" },
-      });
-      while ((yield* Queue.take(events)).type !== "turn.terminal") {}
+        );
+        if (firstSessionUpdate === undefined) {
+          return yield* Effect.die("the first runtime's session handler must be wired");
+        }
+        // The agent goes idle while its prompt RPC is still open, which ends the turn.
+        yield* firstSessionUpdate({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "echo" } },
+        });
+        yield* firstSessionUpdate({
+          sessionId: "mock-session-1",
+          update: { sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" },
+        });
+        while ((yield* Queue.take(events)).type !== "turn.terminal") {}
 
-      const rolledBack = yield* runtime.rollbackThread({
-        providerThread,
-        providerThreadTurns: [],
-        target: {
-          type: "thread_start",
-          checkpointId: CheckpointId.make("checkpoint-acp-late-prompt-rollback"),
-          appRunOrdinal: 0,
-        },
-      });
-      // The replaced runtime's prompt settles late. A successful result would record delivery
-      // without the generation check; a cancelled one never records it, so it proves nothing.
-      // Its completion callback must finish before the next turn reads delivery state.
-      yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
-      yield* Deferred.await(firstPromptCallbackDone);
-      yield* runtime.startTurn(
-        makeTurnInput({
-          threadId,
-          providerThread: rolledBack.providerThread,
-          instanceId,
-          runtimePolicy,
-          now: yield* DateTime.now,
-          ordinal: 2,
-        }),
-      );
-      const replacementPrompt = yield* Deferred.await(replacementPromptText);
-      assert.include(replacementPrompt, "ZeroCode interaction mode: Default");
-      assert.include(replacementPrompt, "<runtime_info>");
-    }).pipe(Effect.provide(layerTest)),
+        const rolledBack = yield* runtime.rollbackThread({
+          providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-acp-late-prompt-rollback"),
+            appRunOrdinal: 0,
+          },
+        });
+        // The replaced runtime's prompt settles late. A successful result would record delivery
+        // without the generation check; a cancelled one never records it, so it proves nothing.
+        // Its completion callback must finish before the next turn reads delivery state.
+        yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
+        yield* Deferred.await(firstPromptCallbackDone);
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread: rolledBack.providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+          }),
+        );
+        const replacementPrompt = yield* Deferred.await(replacementPromptText);
+        assert.include(replacementPrompt, "ZeroCode interaction mode: Default");
+        assert.include(replacementPrompt, "<runtime_info>");
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("quarantines callbacks from a failed rollback replacement before retrying", () =>
@@ -8900,7 +8979,9 @@ describe("AcpAdapterV2", () => {
             childProcessSpawner,
             mockAgentPath,
             environment: (runtimeOrdinal) =>
-              runtimeOrdinal === 1 ? { ZEROCODE_ACP_EMIT_EMPTY_SUCCESSFUL_BASH_THEN_HANG: "1" } : {},
+              runtimeOrdinal === 1
+                ? { ZEROCODE_ACP_EMIT_EMPTY_SUCCESSFUL_BASH_THEN_HANG: "1" }
+                : {},
             ownDetachedProcessGroup: true,
             processGroupTerminationGrace: 0,
             protocolEvents,

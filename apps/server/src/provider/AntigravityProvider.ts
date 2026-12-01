@@ -53,12 +53,12 @@ type SessionSetupResult = Pick<
   "configOptions" | "models"
 >;
 
-type ThinkingConfig = NonNullable<ReturnType<typeof antigravityThinkingConfig>>;
+export type AntigravityThinkingConfig = NonNullable<ReturnType<typeof antigravityThinkingConfig>>;
 
 /** Thinking options each model reported when selected; `null` means it has none. */
-export type AntigravityThinkingLevels = ReadonlyMap<string, ThinkingConfig | null>;
+export type AntigravityThinkingLevels = ReadonlyMap<string, AntigravityThinkingConfig | null>;
 
-function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
+function thinkingCapabilities(config: AntigravityThinkingConfig | null | undefined) {
   const descriptor = config
     ? acpProviderOptionDescriptors({ configOptions: [config], modeState: undefined })[0]
     : undefined;
@@ -66,16 +66,16 @@ function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
   return createModelCapabilities({ optionDescriptors: [descriptor] });
 }
 
-function selectOptionValues(config: ThinkingConfig): ReadonlyArray<string> {
+function selectOptionValues(config: AntigravityThinkingConfig): ReadonlyArray<string> {
   return config.options.flatMap((entry) =>
     "value" in entry ? [entry.value] : entry.options.map((option) => option.value),
   );
 }
 
 function mergeLiveThinkingConfig(
-  existing: ThinkingConfig | null | undefined,
-  next: ThinkingConfig | null,
-): ThinkingConfig | null | undefined {
+  existing: AntigravityThinkingConfig | null | undefined,
+  next: AntigravityThinkingConfig | null,
+): AntigravityThinkingConfig | null | undefined {
   if (existing === undefined) return undefined;
   if (next === null) return null;
   if (existing === null) return undefined;
@@ -205,6 +205,12 @@ interface AntigravityProviderOptions {
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
+  /** Saved across restarts so Turn 1 /goal guards know before the first session emits commands. */
+  readonly rememberedSupportsNativeGoals?: boolean;
+  readonly rememberSupportsNativeGoals?: (supported: boolean) => Effect.Effect<void>;
+  /** Observed per-model thinking levels persisted so effort controls survive restarts. */
+  readonly rememberedThinkingLevels?: AntigravityThinkingLevels;
+  readonly rememberThinkingLevels?: (levels: AntigravityThinkingLevels) => Effect.Effect<void>;
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -294,26 +300,46 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
   // Commands of folders whose draft entry a skill scan dropped, so later scans still report them.
   const workspaceCommands = new Map<string, ServerProvider["slashCommands"]>();
-  const thinkingLevels = new Map<string, ThinkingConfig | null>();
+  const thinkingLevels = new Map<string, AntigravityThinkingConfig | null>(
+    options.rememberedThinkingLevels,
+  );
+  let nativeGoalsSupported = settings.enabled && options.rememberedSupportsNativeGoals === true;
   let defaultModelSlug: string | undefined;
+  const updateSupportsNativeGoals = Effect.fn("AntigravityProvider.updateSupportsNativeGoals")(
+    function* (next: boolean) {
+      if (nativeGoalsSupported === next) return;
+      nativeGoalsSupported = next;
+      if (options.rememberSupportsNativeGoals) {
+        yield* options.rememberSupportsNativeGoals(next);
+      }
+    },
+  );
   const observeThinkingLevels = (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
     authoritative: boolean,
-  ) => {
+  ): boolean => {
     const model = configOptions?.find(
       (option) => option.id === "model" || option.category === "model",
     );
-    if (model?.type !== "select" || !model.currentValue) return;
+    if (model?.type !== "select" || !model.currentValue) return false;
     const next = antigravityThinkingConfig(configOptions) ?? null;
+    const previous = thinkingLevels.get(model.currentValue);
     if (authoritative) {
+      if (previous !== undefined && Equal.equals(previous, next)) return false;
       thinkingLevels.set(model.currentValue, next);
-      return;
+      return true;
     }
-    const merged = mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next);
-    if (merged !== undefined) {
-      thinkingLevels.set(model.currentValue, merged);
+    const merged = mergeLiveThinkingConfig(previous, next);
+    if (merged === undefined || (previous !== undefined && Equal.equals(previous, merged))) {
+      return false;
     }
+    thinkingLevels.set(model.currentValue, merged);
+    return true;
   };
+  const persistThinkingLevels = () =>
+    options.rememberThinkingLevels
+      ? options.rememberThinkingLevels(new Map(thinkingLevels))
+      : Effect.void;
   const rememberRuntimeModes = Effect.fn("AntigravityProvider.rememberRuntimeModes")(function* (
     previous: ReadonlyArray<RuntimeMode> | undefined,
     next: ReadonlyArray<RuntimeMode>,
@@ -407,7 +433,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     };
     // This state is published as it changes, so a failure the managed provider discards stays out.
     const deferFailure = errorMessage !== undefined && (yield* DeferringFailedCheck);
-    const next = yield* SubscriptionRef.modifySome(metadata, (state) => {
+    const [next, clearedInstallation] = yield* SubscriptionRef.modifySome(metadata, (state) => {
       const checked = applyCheck(state);
       const stored =
         deferFailure && state.draft.status === "ready"
@@ -415,8 +441,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           : checked === state
             ? state
             : { ...checked, probePublishId: state.probePublishId + 1 };
-      return [checked, stored === state ? Option.none() : Option.some(stored)];
+      return [
+        [checked, missingInstallation && stored !== state] as const,
+        stored === state ? Option.none() : Option.some(stored),
+      ];
     });
+    if (clearedInstallation) {
+      yield* updateSupportsNativeGoals(false);
+    }
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -501,7 +533,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const modelSlug = sessionModelSlug(started.sessionSetupResult);
       if (modelSlug) defaultModelSlug = modelSlug;
     }
-    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
+    const thinkingChanged = observeThinkingLevels(
+      started.sessionSetupResult.configOptions,
+      authoritative,
+    );
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
@@ -521,7 +556,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         options.checkUsageLimits !== undefined &&
         (draft.auth.status === "unauthenticated" ||
           draft.usageLimits === undefined ||
-          draft.usageLimits.unavailable !== undefined);
+          (draft.usageLimits.unavailable !== undefined &&
+            draft.usageLimits.unavailable.reason !== "unsupported"));
       const next = {
         authRevision: state.authRevision + 1,
         probePublishId: state.probePublishId,
@@ -562,6 +598,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return [[draft.supportedRuntimeModes, needsUsageRefresh] as const, next] as const;
     });
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    if (thinkingChanged) {
+      yield* persistThinkingLevels();
+    }
     if (shouldRefreshUsage) {
       yield* (options.invalidateUsageCache ?? Effect.void).pipe(
         Effect.andThen(managed.refresh),
@@ -575,9 +614,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
     update?: { readonly fromCatalogProbe?: boolean },
   ) {
+    if ((yield* SubscriptionRef.get(metadata)).draft.auth.status !== "authenticated") return;
     // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
     const authoritative = update?.fromCatalogProbe === true;
-    observeThinkingLevels(configOptions, authoritative);
+    const thinkingChanged = observeThinkingLevels(configOptions, authoritative);
     const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
       defaultModel: defaultModelSlug,
       authoritative,
@@ -588,6 +628,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       }
       return Option.some({ ...state, draft: { ...state.draft, models } });
     });
+    if (thinkingChanged) {
+      yield* persistThinkingLevels();
+    }
   });
 
   const onAvailableCommands = Effect.fn("AntigravityProvider.onAvailableCommands")(function* (
@@ -598,33 +641,40 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const slashCommands = nativeCommands(commands);
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const skills = cwd ? discoveredSkills.get(cwd) : undefined;
-    yield* SubscriptionRef.update(metadata, (state) => {
-      if (state.draft.auth.status === "unauthenticated") return state;
-      return {
-        ...state,
-        draft: {
-          ...state.draft,
-          slashCommands,
-          ...(cwd
-            ? {
-                workspaceSnapshots: [
-                  ...(state.draft.workspaceSnapshots ?? []).filter((entry) => entry.cwd !== cwd),
-                  {
-                    cwd,
-                    checkedAt: updatedAt,
-                    slashCommands,
-                    skills:
-                      skills ??
-                      state.draft.workspaceSnapshots?.find((entry) => entry.cwd === cwd)?.skills ??
-                      [],
-                    ...(skills ? {} : { slashCommandsPending: true }),
-                  },
-                ].slice(-MAX_WORKSPACE_SNAPSHOTS),
-              }
-            : {}),
+    const applied = yield* SubscriptionRef.modify(metadata, (state) => {
+      if (state.draft.auth.status === "unauthenticated") return [false, state] as const;
+      return [
+        true,
+        {
+          ...state,
+          draft: {
+            ...state.draft,
+            slashCommands,
+            ...(cwd
+              ? {
+                  workspaceSnapshots: [
+                    ...(state.draft.workspaceSnapshots ?? []).filter((entry) => entry.cwd !== cwd),
+                    {
+                      cwd,
+                      checkedAt: updatedAt,
+                      slashCommands,
+                      skills:
+                        skills ??
+                        state.draft.workspaceSnapshots?.find((entry) => entry.cwd === cwd)
+                          ?.skills ??
+                        [],
+                      ...(skills ? {} : { slashCommandsPending: true }),
+                    },
+                  ].slice(-MAX_WORKSPACE_SNAPSHOTS),
+                }
+              : {}),
+          },
         },
-      };
+      ] as const;
     });
+    if (applied) {
+      yield* updateSupportsNativeGoals(slashCommands.some((command) => command.name === "goal"));
+    }
   });
 
   const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
@@ -657,9 +707,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ] as const;
     });
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
+    yield* updateSupportsNativeGoals(false);
     discoveredSkills.clear();
     workspaceCommands.clear();
+    const hadThinkingLevels = thinkingLevels.size > 0;
     thinkingLevels.clear();
+    if (hadThinkingLevels) {
+      yield* persistThinkingLevels();
+    }
     defaultModelSlug = undefined;
     yield* options.invalidateUsageCache ?? Effect.void;
     if (
@@ -714,6 +769,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     onAvailableCommands,
     onSignedOut: clearAccountMetadata(),
     onAuthRequired: clearAccountMetadata(),
+    supportsNativeGoals: Effect.sync(() => nativeGoalsSupported),
     snapshotForCwd,
   };
 });

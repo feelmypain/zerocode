@@ -140,12 +140,22 @@ function persistedLink(
 }
 
 describe("isAutoSettlementCandidate", () => {
-  it("settles a thread whose only background work is a command left running", () => {
+  it("blocks settlement while an active background command runs, and settles only detached ones", () => {
     expect(
       ThreadSettlementService.isAutoSettlementCandidate(
         shell({
           pendingBackgroundTasks: [
-            { taskId: "dev", kind: "command", description: "vp run dev --share" },
+            { taskId: "build", kind: "command", description: "vp run test" },
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({
+          pendingBackgroundTasks: [
+            { taskId: "dev", kind: "command", description: "vp run dev --share", awaited: false },
           ],
         }),
         NOW_MS,
@@ -156,7 +166,7 @@ describe("isAutoSettlementCandidate", () => {
       ThreadSettlementService.isAutoSettlementCandidate(
         shell({
           pendingBackgroundTasks: [
-            { taskId: "pull-request-watch:github.com/acme/app#1", kind: "monitor" },
+            { taskId: "pull-request-watch:github.com/acme/app#1", kind: "monitor", awaited: false },
           ],
         }),
         NOW_MS,

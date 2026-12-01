@@ -1,14 +1,23 @@
-import { ProviderSetupError, TextGenerationError } from "@zerocode/contracts";
+import {
+  DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  ProviderSetupError,
+  TextGenerationError,
+  type ChatAttachment,
+} from "@zerocode/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import { type AcpError, AcpRequestError } from "effect-acp/errors";
 
 import {
@@ -26,12 +35,19 @@ import * as TextGenerationOperations from "@zerocode/provider-core/server/textGe
 
 const ANTIGRAVITY_TIMEOUT_MS = 180_000;
 const MAX_OUTPUT_CHARS = 128_000;
+const IMAGE_MIME_TYPES = new Set(["image/bmp", "image/jpeg", "image/png", "image/webp"]);
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 const Configuration = Schema.Record(Schema.String, Schema.Unknown);
 const decodeConfiguration = Schema.decodeEffect(Schema.fromJsonString(Configuration));
-const decodeConfigurationObject = Schema.decodeUnknownEffect(Configuration);
+
+function isEmptyConfigurationObject(configuration: Record<string, unknown>): boolean {
+  return Object.values(configuration).every(
+    (value) =>
+      Predicate.isObject(value) && !Array.isArray(value) && Object.keys(value).length === 0,
+  );
+}
 
 type AntigravityTextRuntime = Pick<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -59,8 +75,10 @@ type AntigravityTextRuntime = Pick<
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
   readonly defaultModel?: Effect.Effect<string | undefined>;
+  readonly resolveAttachmentPath?: (attachment: ChatAttachment) => string | null;
   readonly makeRuntime: (
     cwd: string,
+    isolatedProfileDirectory: string,
   ) => Effect.Effect<AntigravityTextRuntime, AcpError | ProviderSetupError, Scope.Scope>;
   readonly withProcess: <A, E, R>(
     stop: Effect.Effect<void>,
@@ -68,7 +86,7 @@ export interface AntigravityTextGenerationOptions {
   ) => Effect.Effect<A, E | ProviderSetupError, R | Scope.Scope>;
 }
 
-/** Global hooks and MCP servers can run before a helper can deny a tool request. */
+/** Global hooks, MCP servers, and plugins can run before a helper can deny a tool request. */
 export const isAntigravityTextGenerationAvailable = Effect.fn(
   "isAntigravityTextGenerationAvailable",
 )(function* (profileDirectory: string) {
@@ -88,18 +106,22 @@ export const isAntigravityTextGenerationAvailable = Effect.fn(
       Effect.flatMap((text) =>
         text.trim().length === 0
           ? Effect.succeed(true)
-          : decodeConfiguration(text).pipe(
-              Effect.flatMap((configuration) =>
-                decodeConfigurationObject(
-                  configuration[name === "hooks.json" ? "hooks" : "mcpServers"] ?? configuration,
-                ),
-              ),
-              Effect.map((configuration) => Object.keys(configuration).length === 0),
-            ),
+          : decodeConfiguration(text).pipe(Effect.map(isEmptyConfigurationObject)),
       ),
       Effect.orElseSucceed(() => false),
     );
     if (!empty) return false;
+  }
+  const pluginsPath = path.join(profileDirectory, "config", "plugins");
+  if (yield* fs.exists(pluginsPath)) {
+    const info = yield* fs.stat(pluginsPath).pipe(Effect.option);
+    if (Option.isNone(info) || info.value.type !== "Directory") {
+      return false;
+    }
+    const entries = yield* fs.readDirectory(pluginsPath).pipe(Effect.option);
+    if (Option.isNone(entries) || entries.value.length > 0) {
+      return false;
+    }
   }
   return true;
 });
@@ -152,11 +174,28 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
           return yield* new TextGenerationError({
             operation,
             detail:
-              "Antigravity text generation is unavailable for profiles with global hooks or MCP configuration. Select another system model.",
+              "Antigravity text generation is unavailable for profiles with global hooks, MCP configuration, or plugins. Select another system model.",
           });
         }
 
         const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-antigravity-text-" });
+        // Isolate GEMINI_HOME to credentials and settings so global rules/skills/plugins cannot affect JSON replies.
+        const isolatedProfileDirectory = yield* Effect.acquireRelease(
+          fs.makeTempDirectory({ prefix: "zerocode-antigravity-text-home-" }),
+          (directory) =>
+            fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignoreCause),
+        );
+        const sourceAcpDir = path.join(options.profileDirectory, "antigravity-acp");
+        const stagedAcpDir = path.join(isolatedProfileDirectory, "antigravity-acp");
+        yield* fs.makeDirectory(stagedAcpDir, { recursive: true, mode: 0o700 });
+        for (const fileName of ["antigravity-oauth-token", "settings.json"] as const) {
+          const contents = yield* fs
+            .readFile(path.join(sourceAcpDir, fileName))
+            .pipe(Effect.option);
+          if (Option.isSome(contents)) {
+            yield* fs.writeFile(path.join(stagedAcpDir, fileName), contents.value, { mode: 0o600 });
+          }
+        }
         let sessionId: string | undefined;
         yield* Effect.addFinalizer(() =>
           removeAntigravitySessionFiles({
@@ -170,7 +209,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
         );
 
         const rawResult = yield* Effect.gen(function* () {
-          const runtime = yield* options.makeRuntime(cwd);
+          const runtime = yield* options.makeRuntime(cwd, isolatedProfileDirectory);
           yield* runtime.getEvents().pipe(
             Stream.runForEach((event) =>
               event._tag === "EventStreamBarrier"
@@ -264,13 +303,14 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                   cause,
                 }),
             });
-            const savedOptions = input.modelSelection.options;
-            if (savedOptions?.length) {
-              const thinking = antigravityThinkingConfig(yield* runtime.getConfigOptions);
-              const selected = savedOptions.find((option) => option.id === thinking?.id)?.value;
+            const thinking = antigravityThinkingConfig(yield* runtime.getConfigOptions);
+            if (thinking !== undefined) {
+              const explicit = input.modelSelection.options?.find(
+                (option) => option.id === thinking.id,
+              )?.value;
+              const selected =
+                typeof explicit === "string" ? explicit : DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
               if (
-                thinking !== undefined &&
-                typeof selected === "string" &&
                 selected !== thinking.currentValue &&
                 collectSessionConfigOptionValues(thinking).includes(selected)
               ) {
@@ -278,7 +318,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                   Effect.catchTags({
                     AcpRequestError: (error) =>
                       error.code === -32602
-                        ? Effect.logDebug("Antigravity rejected the saved thinking level", {
+                        ? Effect.logDebug("Antigravity rejected the thinking level", {
                             optionId: thinking.id,
                             value: selected,
                           })
@@ -288,19 +328,64 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               }
             }
 
-            const result = yield* runtime.prompt({
-              prompt: [
-                {
-                  type: "text",
-                  text: [
-                    "Use only the input below. Do not use tools, read or write files, run commands, or ask questions.",
-                    "Return only the requested JSON object.",
-                    "",
-                    input.prompt,
-                  ].join("\n"),
-                },
-              ],
-            });
+            const promptBlocks: Array<EffectAcpSchema.ContentBlock> = [
+              {
+                type: "text",
+                text: [
+                  "Use only the input below. Do not use tools, read or write files, run commands, or ask questions.",
+                  "Return only the requested JSON object.",
+                  "",
+                  input.prompt,
+                ].join("\n"),
+              },
+            ];
+            if (
+              input.attachments?.length &&
+              options.resolveAttachmentPath !== undefined &&
+              started.initializeResult.agentCapabilities?.promptCapabilities?.image === true
+            ) {
+              let totalImageBytes = 0;
+              for (const attachment of input.attachments) {
+                if (attachment.type !== "image") continue;
+                const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+                if (!IMAGE_MIME_TYPES.has(mimeType)) continue;
+                const attachmentPath = options.resolveAttachmentPath(attachment);
+                if (!attachmentPath) continue;
+                const info = yield* fs.stat(attachmentPath).pipe(Effect.option);
+                if (Option.isNone(info) || info.value.type !== "File") continue;
+                const size = Number(info.value.size);
+                if (
+                  size <= 0 ||
+                  size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES ||
+                  totalImageBytes + size > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+                ) {
+                  continue;
+                }
+                const bytes = yield* fs
+                  .stream(attachmentPath, { bytesToRead: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1 })
+                  .pipe(
+                    Stream.runCollect,
+                    Effect.map((chunks) => Buffer.concat(chunks)),
+                    Effect.option,
+                  );
+                if (
+                  Option.isNone(bytes) ||
+                  bytes.value.length === 0 ||
+                  bytes.value.length > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES ||
+                  totalImageBytes + bytes.value.length > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+                ) {
+                  continue;
+                }
+                totalImageBytes += bytes.value.length;
+                promptBlocks.push({
+                  type: "image",
+                  data: bytes.value.toString("base64"),
+                  mimeType,
+                });
+              }
+            }
+
+            const result = yield* runtime.prompt({ prompt: promptBlocks });
             if (yield* Deferred.isDone(rejected)) {
               return yield* Deferred.await(rejected);
             }

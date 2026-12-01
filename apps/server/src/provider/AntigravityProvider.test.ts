@@ -31,6 +31,7 @@ import type { ServerProvider, ServerProviderUsageLimits } from "@zerocode/contra
 import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
+  type AntigravityThinkingLevels,
 } from "./AntigravityProvider.ts";
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 
@@ -140,10 +141,14 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly rememberedSupportsNativeGoals?: boolean;
+    readonly rememberedThinkingLevels?: AntigravityThinkingLevels;
     readonly withUsageLimits?: boolean;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
+  const savedNativeGoals = yield* Ref.make<ReadonlyArray<boolean>>([]);
+  const savedThinkingLevels = yield* Ref.make<ReadonlyArray<AntigravityThinkingLevels>>([]);
   const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
   const probeCalls = yield* Ref.make(0);
   const safetyCalls = yield* Ref.make(0);
@@ -165,6 +170,16 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
       rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
+      ...(options.rememberedSupportsNativeGoals !== undefined
+        ? { rememberedSupportsNativeGoals: options.rememberedSupportsNativeGoals }
+        : {}),
+      rememberSupportsNativeGoals: (supported) =>
+        Ref.update(savedNativeGoals, (saved) => [...saved, supported]),
+      ...(options.rememberedThinkingLevels
+        ? { rememberedThinkingLevels: options.rememberedThinkingLevels }
+        : {}),
+      rememberThinkingLevels: (levels) =>
+        Ref.update(savedThinkingLevels, (saved) => [...saved, levels]),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
@@ -212,6 +227,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     initialize,
     nextPublish,
     savedRuntimeModes,
+    savedNativeGoals,
+    savedThinkingLevels,
   };
 });
 
@@ -1132,6 +1149,86 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
 
         yield* harness.provider.snapshot.refreshUsage!;
         expect(yield* Ref.get(harness.usageInvalidations)).toBe(invalidationsBefore + 1);
+      }),
+  );
+
+  it.effect(
+    "persists and rehydrates supportsNativeGoals and per-model thinking levels across restarts",
+    () =>
+      Effect.gen(function* () {
+        const thinking = (currentValue: string, levels: ReadonlyArray<string>) =>
+          ({
+            id: "thought_level",
+            name: "Thinking Level",
+            category: "thought_level",
+            type: "select",
+            currentValue,
+            options: levels.map((value) => ({ value, name: value })),
+          }) satisfies EffectAcpSchema.SessionConfigOption;
+        const catalogModels = {
+          ...modelConfig,
+          currentValue: "neon",
+          options: [
+            { value: "neon", name: "Neon" },
+            { value: "carbon", name: "Carbon" },
+          ],
+        } satisfies EffectAcpSchema.SessionConfigOption;
+
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        expect(yield* harness.provider.supportsNativeGoals).toBe(false);
+
+        yield* harness.provider.onSessionStarted({
+          ...started,
+          sessionSetupResult: {
+            sessionId: "session-1",
+            configOptions: [catalogModels, thinking("high", ["low", "high"])],
+          },
+        });
+        yield* harness.provider.onConfigOptionsUpdated(
+          [{ ...catalogModels, currentValue: "carbon" }, thinking("medium", ["low", "medium"])],
+          { fromCatalogProbe: true },
+        );
+        yield* harness.provider.onAvailableCommands([
+          ...commands,
+          { name: "goal", description: "Run a native goal" },
+        ]);
+
+        expect(yield* harness.provider.supportsNativeGoals).toBe(true);
+        expect(yield* Ref.get(harness.savedNativeGoals)).toEqual([true]);
+        const persistedThinking = (yield* Ref.get(harness.savedThinkingLevels)).at(-1)!;
+        expect(persistedThinking.get("neon")?.currentValue).toBe("high");
+        expect(persistedThinking.get("carbon")?.currentValue).toBe("medium");
+
+        // Rehydrated provider knows supportsNativeGoals before any session opens and preserves
+        // thinking levels for every model when a session opens on only one model.
+        const restarted = yield* makeHarness({
+          rememberedSupportsNativeGoals: true,
+          rememberedThinkingLevels: persistedThinking,
+        });
+        expect(yield* restarted.provider.supportsNativeGoals).toBe(true);
+        yield* restarted.initialize;
+        yield* restarted.provider.onSessionStarted(
+          {
+            ...started,
+            sessionSetupResult: {
+              sessionId: "session-after-restart",
+              configOptions: [catalogModels, thinking("high", ["low", "high"])],
+            },
+          },
+          "/workspace",
+        );
+        const afterRestart = yield* restarted.provider.snapshot.getSnapshot;
+        expect(
+          afterRestart.models.find((model) => model.slug === "carbon")?.capabilities
+            ?.optionDescriptors?.[0],
+        ).toMatchObject({ id: "thought_level", currentValue: "medium" });
+
+        // Signing out clears both supportsNativeGoals and persisted thinking levels.
+        yield* restarted.provider.onSignedOut;
+        expect(yield* restarted.provider.supportsNativeGoals).toBe(false);
+        expect(yield* Ref.get(restarted.savedNativeGoals)).toEqual([false]);
+        expect((yield* Ref.get(restarted.savedThinkingLevels)).at(-1)?.size).toBe(0);
       }),
   );
 });

@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -79,13 +80,16 @@ const removedEnvironmentKeys = new Set([
   "ELECTRON_RUN_AS_NODE",
   // An inherited pipe whose owner exited makes Electron-as-Node print Crashpad errors to stderr.
   "CHROME_CRASHPAD_PIPE_NAME",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "SSH_CONNECTION",
 ]);
 
 export interface AntigravityProfile {
   readonly platform: NodeJS.Platform;
   readonly geminiHome: string;
   readonly acpDirectory: string;
-  readonly tokenPath: string;
   readonly tempDirectory: string;
   readonly browserCommand: string;
   readonly caBundlePath?: string;
@@ -336,6 +340,36 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
 const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
 const encodeRuleCopies = Schema.encodeSync(RuleCopiesJson);
+const decodeUnknownJsonRecord = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+/** Windows copies skills.json into GEMINI_HOME; resolve relative paths against ~/.gemini/config. */
+function rewriteWindowsSkillsConfig(path: Path.Path, source: string, baseDir: string): string {
+  const decoded = decodeUnknownJsonRecord(source);
+  if (Option.isNone(decoded)) return source;
+  let changed = false;
+  const rewriteList = (value: unknown): unknown => {
+    if (!Array.isArray(value)) return value;
+    return value.map((item: unknown) => {
+      if (
+        !Predicate.isObject(item) ||
+        Array.isArray(item) ||
+        typeof item.path !== "string" ||
+        item.path.trim().length === 0 ||
+        path.isAbsolute(item.path)
+      ) {
+        return item;
+      }
+      changed = true;
+      return { ...item, path: path.resolve(baseDir, item.path) };
+    });
+  };
+  const rewritten: Record<string, unknown> = { ...decoded.value };
+  if ("entries" in rewritten) rewritten.entries = rewriteList(rewritten.entries);
+  if ("inherits" in rewritten) rewritten.inherits = rewriteList(rewritten.inherits);
+  return changed ? JSON.stringify(rewritten) : source;
+}
 
 /** Copies refresh each launch; the recorded copy keeps a file the profile owns or edited untouched. */
 const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles")(
@@ -352,6 +386,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
     const copies: Record<string, string> = {
       ...Option.getOrElse(decodeRuleCopies(manifestText), () => ({})),
     };
+    const skillsConfigBaseDir = path.join(input.userHome, ".gemini", "config");
     for (const segments of antigravityUserConfigFiles) {
       const key = segments.join("/");
       const link = path.join(input.profileDirectory, ...segments);
@@ -368,9 +403,13 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           delete copies[key];
           return;
         }
+        const written =
+          key === "config/skills.json"
+            ? rewriteWindowsSkillsConfig(path, source, skillsConfigBaseDir)
+            : source;
         yield* fs.makeDirectory(path.dirname(link), { recursive: true });
-        yield* fs.writeFileString(link, source);
-        copies[key] = source;
+        yield* fs.writeFileString(link, written);
+        copies[key] = written;
       }).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Antigravity user configuration is not copied into the profile.", {
@@ -399,6 +438,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
   readonly tempDirectory?: string;
+  readonly includeUserConfig?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -467,7 +507,6 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     platform,
     geminiHome,
     acpDirectory,
-    tokenPath: path.join(acpDirectory, "acp_token.json"),
     tempDirectory,
     browserCommand,
     ...(caBundlePath === undefined ? {} : { caBundlePath }),
@@ -512,7 +551,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     ),
   );
 
-  for (const directory of [geminiHome, acpDirectory, tempDirectory]) {
+  const conversationsDirectory = path.join(acpDirectory, "conversations");
+  for (const directory of [geminiHome, acpDirectory, conversationsDirectory, tempDirectory]) {
     yield* fs
       .makeDirectory(directory, { recursive: true, mode: 0o700 })
       .pipe(
@@ -537,9 +577,11 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
-  yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
-  if (platform === "win32") {
-    yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+  if (input.includeUserConfig !== false) {
+    yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
+    if (platform === "win32") {
+      yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+    }
   }
   return profile;
 });

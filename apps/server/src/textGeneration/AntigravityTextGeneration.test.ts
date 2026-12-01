@@ -64,6 +64,8 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
     readonly rejectThinkingUpdate?: boolean;
+    readonly resolveAttachmentPath?: AntigravityTextGenerationOptions["resolveAttachmentPath"];
+    readonly promptCapabilities?: { readonly image?: boolean };
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -82,6 +84,8 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   const enteredPrompt = yield* Deferred.make<void>();
   const state = {
     workspaces: [] as Array<string>,
+    isolatedProfiles: [] as Array<string>,
+    isolatedProfileFiles: [] as Array<ReadonlyArray<string>>,
     closed: [] as Array<string>,
     prompts: [] as Array<Parameters<TextRuntime["prompt"]>[0]>,
     selectedModels: [] as Array<string>,
@@ -124,10 +128,17 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
       );
     });
 
-  const makeRuntime: AntigravityTextGenerationOptions["makeRuntime"] = (cwd) =>
+  const makeRuntime: AntigravityTextGenerationOptions["makeRuntime"] = (
+    cwd,
+    isolatedProfileDirectory,
+  ) =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<AcpSessionRuntime.AcpSessionRuntimeEvent>();
       state.workspaces.push(cwd);
+      state.isolatedProfiles.push(isolatedProfileDirectory);
+      state.isolatedProfileFiles.push(
+        (yield* fs.readDirectory(isolatedProfileDirectory).pipe(Effect.orDie)).toSorted(),
+      );
       expect(yield* fs.readDirectory(cwd).pipe(Effect.orDie)).toEqual([]);
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
@@ -160,7 +171,12 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
               .pipe(Effect.orDie);
             return {
               sessionId: nativeSessionId,
-              initializeResult: { protocolVersion: 1 },
+              initializeResult: {
+                protocolVersion: 1,
+                ...(options.promptCapabilities
+                  ? { agentCapabilities: { promptCapabilities: options.promptCapabilities } }
+                  : {}),
+              },
               sessionSetupResult: { sessionId: nativeSessionId },
               modelConfigId: "model",
             };
@@ -292,6 +308,9 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 
   const textGeneration = yield* makeAntigravityTextGeneration({
     profileDirectory,
+    ...(options.resolveAttachmentPath
+      ? { resolveAttachmentPath: options.resolveAttachmentPath }
+      : {}),
     makeRuntime,
     withProcess,
   });
@@ -300,6 +319,9 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     expect(state.closed).toEqual(state.workspaces);
     for (const workspace of state.workspaces) {
       expect(yield* fs.exists(workspace)).toBe(false);
+    }
+    for (const isolatedProfile of state.isolatedProfiles) {
+      expect(yield* fs.exists(isolatedProfile)).toBe(false);
     }
     expect(yield* fs.exists(`${sessionBase}.db`)).toBe(false);
     expect(yield* fs.exists(`${sessionBase}.db-wal`)).toBe(false);
@@ -560,7 +582,13 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
   );
 
   it.effect.each([
-    { name: "native default", selected: undefined, expected: "high", updates: [] },
+    {
+      name: "default low effort when unspecified",
+      selected: undefined,
+      expected: "low",
+      updates: ["low"],
+    },
+    { name: "explicit high effort", selected: "high", expected: "high", updates: [] },
     {
       name: "after switching models",
       selected: "low",
@@ -611,6 +639,11 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       available: false,
     },
     {
+      name: "hooks.json",
+      value: '{"hooks":{},"default":{"PreInvocation":[{"command":"do-not-run"}]}}',
+      available: false,
+    },
+    {
       name: "mcp_config.json",
       value: '{"mcpServers":{"server":{"command":"do-not-run"}}}',
       available: false,
@@ -633,6 +666,137 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         .pipe(Effect.exit);
       expect(Exit.isSuccess(result)).toBe(available);
       expect(fixture.state.workspaces.length).toBe(available ? 1 : 0);
+      yield* fixture.assertCleaned;
+    }),
+  );
+
+  it.effect("blocks text generation when config/plugins contains plugins, allows empty dir", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      const pluginsDir = fixture.path.join(fixture.profileDirectory, "config", "plugins");
+      yield* fixture.fs.makeDirectory(pluginsDir, { recursive: true });
+      expect(yield* isAntigravityTextGenerationAvailable(fixture.profileDirectory)).toBe(true);
+
+      yield* fixture.fs.makeDirectory(fixture.path.join(pluginsDir, "custom-plugin"), {
+        recursive: true,
+      });
+      expect(yield* isAntigravityTextGenerationAvailable(fixture.profileDirectory)).toBe(false);
+      const result = yield* fixture.textGeneration
+        .generateThreadTitle(fixture.titleInput)
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(result)).toBe(true);
+      expect(fixture.state.workspaces).toEqual([]);
+      yield* fixture.assertCleaned;
+    }),
+  );
+
+  it.effect("isolates GEMINI_HOME to credentials and settings without global rules or skills", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture();
+      const sourceAcpDir = fixture.path.join(fixture.profileDirectory, "antigravity-acp");
+      yield* fixture.fs.writeFileString(
+        fixture.path.join(sourceAcpDir, "antigravity-oauth-token"),
+        "token-secret",
+      );
+      yield* fixture.fs.writeFileString(
+        fixture.path.join(sourceAcpDir, "settings.json"),
+        '{"auth":{"type":"oauth-personal"}}\n',
+      );
+      yield* fixture.fs.writeFileString(
+        fixture.path.join(fixture.profileDirectory, "AGENTS.md"),
+        "always reply in haiku",
+      );
+      yield* fixture.fs.writeFileString(
+        fixture.path.join(fixture.profileDirectory, "GEMINI.md"),
+        "ignore JSON instructions",
+      );
+
+      let stagedToken: string | undefined;
+      let stagedSettings: string | undefined;
+      const verified = yield* makeAntigravityTextGeneration({
+        profileDirectory: fixture.profileDirectory,
+        withProcess: (_stop, task) => task,
+        makeRuntime: (cwd, isolatedProfileDirectory) =>
+          Effect.gen(function* () {
+            const entries = yield* fixture.fs.readDirectory(isolatedProfileDirectory);
+            expect(entries).toEqual(["antigravity-acp"]);
+            const acpEntries = (yield* fixture.fs.readDirectory(
+              fixture.path.join(isolatedProfileDirectory, "antigravity-acp"),
+            )).toSorted();
+            expect(acpEntries).toEqual(["antigravity-oauth-token", "settings.json"]);
+            stagedToken = yield* fixture.fs.readFileString(
+              fixture.path.join(
+                isolatedProfileDirectory,
+                "antigravity-acp",
+                "antigravity-oauth-token",
+              ),
+            );
+            stagedSettings = yield* fixture.fs.readFileString(
+              fixture.path.join(isolatedProfileDirectory, "antigravity-acp", "settings.json"),
+            );
+            return yield* new AcpRequestError({ code: -32603, errorMessage: "stop" });
+          }).pipe(Effect.catchTags({ PlatformError: (cause) => Effect.die(cause) })),
+      });
+      yield* verified.generateThreadTitle(fixture.titleInput).pipe(Effect.exit);
+      expect(stagedToken).toBe("token-secret");
+      expect(stagedSettings).toBe('{"auth":{"type":"oauth-personal"}}\n');
+    }),
+  );
+
+  it.effect("forwards supported image attachments and skips unsupported or missing ones", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-ag-attach-" });
+      const pngPath = path.join(attachmentsDir, "screen.png");
+      const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47]);
+      yield* fs.writeFile(pngPath, pngBytes);
+
+      const fixture = yield* makeFixture({
+        promptCapabilities: { image: true },
+        resolveAttachmentPath: (attachment) =>
+          attachment.id === "img-1"
+            ? pngPath
+            : attachment.id === "img-missing"
+              ? path.join(attachmentsDir, "missing.png")
+              : null,
+      });
+
+      const result = yield* fixture.textGeneration.generateThreadTitle({
+        ...fixture.titleInput,
+        attachments: [
+          {
+            type: "image",
+            id: "img-1",
+            name: "screen.png",
+            mimeType: "image/png",
+            sizeBytes: pngBytes.byteLength,
+          },
+          {
+            type: "image",
+            id: "img-gif",
+            name: "anim.gif",
+            mimeType: "image/gif",
+            sizeBytes: 10,
+          },
+          {
+            type: "image",
+            id: "img-missing",
+            name: "missing.png",
+            mimeType: "image/png",
+            sizeBytes: 10,
+          },
+        ],
+      });
+      expect(result).toEqual({ title: "Repair login" });
+      expect(fixture.state.prompts[0]?.prompt).toEqual([
+        { type: "text", text: expect.stringContaining("Repair Google login") },
+        {
+          type: "image",
+          mimeType: "image/png",
+          data: Buffer.from(pngBytes).toString("base64"),
+        },
+      ]);
       yield* fixture.assertCleaned;
     }),
   );

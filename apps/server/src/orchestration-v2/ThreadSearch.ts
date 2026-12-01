@@ -256,6 +256,7 @@ export const messageHitsQuery = (
         AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
           IS NOT 'subagent'
         AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
+        AND COALESCE(json_extract(threads.payload_json, '$.ephemeral'), 0) <> 1
     )
     ${
       match === null
@@ -456,6 +457,8 @@ export const make = Effect.gen(function* () {
           IS NOT 'subagent'
         AND CASE WHEN json_valid(threads.payload_json)
           THEN json_extract(threads.payload_json, '$.lineage.sideChat') END IS NOT 1
+        AND CASE WHEN json_valid(threads.payload_json)
+          THEN COALESCE(json_extract(threads.payload_json, '$.ephemeral'), 0) ELSE 0 END <> 1
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
     `,
   });
@@ -490,6 +493,8 @@ export const make = Effect.gen(function* () {
         AND CASE WHEN json_valid(threads.payload_json)
           THEN json_extract(threads.payload_json, '$.lineage.sideChat') END IS NOT 1
         AND CASE WHEN json_valid(threads.payload_json)
+          THEN COALESCE(json_extract(threads.payload_json, '$.ephemeral'), 0) ELSE 0 END <> 1
+        AND CASE WHEN json_valid(threads.payload_json)
           THEN json_extract(threads.payload_json, '$.settledOverride') END = 'settled'
         AND CASE WHEN json_valid(threads.payload_json)
           THEN json_extract(threads.payload_json, '$.settledAt') END < ${before}
@@ -516,6 +521,8 @@ export const make = Effect.gen(function* () {
           IS NOT 'subagent'
         AND CASE WHEN json_valid(threads.payload_json)
           THEN json_extract(threads.payload_json, '$.lineage.sideChat') END IS NOT 1
+        AND CASE WHEN json_valid(threads.payload_json)
+          THEN COALESCE(json_extract(threads.payload_json, '$.ephemeral'), 0) ELSE 0 END <> 1
         AND CASE WHEN json_valid(threads.payload_json)
           THEN json_extract(threads.payload_json, '$.settledOverride') END = 'settled'
         AND CASE WHEN json_valid(threads.payload_json)

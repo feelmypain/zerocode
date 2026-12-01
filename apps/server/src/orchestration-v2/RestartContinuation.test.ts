@@ -630,18 +630,32 @@ const backgroundSubagent = {
     id: "turn-item:background-subagent",
   },
 };
-const devServer = {
+const backgroundCommand = {
   turnItem: {
-    id: "turn-item:dev-server",
+    id: "turn-item:background-command",
     runId,
     nodeId: null,
     providerThreadId,
     providerInstanceId: instanceId,
     type: "command_execution",
-    input: "vp run dev",
+    input: "vp run test",
     status: "running",
   },
-  work: { kind: "shell" as const, label: "vp run dev", id: "turn-item:dev-server" },
+  work: { kind: "shell" as const, label: "vp run test", id: "turn-item:background-command" },
+};
+const detachedDevServer = {
+  rosterTask: {
+    taskId: "dev-server",
+    kind: "command" as const,
+    description: "vp run dev",
+    awaited: false as const,
+  },
+  work: {
+    kind: "shell" as const,
+    label: "vp run dev (id dev-server)",
+    id: "dev-server",
+    awaited: false as const,
+  },
 };
 
 const unacceptedFollowUp = {
@@ -656,8 +670,9 @@ const unacceptedFollowUp = {
 it.effect.each([
   ["completed", scratchProjectId, backgroundSubagent, true, ""],
   ["waiting", ProjectId.make("restart-project"), backgroundSubagent, true, ""],
-  ["completed", ProjectId.make("restart-project"), devServer, false, ""],
-  ["waiting", scratchProjectId, devServer, false, ""],
+  ["completed", ProjectId.make("restart-project"), backgroundCommand, true, ""],
+  ["completed", ProjectId.make("restart-project"), detachedDevServer, false, ""],
+  ["waiting", scratchProjectId, detachedDevServer, false, ""],
   [
     "completed",
     ProjectId.make("restart-project"),
@@ -677,8 +692,12 @@ it.effect.each([
           { ...base.runs[0]!, status },
           ...(followUp === "" ? [] : [{ ...base.runs[0]!, ...unacceptedFollowUp }]),
         ],
+        providerThreads:
+          "rosterTask" in background
+            ? [{ ...base.providerThreads[0]!, pendingBackgroundTasks: [background.rosterTask] }]
+            : base.providerThreads,
         providerTurns: [{ ...base.providerTurns[0]!, status: "completed" }],
-        turnItems: [background.turnItem],
+        turnItems: "turnItem" in background ? [background.turnItem] : [],
         subagents:
           background === backgroundSubagent
             ? [
@@ -755,8 +774,11 @@ it.effect.each([
         assert.lengthOf(commits, 1);
         const events = commits[0]!.events;
         assert.isTrue(
-          events.some(
-            (event) => event.type === "turn-item.updated" && event.payload.status === "cancelled",
+          events.some((event) =>
+            "turnItem" in background
+              ? event.type === "turn-item.updated" && event.payload.status === "cancelled"
+              : event.type === "provider-thread.updated" &&
+                event.payload.pendingBackgroundTasks?.length === 0,
           ),
         );
         const note = events.find((event) => event.type === "run.background-work-cancelled");
@@ -802,7 +824,7 @@ it.effect("wakes a run whose subagent's own shell the restart cut, past a wake i
       status: "starting",
       startedAt: null,
     };
-    const withShell = (parentTaskId?: string) =>
+    const withShell = (parentTaskId?: string, awaited?: boolean) =>
       ({
         ...base,
         runs: [{ ...base.runs[0]!, status: "waiting", startedAt: now }, cutWake],
@@ -816,6 +838,7 @@ it.effect("wakes a run whose subagent's own shell the restart cut, past a wake i
                 taskId: "shell:1",
                 description: "sleep 150",
                 ...(parentTaskId === undefined ? {} : { parentTaskId }),
+                ...(awaited === undefined ? {} : { awaited }),
               },
             ],
           },
@@ -823,7 +846,8 @@ it.effect("wakes a run whose subagent's own shell the restart cut, past a wake i
         providerTurns: [{ ...base.providerTurns[0]!, status: "completed" }],
       }) as unknown as OrchestrationV2ThreadProjection;
     assert.equal(restartContinuationRun(withShell("agent:1"), now)?.id, runId);
-    assert.isUndefined(restartContinuationRun(withShell(), now));
+    assert.equal(restartContinuationRun(withShell(), now)?.id, runId);
+    assert.isUndefined(restartContinuationRun(withShell(undefined, false), now));
 
     const texts = yield* continuationTexts({
       ...base,

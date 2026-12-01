@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -7,8 +8,10 @@ import * as NodeZlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 
 import {
+  nativeListTranscriptFiles,
   nativeScanAntigravityBatch,
   resolveTranscriptScannerBinaryPath,
+  setNativeTranscriptScannerSpawnerForTest,
   stopNativeTranscriptScanner,
 } from "./nativeTranscriptScanner.ts";
 import { TEST_FORMATS } from "./usageTestFormats.ts";
@@ -335,5 +338,65 @@ describe("nativeTranscriptScanner", () => {
       nativeScanAntigravityBatch([{ childId: "c-1", path: childOnePath }]),
     );
     expect(disabledResult).toBeNull();
+  });
+
+  it("keeps concurrent usage scans alive when an older binary rejects scanAntigravityBatch with id 0", async () => {
+    let spawnCount = 0;
+    const legacyScannerScript = `
+      const rl = require("node:readline").createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.type === "shutdown") {
+          process.stdout.write(JSON.stringify({ id: msg.id, ok: true }) + "\\n");
+          process.exit(0);
+        }
+        if (msg.type === "scanAntigravityBatch") {
+          process.stdout.write(JSON.stringify({
+            id: 0,
+            ok: false,
+            error: "invalid command: unknown variant \`scanAntigravityBatch\`, expected one of \`list\`, \`scanBatch\`, \`shutdown\`"
+          }) + "\\n");
+          return;
+        }
+        if (msg.type === "list") {
+          setTimeout(() => {
+            process.stdout.write(JSON.stringify({
+              id: msg.id,
+              ok: true,
+              result: { files: [], walked: [msg.root], failedPaths: 0 }
+            }) + "\\n");
+          }, 50);
+        }
+      });
+    `;
+
+    setNativeTranscriptScannerSpawnerForTest(() => {
+      spawnCount += 1;
+      return NodeChildProcess.spawn(process.execPath, ["-e", legacyScannerScript], {
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+      });
+    });
+
+    try {
+      const [listed, agy] = await Promise.all([
+        nativeListTranscriptFiles(dir, 0),
+        nativeScanAntigravityBatch([{ childId: "c-1", path: NodePath.join(dir, "c-1.jsonl") }]),
+      ]);
+      expect(agy).toBeNull();
+      expect(listed).toEqual({ files: [], walked: [dir], failedPaths: 0 });
+      expect(spawnCount).toBe(1);
+
+      // Worker remained alive and AGY scanning is now cached as unsupported without re-spawning.
+      const secondAgy = await nativeScanAntigravityBatch([
+        { childId: "c-2", path: NodePath.join(dir, "c-2.jsonl") },
+      ]);
+      const secondList = await nativeListTranscriptFiles(dir, 0);
+      expect(secondAgy).toBeNull();
+      expect(secondList).toEqual({ files: [], walked: [dir], failedPaths: 0 });
+      expect(spawnCount).toBe(1);
+    } finally {
+      setNativeTranscriptScannerSpawnerForTest(undefined);
+    }
   });
 });

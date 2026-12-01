@@ -14,6 +14,7 @@ import {
 } from "@zerocode/provider-core/server/usageLimits";
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import { resolveSpawnCommand } from "@zerocode/shared/shell";
+import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,7 +29,8 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const SESSION_MINS = 5 * 60;
 const WEEK_MINS = 7 * 24 * 60;
-const DEFAULT_USAGE_PROBE_TIMEOUT_MS = 15_000;
+const DEFAULT_USAGE_PROBE_TIMEOUT_MS = 25_000;
+const DEFAULT_WINDOWS_USAGE_PROBE_TIMEOUT_MS = 75_000;
 const utf8Decoder = new TextDecoder();
 
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
@@ -305,6 +307,7 @@ export function parseAntigravityUsageLimitsJson(
 
 export interface ProbeAntigravityUsageLimitsInput {
   readonly profileDirectory: string;
+  readonly tempDirectory?: string;
   readonly resolveExecutable: Effect.Effect<
     { readonly executablePath: string } | undefined,
     never,
@@ -381,11 +384,8 @@ export const probeAntigravityUsageLimits = Effect.fn("probeAntigravityUsageLimit
   FileSystem.FileSystem | Path.Path | Digest.Digest | ChildProcessSpawner.ChildProcessSpawner
 > {
   const initialCheckedAt = DateTime.formatIso(yield* DateTime.now);
-  if (
-    input.authMethod !== undefined &&
-    input.authMethod !== "oauth-personal" &&
-    input.authMethod !== "oauth-business"
-  ) {
+  // Only oauth-personal forces file-backed token storage via SSH_CONNECTION.
+  if (input.authMethod !== undefined && input.authMethod !== "oauth-personal") {
     return makeUnavailableUsageLimits({ checkedAt: initialCheckedAt, reason: "unsupported" });
   }
 
@@ -404,20 +404,51 @@ export const probeAntigravityUsageLimits = Effect.fn("probeAntigravityUsageLimit
     return makeUnavailableUsageLimits({ checkedAt: initialCheckedAt, reason: "unsupported" });
   }
 
-  const credentialFingerprint = yield* digest
-    .digest(Digest.sha256, tokenBytes.value)
-    .pipe(Effect.map(Hex.encode), Effect.orDie);
+  const credentialFingerprint = yield* digest.digest(Digest.sha256, tokenBytes.value).pipe(
+    Effect.map(Hex.encode),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const platform = yield* HostProcess.Platform;
   const baseEnv = input.baseEnv ?? (yield* HostProcess.Environment);
+  const defaultTimeoutMs =
+    platform === "win32" ? DEFAULT_WINDOWS_USAGE_PROBE_TIMEOUT_MS : DEFAULT_USAGE_PROBE_TIMEOUT_MS;
   const timeoutMs = resolveProviderProbeTimeoutMs(
     "antigravity",
-    input.timeoutMs ?? DEFAULT_USAGE_PROBE_TIMEOUT_MS,
+    input.timeoutMs ?? defaultTimeoutMs,
     baseEnv,
   );
+  const printTimeoutSeconds = Math.max(1, Math.floor((timeoutMs * 0.8) / 1_000));
   const caBundlePath = yield* resolveLinuxCaBundle(baseEnv);
+
+  const probeFailed = DateTime.now.pipe(
+    Effect.map((now) =>
+      withFingerprint(
+        makeUnavailableUsageLimits({
+          checkedAt: DateTime.formatIso(now),
+          reason: "probeFailed",
+        }),
+        credentialFingerprint,
+      ),
+    ),
+  );
 
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      const tempHome = yield* fs.makeTempDirectoryScoped({ prefix: "ag-usage-" });
+      // Remove best-effort: Windows may briefly hold handles on unpacked PyInstaller files,
+      // and the next driver start sweeps leftovers under runtimeTemp.
+      const tempHome = yield* Effect.acquireRelease(
+        Effect.gen(function* () {
+          if (input.tempDirectory !== undefined) {
+            yield* fs.makeDirectory(input.tempDirectory, { recursive: true });
+          }
+          return yield* fs.makeTempDirectory({
+            ...(input.tempDirectory !== undefined ? { directory: input.tempDirectory } : {}),
+            prefix: "ag-usage-",
+          });
+        }),
+        (directory) =>
+          fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignoreCause),
+      );
       const geminiHome = path.join(tempHome, ".gemini");
       const stagedCliDir = path.join(geminiHome, "antigravity-cli");
       yield* fs.makeDirectory(stagedCliDir, { recursive: true, mode: 0o700 });
@@ -446,7 +477,14 @@ export const probeAntigravityUsageLimits = Effect.fn("probeAntigravityUsageLimit
           if (executable === undefined) return undefined;
           const spawnCommand = yield* resolveSpawnCommand(
             executable.executablePath,
-            ["-p", "/usage", "--output-format", "json", "--print-timeout", "10s"],
+            [
+              "-p",
+              "/usage",
+              "--output-format",
+              "json",
+              "--print-timeout",
+              `${printTimeoutSeconds}s`,
+            ],
             { env, extendEnv: false },
           );
           return yield* spawnAndCollect(
@@ -476,22 +514,14 @@ export const probeAntigravityUsageLimits = Effect.fn("probeAntigravityUsageLimit
 
       return parseAntigravityUsageLimitsJson(commandResult.value.stdout, {
         checkedAt,
-        credentialFingerprint,
+        ...(credentialFingerprint !== undefined ? { credentialFingerprint } : {}),
       });
     }),
   ).pipe(
-    Effect.catch(() =>
-      DateTime.now.pipe(
-        Effect.map((now) =>
-          withFingerprint(
-            makeUnavailableUsageLimits({
-              checkedAt: DateTime.formatIso(now),
-              reason: "probeFailed",
-            }),
-            credentialFingerprint,
-          ),
-        ),
-      ),
+    Effect.catch(() => probeFailed),
+    Effect.catchCauseIf(
+      (cause) => !Cause.hasInterruptsOnly(cause),
+      () => probeFailed,
     ),
   );
 });

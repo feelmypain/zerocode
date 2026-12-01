@@ -8126,10 +8126,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
   it.effect.each([
     ["failed", "shell", false],
-    ["completed", "shell", false],
-    ["waiting", "shell", false],
-    ["cancelled", "shell", false],
-    ["completed", "watchdog-monitor", false],
+    ["completed", "shell", true],
+    ["waiting", "shell", true],
+    ["cancelled", "shell", true],
+    ["completed", "detached-shell", false],
+    ["waiting", "detached-shell", false],
+    ["cancelled", "detached-shell", false],
+    ["completed", "detached-monitor", false],
     ["failed", "awaited-monitor", false],
     ["completed", "awaited-monitor", true],
     ["waiting", "awaited-monitor", true],
@@ -8192,12 +8195,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               payload: {
                 runId: original.id,
                 restartCancelledBackgroundWork: [
-                  kind === "shell"
-                    ? { kind, label: "sleep 25" }
-                    : {
-                        kind: "monitor",
+                  kind === "shell" || kind === "detached-shell"
+                    ? {
+                        kind: "shell" as const,
                         label: "sleep 25",
-                        ...(kind === "awaited-monitor" ? { awaited: true as const } : {}),
+                        ...(kind === "detached-shell" ? { awaited: false as const } : {}),
+                      }
+                    : {
+                        kind: "monitor" as const,
+                        label: "sleep 25",
+                        ...(kind === "awaited-monitor"
+                          ? { awaited: true as const }
+                          : { awaited: false as const }),
                       },
                 ],
               },
@@ -8505,7 +8514,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       work: "awaited-command" as const,
       settles: false,
     },
-    { name: "an unmarked background command", work: "command" as const, settles: true },
+    { name: "an unmarked background command", work: "command" as const, settles: false },
+    { name: "a detached background command", work: "detached-command" as const, settles: true },
     { name: "a task delegated to another thread", work: "delegated" as const, settles: true },
   ])("settling a completed turn that left $name running settles: $settles", ({ work, settles }) =>
     Effect.gen(function* () {
@@ -8579,7 +8589,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           result: null,
         },
       });
-      const roster = (awaited: boolean) => ({
+      const roster = (awaited: boolean | undefined) => ({
         id: EventId.make(`${threadId}:roster`),
         type: "provider-thread.updated" as const,
         threadId,
@@ -8591,7 +8601,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             {
               taskId: "background-command",
               kind: "command" as const,
-              ...(awaited ? { awaited: true as const } : {}),
+              ...(awaited === undefined ? {} : { awaited }),
             },
           ],
         },
@@ -8602,7 +8612,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             ? subagentItem("provider_native")
             : work === "delegated"
               ? subagentItem("app_owned")
-              : roster(work === "awaited-command"),
+              : roster(
+                  work === "awaited-command"
+                    ? true
+                    : work === "detached-command"
+                      ? false
+                      : undefined,
+                ),
           {
             id: EventId.make(`${threadId}:completed`),
             type: "run.updated",

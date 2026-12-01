@@ -192,7 +192,9 @@ const ANTIGRAVITY_ZEROCODE_MCP_TITLE = /^Run mcp_zerocode_(?<tool>[A-Za-z0-9_]+)
 // rawInput is the tool's own arguments.
 const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_]+)\??$/;
 
-function isAntigravityZeroCodeMcpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+function isAntigravityZeroCodeMcpRequest(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): boolean {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
   const proxiedTool = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
@@ -232,6 +234,7 @@ export function antigravityRuntimeModeForSessionMode(modeId: string): RuntimeMod
     case "yolo":
       return "full-access";
     case "auto_edit":
+    case "accept-edits":
       return "auto-accept-edits";
     case "auto":
       return "auto";
@@ -242,11 +245,21 @@ export function antigravityRuntimeModeForSessionMode(modeId: string): RuntimeMod
   }
 }
 
+export function antigravityModelConfigOption(
+  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
+) {
+  const option = configOptions?.find(
+    (candidate) =>
+      (candidate.id === "model" || candidate.category === "model") && candidate.type === "select",
+  );
+  return option?.type === "select" ? option : undefined;
+}
+
 export function antigravityModelOptions(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
 ) {
-  const model = configOptions.find((option) => option.id === "model");
-  if (model?.type !== "select") return [];
+  const model = antigravityModelConfigOption(configOptions);
+  if (model === undefined) return [];
   return model.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options));
 }
 
@@ -258,6 +271,17 @@ export function antigravityThinkingConfig(
   return option?.type === "select" ? option : undefined;
 }
 
+const LEGACY_ANTIGRAVITY_THINKING_SUFFIXES = new Set([
+  "-low",
+  "-medium",
+  "-high",
+  "-extra-low",
+  "-xhigh",
+  "-max",
+  "-minimal",
+  "-none",
+]);
+
 /**
  * Runtime 1.4 lists `gemini-3.8-flash` where 1.3 listed `gemini-3.8-flash-high`. The agent
  * still accepts the old IDs, so pass them through; the current model may have no thinking option.
@@ -268,24 +292,33 @@ function legacyAntigravityFamily(
 ) {
   return antigravityModelOptions(configOptions)
     .map((option) => option.value)
-    .filter((family) => model.startsWith(`${family}-`))
+    .filter(
+      (family) =>
+        model.startsWith(`${family}-`) &&
+        LEGACY_ANTIGRAVITY_THINKING_SUFFIXES.has(model.slice(family.length)),
+    )
     .toSorted((left, right) => right.length - left.length)[0];
 }
+
+const initialDefaultModelByRuntime = new WeakMap<object, string>();
 
 function resolveAntigravityModel(input: {
   readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
   readonly model: string | null | undefined;
   readonly defaultModel?: string | undefined;
+  readonly initialDefaultModel?: string | undefined;
 }): string | undefined {
-  const modelConfig = input.configOptions.find((option) => option.id === "model");
-  const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
+  const modelConfig = antigravityModelConfigOption(input.configOptions);
+  const current = modelConfig?.currentValue;
   if (input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL) return input.model;
   const options = antigravityModelOptions(input.configOptions);
-  return input.defaultModel &&
-    (options.some((option) => option.value === input.defaultModel) ||
-      legacyAntigravityFamily(input.configOptions, input.defaultModel) !== undefined)
-    ? input.defaultModel
-    : current;
+  const isAvailable = (candidate: string | undefined) =>
+    candidate !== undefined &&
+    (options.some((option) => option.value === candidate) ||
+      legacyAntigravityFamily(input.configOptions, candidate) !== undefined);
+  if (isAvailable(input.defaultModel)) return input.defaultModel;
+  if (isAvailable(input.initialDefaultModel)) return input.initialDefaultModel;
+  return current;
 }
 
 /** Never replace a saved selection with the default returned by a cold resume. */
@@ -297,15 +330,22 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     >;
     readonly model: string | null | undefined;
     readonly defaultModel?: string | undefined;
+    readonly initialDefaultModel?: string | undefined;
     readonly mapError: (cause: EffectAcpErrors.AcpError) => E;
   }): Effect.fn.Return<string | undefined, E> {
     const configOptions = yield* input.runtime.getConfigOptions;
-    const modelConfig = configOptions.find((option) => option.id === "model");
-    const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
+    const modelConfig = antigravityModelConfigOption(configOptions);
+    const current = modelConfig?.currentValue;
+    if (current !== undefined && !initialDefaultModelByRuntime.has(input.runtime)) {
+      initialDefaultModelByRuntime.set(input.runtime, current);
+    }
+    const rememberedDefault =
+      input.initialDefaultModel ?? initialDefaultModelByRuntime.get(input.runtime);
     const resolved = resolveAntigravityModel({
       configOptions,
       model: input.model,
       defaultModel: input.defaultModel,
+      initialDefaultModel: rememberedDefault,
     });
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
     if (resolved === undefined || (!explicit && resolved === current)) return current;
@@ -315,7 +355,7 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
       : legacyAntigravityFamily(configOptions, resolved);
     if (legacyFamily !== undefined) {
       yield* input.runtime
-        .setConfigOption("model", resolved, { allowUnlistedValue: true })
+        .setConfigOption(modelConfig?.id ?? "model", resolved, { allowUnlistedValue: true })
         .pipe(Effect.mapError(input.mapError));
       return legacyFamily;
     }

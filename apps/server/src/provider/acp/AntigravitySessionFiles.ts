@@ -94,7 +94,21 @@ async function readDatabaseWorkspacePaths(
     ) {
       return undefined;
     }
-    return metadata.workspaceUris.map((uri) => NodeURL.fileURLToPath(uri));
+    const workspacePaths: Array<string> = [];
+    for (const uri of metadata.workspaceUris) {
+      if (/^file:/i.test(uri)) {
+        try {
+          workspacePaths.push(NodeURL.fileURLToPath(uri));
+        } catch {
+          return undefined;
+        }
+      } else if (/^[a-z][a-z0-9+.-]+:/i.test(uri)) {
+        return undefined;
+      } else {
+        workspacePaths.push(uri);
+      }
+    }
+    return workspacePaths;
   } catch {
     return undefined;
   } finally {
@@ -134,7 +148,7 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
       const metadata = yield* fs
         .readFileString(`${base}.meta`)
         .pipe(Effect.flatMap(decodeSessionMetadata));
-      if (metadata.cwd !== input.cwd) {
+      if ((yield* pathKey(fs, path, metadata.cwd)) !== (yield* pathKey(fs, path, input.cwd))) {
         return;
       }
     } else {

@@ -60,7 +60,8 @@ interface AuthSnapshot {
 interface AuthFlow {
   readonly id: string;
   readonly ownerSessionId: string;
-  readonly expiresAtMillis: number;
+  readonly submitted: Deferred.Deferred<void>;
+  expiresAtMillis: number;
   state: ProviderAuthState;
   pending: AntigravityAuthorizationUrl | undefined;
   initialized: boolean;
@@ -333,60 +334,141 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
       yield* stopSessions.pipe(Effect.ensuring(stopOwnedProcesses));
       const signedIn = yield* Effect.scoped(
         Effect.gen(function* () {
-          const login = yield* (
-            options.codeLogin?.({
-              onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url, "code"),
-            }) ?? Effect.undefined
+          const loginHint = yield* publishStartingHint(flow, STARTUP_HINT_MS, NOT_STARTED_MESSAGE);
+          const loginStage = yield* Effect.forkScoped(
+            Effect.gen(function* () {
+              const login = yield* (
+                options.codeLogin?.({
+                  onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url, "code"),
+                }) ?? Effect.undefined
+              );
+              if (login === undefined) return false;
+              flow.submitCode = login.submit;
+              yield* login.completed;
+              return true;
+            }),
           );
-          if (login === undefined) return false;
-          flow.submitCode = login.submit;
-          yield* login.completed;
-          return true;
+          const beforeSubmit = yield* Effect.raceFirst(
+            Fiber.await(loginStage).pipe(Effect.map((exit) => ({ _tag: "done" as const, exit }))),
+            Deferred.await(flow.submitted).pipe(Effect.as({ _tag: "submitted" as const })),
+          ).pipe(
+            Effect.timeoutOrElse({
+              duration: AUTH_TIMEOUT_MS,
+              orElse: () =>
+                Effect.fail(
+                  setupError(
+                    "start",
+                    flow.state.phase !== "starting"
+                      ? "Google sign-in expired. Start sign-in again."
+                      : NOT_RESPONDING_MESSAGE,
+                  ),
+                ),
+            }),
+          );
+          yield* Fiber.interrupt(loginHint);
+          if (beforeSubmit._tag === "done") {
+            return yield* beforeSubmit.exit;
+          }
+          // Give token exchange after code submission its own timeout budget.
+          return yield* Fiber.join(loginStage).pipe(
+            Effect.timeoutOrElse({
+              duration: AUTH_TIMEOUT_MS,
+              orElse: () =>
+                Effect.fail(
+                  setupError(
+                    "start",
+                    "Antigravity timed out while completing Google sign-in. Start sign-in again.",
+                  ),
+                ),
+            }),
+          );
         }),
       );
-      const runtime = yield* options.makeRuntime(
-        signedIn
-          ? {}
-          : { onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url, "loopback") },
-      );
-      const startupHint = yield* publishStartingHint(flow, STARTUP_HINT_MS, NOT_STARTED_MESSAGE);
-      // `start` reuses this memoized handshake.
-      yield* runtime.initialize();
-      flow.initialized = true;
-      yield* Fiber.interrupt(startupHint);
-      yield* publishStartingHint(flow, NO_RESPONSE_HINT_MS, NO_RESPONSE_MESSAGE);
-      const started = yield* runtime.start();
-      yield* lock.withPermits(1)(
+      const verifySession = Effect.gen(function* () {
+        const runtime = yield* options.makeRuntime(
+          signedIn
+            ? {}
+            : { onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url, "loopback") },
+        );
+        const startupHint = yield* publishStartingHint(flow, STARTUP_HINT_MS, NOT_STARTED_MESSAGE);
+        // `start` reuses this memoized handshake.
+        yield* runtime.initialize();
+        flow.initialized = true;
+        yield* Fiber.interrupt(startupHint);
+        yield* publishStartingHint(flow, NO_RESPONSE_HINT_MS, NO_RESPONSE_MESSAGE);
+        const started = yield* runtime.start();
+        yield* lock.withPermits(1)(
+          Effect.gen(function* () {
+            if (activeFlow !== flow) return;
+            flow.pending = undefined;
+            yield* publishFlow(flow, {
+              ...flow.state,
+              phase: "verifying",
+              authorizationUrl: null,
+              message: "Checking Antigravity access and models.",
+            });
+          }),
+        );
+        yield* options.onAuthenticated(started, runtime);
+      });
+      if (signedIn) {
+        yield* verifySession.pipe(
+          Effect.scoped,
+          Effect.timeoutOrElse({
+            duration: AUTH_TIMEOUT_MS,
+            orElse: () =>
+              Effect.fail(
+                setupError(
+                  "start",
+                  "Antigravity timed out while verifying Google sign-in. Start sign-in again.",
+                ),
+              ),
+          }),
+        );
+        return;
+      }
+      yield* Effect.scoped(
         Effect.gen(function* () {
-          if (activeFlow !== flow) return;
-          flow.pending = undefined;
-          yield* publishFlow(flow, {
-            ...flow.state,
-            phase: "verifying",
-            authorizationUrl: null,
-            message: "Checking Antigravity access and models.",
-          });
+          const runtimeStage = yield* Effect.forkScoped(verifySession);
+          const beforeSubmit = yield* Effect.raceFirst(
+            Fiber.await(runtimeStage).pipe(Effect.map((exit) => ({ _tag: "done" as const, exit }))),
+            Deferred.await(flow.submitted).pipe(Effect.as({ _tag: "submitted" as const })),
+          ).pipe(
+            Effect.timeoutOrElse({
+              duration: AUTH_TIMEOUT_MS,
+              orElse: () =>
+                Effect.fail(
+                  setupError(
+                    "start",
+                    flow.state.phase !== "starting"
+                      ? "Google sign-in expired. Start sign-in again."
+                      : flow.initialized
+                        ? UNREACHABLE_MESSAGE
+                        : NOT_RESPONDING_MESSAGE,
+                  ),
+                ),
+            }),
+          );
+          if (beforeSubmit._tag === "done") {
+            return yield* beforeSubmit.exit;
+          }
+          yield* Fiber.join(runtimeStage).pipe(
+            Effect.timeoutOrElse({
+              duration: AUTH_TIMEOUT_MS,
+              orElse: () =>
+                Effect.fail(
+                  setupError(
+                    "start",
+                    "Antigravity timed out while verifying Google sign-in. Start sign-in again.",
+                  ),
+                ),
+            }),
+          );
         }),
       );
-      yield* options.onAuthenticated(started, runtime);
     },
     (effect, flow, _stopSessions) =>
       effect.pipe(
-        Effect.scoped,
-        Effect.timeoutOrElse({
-          duration: AUTH_TIMEOUT_MS,
-          orElse: () =>
-            Effect.fail(
-              setupError(
-                "start",
-                flow.state.phase !== "starting"
-                  ? "Google sign-in expired. Start sign-in again."
-                  : flow.initialized
-                    ? UNREACHABLE_MESSAGE
-                    : NOT_RESPONDING_MESSAGE,
-              ),
-            ),
-        }),
         Effect.exit,
         Effect.flatMap((result) => finishFlow(flow, result)),
       ),
@@ -467,6 +549,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             const flow: AuthFlow = {
               id: flowId,
               ownerSessionId,
+              submitted: yield* Deferred.make<void>(),
               expiresAtMillis,
               state,
               pending: undefined,
@@ -506,10 +589,13 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             input.callbackUrl,
           );
           flow.callbackSent = true;
+          flow.expiresAtMillis = (yield* Clock.currentTimeMillis) + AUTH_TIMEOUT_MS;
+          yield* Deferred.succeed(flow.submitted, undefined);
           yield* publishFlow(flow, {
             ...flow.state,
             phase: "verifying",
             authorizationUrl: null,
+            expiresAt: DateTime.formatIso(DateTime.makeUnsafe(flow.expiresAtMillis)),
             message: "Waiting for Google to finish sign-in.",
           });
           const forwarding = yield* (
@@ -561,11 +647,14 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             );
           }
           flow.callbackSent = true;
+          flow.expiresAtMillis = (yield* Clock.currentTimeMillis) + AUTH_TIMEOUT_MS;
+          yield* Deferred.succeed(flow.submitted, undefined);
           yield* flow.submitCode(response);
           yield* publishFlow(flow, {
             ...flow.state,
             phase: "verifying",
             authorizationUrl: null,
+            expiresAt: DateTime.formatIso(DateTime.makeUnsafe(flow.expiresAtMillis)),
             message: "Waiting for Google to finish sign-in.",
           });
           return flow.state;
@@ -687,7 +776,8 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
         }),
         Stream.interruptWhen(Deferred.await(closed)),
       ),
-    isLogoutPrompt: (text, hasAttachments) => !hasAttachments && text.trim() === "/logout",
+    isLogoutPrompt: (text, hasAttachments) =>
+      !hasAttachments && text.trim().toLowerCase() === "/logout",
   };
 
   yield* Effect.addFinalizer(() =>

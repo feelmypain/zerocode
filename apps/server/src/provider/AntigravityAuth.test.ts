@@ -2,7 +2,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSetupError, type ProviderAuthState } from "@zerocode/contracts";
+import {
+  ProviderInstanceId,
+  ProviderSetupError,
+  type ProviderAuthState,
+} from "@zerocode/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -63,6 +67,8 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     readonly beforeInitialize?: Effect.Effect<void>;
     readonly forwardCallback?: Effect.Effect<void, ProviderSetupError>;
     readonly codeLogin?: boolean;
+    readonly beforeCodeLoginUrl?: Effect.Effect<void>;
+    readonly beforeCodeLoginComplete?: Effect.Effect<void>;
   } = {},
 ) {
   const loginCodes: string[] = [];
@@ -142,6 +148,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
         if (!options.codeLogin) return undefined;
         events.push("login-open");
         yield* Effect.addFinalizer(() => Effect.sync(() => events.push("login-close")));
+        yield* options.beforeCodeLoginUrl ?? Effect.void;
         yield* onAuthorizationUrl(loginUrl);
         return {
           submit: (response: string) =>
@@ -149,7 +156,9 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
               Effect.andThen(Deferred.succeed(loginCode, undefined)),
               Effect.asVoid,
             ),
-          completed: Deferred.await(loginCode),
+          completed: Deferred.await(loginCode).pipe(
+            Effect.andThen(options.beforeCodeLoginComplete ?? Effect.void),
+          ),
         };
       }),
   });
@@ -664,5 +673,80 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       assert.deepEqual(harness.events, ["process-open", "initialize", "process-close"]);
       assert.deepEqual(harness.catalog(), ["previous-account-model"]);
     }),
+  );
+
+  it.effect("recognizes /logout case-insensitively and rejects attachments or extra text", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { isLogoutPrompt } = harness.auth.controller;
+      assert.isTrue(isLogoutPrompt!("/logout", false));
+      assert.isTrue(isLogoutPrompt!("  /LOGOUT  ", false));
+      assert.isTrue(isLogoutPrompt!("/Logout", false));
+      assert.isFalse(isLogoutPrompt!("/logout", true));
+      assert.isFalse(isLogoutPrompt!("/logout now", false));
+    }),
+  );
+
+  it.effect("publishes the startup hint while codeLogin is still unpacking", () =>
+    Effect.gen(function* () {
+      const enteredLogin = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        codeLogin: true,
+        beforeCodeLoginUrl: Deferred.succeed(enteredLogin, undefined).pipe(
+          Effect.andThen(Effect.never),
+        ),
+      });
+      yield* harness.auth.controller.start(owner);
+      yield* Deferred.await(enteredLogin);
+
+      yield* TestClock.adjust("90 seconds");
+      const stalled = yield* harness.auth.controller.subscribe(owner).pipe(
+        Stream.filter((state) => state.message !== "Starting Google sign-in."),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      assert.equal(stalled.phase, "starting");
+      assert.match(stalled.message ?? "", /not started|stuck/i);
+
+      yield* TestClock.adjust("210 seconds");
+      const failed = yield* phase(harness.auth, "failed");
+      assert.match(failed.message ?? "", /not respond|may not run/i);
+    }),
+  );
+
+  it.effect(
+    "gives post-submission verification a fresh timeout budget instead of expiring on the user-wait timer",
+    () =>
+      Effect.gen(function* () {
+        const exchangeRelease = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          codeLogin: true,
+          beforeCodeLoginComplete: Deferred.await(exchangeRelease),
+        });
+        const state = yield* harness.auth.controller.start(owner);
+        yield* phase(harness.auth, "waiting");
+
+        // User takes 280s before submitting the code, leaving only 20s on the initial 300s timer.
+        yield* TestClock.adjust("280 seconds");
+        const verifying = yield* harness.auth.controller.respond!(owner, {
+          instanceId,
+          flowId: state.flowId!,
+          interactionId: state.flowId!,
+          response: { type: "credentials", values: { code: "4/0Ab-code" } },
+        });
+        assert.equal(verifying.phase, "verifying");
+
+        // Post-submission token exchange + fresh `agy acp` verification take 120s combined (> 300s total).
+        yield* TestClock.adjust("40 seconds");
+        yield* Deferred.succeed(exchangeRelease, undefined);
+        yield* Deferred.await(harness.authenticateCalled);
+        yield* TestClock.adjust("80 seconds");
+        yield* Deferred.succeed(harness.authenticated, undefined);
+        yield* Deferred.succeed(harness.discovered, undefined);
+
+        const succeeded = yield* phase(harness.auth, "succeeded");
+        assert.equal(succeeded.phase, "succeeded");
+        assert.deepEqual(harness.catalog(), ["gemini-test"]);
+      }),
   );
 });

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-20T23:50:00Z",
+  "updatedAt": "2026-12-01T14:00:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -950,7 +950,7 @@
     },
     "antigravity": {
       "defaults": {
-        "chat": "gemini-3.8-flash-high"
+        "chat": "gemini-3.8-flash"
       },
       "profiles": {},
       "models": [

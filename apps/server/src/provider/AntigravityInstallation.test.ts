@@ -109,6 +109,7 @@ interface HarnessOptions {
   readonly nativeManifest?: (manifest: { version: string; url: string; sha512: string }) => unknown;
   readonly beforeManifest?: Effect.Effect<void>;
   readonly updateChecksEnabled?: Effect.Effect<boolean>;
+  readonly responseHeaders?: Record<string, string>;
 }
 
 const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
@@ -223,7 +224,13 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
               }),
             );
           }
-          const response = HttpClientResponse.fromWeb(request, new Response(null));
+          const response = HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              null,
+              options.responseHeaders ? { headers: options.responseHeaders } : undefined,
+            ),
+          );
           return Effect.succeed(
             Object.defineProperty(response, "stream", {
               value:
@@ -1666,5 +1673,72 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           ).toBe(false);
         }
       }),
+  );
+
+  it.effect("publishes totalBytes from valid Content-Length and renames executable downloads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let copyFileCalls = 0;
+      let renameCalls = 0;
+      const winAsset = yield* releaseAsset(completeArchive, "win32");
+      const { installation } = yield* makeHarness({
+        platform: "win32",
+        asset: winAsset,
+        responseHeaders: { "content-length": String(completeArchive.byteLength) },
+        body: Stream.concat(
+          Stream.make(completeArchive.subarray(0, 31)),
+          Stream.fromEffect(
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(completeArchive.subarray(31)),
+            ),
+          ),
+        ),
+        fileSystem: FileSystem.FileSystem.of({
+          ...fs,
+          copyFile: (from, to) => {
+            copyFileCalls += 1;
+            return fs.copyFile(from, to);
+          },
+          rename: (from, to) => {
+            renameCalls += 1;
+            return fs.rename(from, to);
+          },
+        }),
+      });
+
+      yield* installation.start;
+      yield* Deferred.await(entered);
+      expect((yield* installation.state).totalBytes).toBe(completeArchive.byteLength);
+      yield* Deferred.succeed(release, undefined);
+      expect((yield* terminalState(installation)).phase).toBe("succeeded");
+      expect(copyFileCalls).toBe(0);
+      expect(renameCalls).toBeGreaterThanOrEqual(1);
+
+      // Oversized or non-numeric Content-Length headers are ignored rather than published.
+      const enteredInvalid = yield* Deferred.make<void>();
+      const releaseInvalid = yield* Deferred.make<void>();
+      const { installation: oversized } = yield* makeHarness({
+        platform: "win32",
+        asset: winAsset,
+        responseHeaders: { "content-length": String(900 * 1024 * 1024) },
+        body: Stream.concat(
+          Stream.make(completeArchive.subarray(0, 31)),
+          Stream.fromEffect(
+            Deferred.succeed(enteredInvalid, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseInvalid)),
+              Effect.as(completeArchive.subarray(31)),
+            ),
+          ),
+        ),
+      });
+      yield* oversized.start;
+      yield* Deferred.await(enteredInvalid);
+      expect((yield* oversized.state).totalBytes).toBeNull();
+      yield* Deferred.succeed(releaseInvalid, undefined);
+      expect((yield* terminalState(oversized)).phase).toBe("succeeded");
+    }),
   );
 });

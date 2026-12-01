@@ -1,6 +1,15 @@
+// @effect-diagnostics nodeBuiltinImport:off - temp fixture setup for synchronous pre-edit reader
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { describe, expect, it } from "vite-plus/test";
 
-import { ANTIGRAVITY_EDIT_DIFF_OMITTED, antigravityEditPatch } from "./AntigravityEditLocation.ts";
+import {
+  ANTIGRAVITY_EDIT_DIFF_OMITTED,
+  antigravityEditPatch,
+  readAntigravityPreEditFile,
+} from "./AntigravityEditLocation.ts";
 
 const path = "/workspace/app.ts";
 const file = Array.from({ length: 20 }, (_, i) =>
@@ -241,5 +250,41 @@ describe("antigravityEditPatch", () => {
     expect(antigravityEditPatch({ path, rawInput: { ReplacementChunks: [chunk(1)] } })).toMatch(
       /^@@ -1,300 \+1,300 @@/m,
     );
+  });
+});
+
+describe("readAntigravityPreEditFile", () => {
+  it("confines reads to allowed roots, resolves relative paths against cwd, and blocks symlink escapes", () => {
+    const workspace = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "zerocode-preedit-ws-"));
+    const outside = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "zerocode-preedit-out-"));
+    try {
+      const insideFile = NodePath.join(workspace, "app.ts");
+      const dotDotPrefixed = NodePath.join(workspace, "..config.ts");
+      const outsideFile = NodePath.join(outside, "secret.txt");
+      NodeFS.writeFileSync(insideFile, "const a = 1;\n", "utf8");
+      NodeFS.writeFileSync(dotDotPrefixed, "const b = 2;\n", "utf8");
+      NodeFS.writeFileSync(outsideFile, "secret\n", "utf8");
+
+      const linkDir = NodePath.join(workspace, "linked-outside");
+      NodeFS.symlinkSync(outside, linkDir, NodePath.sep === "\\" ? "junction" : "dir");
+
+      const options = { cwd: workspace, allowedRoots: [workspace] } as const;
+      expect(readAntigravityPreEditFile("app.ts", options)).toBe("const a = 1;\n");
+      expect(readAntigravityPreEditFile("..config.ts", options)).toBe("const b = 2;\n");
+      expect(readAntigravityPreEditFile(insideFile, options)).toBe("const a = 1;\n");
+      expect(readAntigravityPreEditFile(outsideFile, options)).toBeUndefined();
+      expect(
+        readAntigravityPreEditFile(NodePath.relative(workspace, outsideFile), options),
+      ).toBeUndefined();
+      expect(
+        readAntigravityPreEditFile(NodePath.join("linked-outside", "secret.txt"), options),
+      ).toBeUndefined();
+      expect(
+        readAntigravityPreEditFile("app.ts", { cwd: null, allowedRoots: [workspace] }),
+      ).toBeUndefined();
+    } finally {
+      NodeFS.rmSync(workspace, { recursive: true, force: true });
+      NodeFS.rmSync(outside, { recursive: true, force: true });
+    }
   });
 });

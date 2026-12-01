@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -21,6 +22,7 @@ import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@zerocode/provider-acp/server/AcpSessionRuntime";
 import {
   antigravityAppendsSystemPrompt,
+  antigravityModelConfigOption,
   antigravityPermissionDisposition,
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
@@ -37,6 +39,7 @@ import {
   readAntigravityPendingReply,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
+import { readAntigravityPreEditFile } from "../../provider/acp/AntigravityEditLocation.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -47,6 +50,8 @@ import {
   antigravitySubagentOutput,
   classifyAntigravitySubagentToolCall,
   extractAntigravityUserInputQuestion,
+  isAntigravityProvisionalSubagentTool,
+  isAntigravityUserInputRequest,
   makeAntigravityReadRepair,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
@@ -122,21 +127,31 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterV2Flavor["extractS
   }
   const status =
     toolCall.status === "failed" ? "failed" : toolCall.status === "pending" ? "pending" : "running";
-  const launches = antigravitySubagentLaunches(toolCall.data.rawInput);
+  const rawInput = toolCall.data.rawInput;
+  const launches = antigravitySubagentLaunches(rawInput);
   const launch = launches === undefined ? undefined : describeAntigravitySubagentLaunches(launches);
+  const launchTitle = launch?.title?.trim() || undefined;
+  const launchPrompt = launch?.prompt?.trim() || undefined;
+  const unnamedSwarmAdd =
+    Predicate.isObject(rawInput) &&
+    typeof rawInput.action === "string" &&
+    rawInput.action.trim().toLowerCase() === "add" &&
+    !(typeof rawInput.name === "string" && rawInput.name.trim().length > 0);
   return {
     nativeTaskId: toolCall.toolCallId,
     prompt:
-      launch?.prompt ??
+      launchPrompt ??
       antigravitySubagentOutput(toolCall) ??
       toolCall.detail ??
       toolCall.title ??
       ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
-    title: launch?.title ?? ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
+    title: launchTitle ?? ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
     model: antigravitySwarmAddModel(toolCall),
     status,
     childSessionId: antigravitySwarmAddChildSessionId(toolCall),
     result: status === "failed" ? (antigravitySubagentOutput(toolCall) ?? null) : null,
+    placeholderTitle: launchTitle === undefined || unnamedSwarmAdd,
+    placeholderPrompt: launchPrompt === undefined,
   };
 };
 
@@ -158,12 +173,13 @@ export function makeAntigravityAcpAdapterFlavor(
   ];
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
+      const { registerTurnStartHook, ...runtimeInput } = input;
       const scope = yield* Scope.fork(yield* Effect.scope);
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
-            ...input,
+            ...runtimeInput,
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
           }),
@@ -171,6 +187,7 @@ export function makeAntigravityAcpAdapterFlavor(
         .pipe(Effect.provideService(Scope.Scope, scope));
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
+      registerTurnStartHook?.(reads.reset);
       const plans = makeAntigravityUpdateStepsPlans();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
@@ -198,8 +215,6 @@ export function makeAntigravityAcpAdapterFlavor(
               }),
             ),
           ),
-        prompt: (payload, promptOptions) =>
-          Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
@@ -249,6 +264,7 @@ export function makeAntigravityAcpAdapterFlavor(
         Effect.provideService(Path.Path, options.path),
       ),
     // Loading history replays tool calls; resume avoids replay.
+    preferResumeOverLoad: true,
     subagentsIdleOnTurnCompletion: true,
     subagentsSettleAsCompleted: true,
     // A finished background command or timer wakes the agent with no prompt open: it streams a
@@ -272,14 +288,19 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapterV2.applyModelSelection")(function* ({
       runtime,
+      startResult,
       modelSelection,
     }) {
       const defaultModel = yield* options.defaultModel;
+      const initialDefaultModel = antigravityModelConfigOption(
+        startResult.sessionSetupResult.configOptions,
+      )?.currentValue;
       return yield* applyAntigravityAcpModelSelection({
         runtime,
         model:
           modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
         defaultModel,
+        initialDefaultModel,
         mapError: (cause) => cause,
       });
     }),
@@ -290,6 +311,7 @@ export function makeAntigravityAcpAdapterFlavor(
         readAntigravityClientTextFile({
           fileSystem: options.fileSystem,
           path: options.path,
+          cwd,
           allowedRoots: antigravityClientFileRoots(cwd, extraRoots),
           request,
         }),
@@ -304,7 +326,20 @@ export function makeAntigravityAcpAdapterFlavor(
         respond: (answers) => makeAntigravityUserInputResponse(request, answers),
       };
     },
-    normalizeToolCall: normalizeAntigravityToolCall,
+    isPermissionQuestionRequest: isAntigravityUserInputRequest,
+    isProvisionalSubagentTool: isAntigravityProvisionalSubagentTool,
+    normalizeToolCall: (toolCall, context) => {
+      const cwd = context?.cwd ?? null;
+      const readPreEditFile =
+        context?.readPreEditFile === false || cwd === null
+          ? undefined
+          : (filePath: string) =>
+              readAntigravityPreEditFile(filePath, {
+                cwd,
+                allowedRoots: antigravityClientFileRoots(cwd, context?.extraRoots),
+              });
+      return normalizeAntigravityToolCall(toolCall, readPreEditFile);
+    },
     extractSubagentUpdate: extractAntigravitySubagentUpdate,
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,

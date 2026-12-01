@@ -171,6 +171,7 @@ function isNativeAntigravityScanResult(value: unknown): value is NativeAntigravi
 }
 
 interface PendingRequest {
+  readonly type: string;
   readonly resolve: (response: WorkerResponse) => void;
   readonly reject: (error: Error) => void;
 }
@@ -178,6 +179,13 @@ interface PendingRequest {
 const PROTOCOL_VERSION = 1;
 const IDLE_SHUTDOWN_MS = 30_000;
 const NEWLINE = 0x0a;
+const UNKNOWN_VARIANT_ERROR = /unknown variant `([^`]+)`/;
+
+type WorkerSpawner = (
+  binaryPath: string,
+) => NodeChildProcess.ChildProcessByStdio<NodeStream.Writable, NodeStream.Readable, null>;
+
+let customWorkerSpawner: WorkerSpawner | undefined;
 
 function binaryName(platform: NodeJS.Platform): string {
   return platform === "win32" ? "zerocode-transcript-scanner.exe" : "zerocode-transcript-scanner";
@@ -224,14 +232,14 @@ function rustTarget(
   return undefined;
 }
 
-function isExecutableFile(candidate: string, platform: NodeJS.Platform): boolean {
+function executableMtimeMs(candidate: string, platform: NodeJS.Platform): number | undefined {
   try {
     const stat = NodeFS.statSync(candidate);
-    if (!stat.isFile()) return false;
-    if (platform !== "win32" && (stat.mode & 0o111) === 0) return false;
-    return true;
+    if (!stat.isFile()) return undefined;
+    if (platform !== "win32" && (stat.mode & 0o111) === 0) return undefined;
+    return stat.mtimeMs;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -258,35 +266,57 @@ export function resolveTranscriptScannerBinaryPath(options?: {
   }
 
   const executable = binaryName(platform);
-  const candidates: string[] = [];
+  let resolved: string | null = null;
   if (override.length > 0) {
-    candidates.push(override);
+    resolved = executableMtimeMs(override, platform) !== undefined ? override : null;
   } else {
     const pKey = platformKey(platform, architecture);
     const target = rustTarget(platform, architecture);
+    const packagedCandidates: string[] = [];
     if (pKey !== undefined) {
-      candidates.push(
+      packagedCandidates.push(
         NodePath.resolve(import.meta.dirname, "transcript-scanner", pKey, executable),
         NodePath.resolve(import.meta.dirname, "transcript-scanner", executable),
         NodePath.resolve(import.meta.dirname, "../transcript-scanner", executable),
       );
     }
-    const crateRoots = [
-      NodePath.resolve(import.meta.dirname, "../../../../native/transcript-scanner"),
-      NodePath.resolve(import.meta.dirname, "../../../native/transcript-scanner"),
-    ];
-    for (const root of crateRoots) {
-      if (target !== undefined) {
-        candidates.push(NodePath.join(root, "target", target, "release", executable));
+    resolved =
+      packagedCandidates.find(
+        (candidate) => executableMtimeMs(candidate, platform) !== undefined,
+      ) ?? null;
+
+    if (resolved === null) {
+      const crateRoots = [
+        NodePath.resolve(import.meta.dirname, "../../../../native/transcript-scanner"),
+        NodePath.resolve(import.meta.dirname, "../../../native/transcript-scanner"),
+      ];
+      let newestRelease: { readonly path: string; readonly mtimeMs: number } | undefined;
+      const debugCandidates: string[] = [];
+      for (const root of crateRoots) {
+        const releaseCandidates = [
+          NodePath.join(root, "target", "release", executable),
+          ...(target !== undefined
+            ? [NodePath.join(root, "target", target, "release", executable)]
+            : []),
+        ];
+        for (const candidate of releaseCandidates) {
+          const mtimeMs = executableMtimeMs(candidate, platform);
+          if (
+            mtimeMs !== undefined &&
+            (newestRelease === undefined || mtimeMs > newestRelease.mtimeMs)
+          ) {
+            newestRelease = { path: candidate, mtimeMs };
+          }
+        }
+        debugCandidates.push(NodePath.join(root, "target", "debug", executable));
       }
-      candidates.push(
-        NodePath.join(root, "target", "release", executable),
-        NodePath.join(root, "target", "debug", executable),
-      );
+      resolved =
+        newestRelease?.path ??
+        debugCandidates.find((candidate) => executableMtimeMs(candidate, platform) !== undefined) ??
+        null;
     }
   }
 
-  const resolved = candidates.find((candidate) => isExecutableFile(candidate, platform)) ?? null;
   cachedResolutionKey = key;
   cachedBinaryPath = resolved;
   return resolved;
@@ -300,6 +330,7 @@ class ScannerWorker {
     null
   >;
   private readonly pending = new Map<number, PendingRequest>();
+  private readonly unsupportedTypes = new Set<string>();
   private nextId = 1;
   private bufferedChunks: Buffer[] = [];
   private bufferedBytes = 0;
@@ -308,10 +339,13 @@ class ScannerWorker {
 
   constructor(binaryPath: string, onDead: () => void) {
     this.binaryPath = binaryPath;
-    this.child = NodeChildProcess.spawn(binaryPath, [], {
-      stdio: ["pipe", "pipe", "ignore"],
-      windowsHide: true,
-    });
+    this.child =
+      customWorkerSpawner !== undefined
+        ? customWorkerSpawner(binaryPath)
+        : NodeChildProcess.spawn(binaryPath, [], {
+            stdio: ["pipe", "pipe", "ignore"],
+            windowsHide: true,
+          });
 
     const failAll = (reason: string) => {
       if (this.closed) return;
@@ -399,6 +433,30 @@ class ScannerWorker {
         else request.reject(new Error(response.error ?? "scanner request failed"));
         this.scheduleIdleIfEmpty();
       } else if (!response.ok) {
+        // Older scanner binaries cannot extract `id` when deserializing an unknown command variant
+        // and respond with `id: 0` while remaining healthy for concurrent requests.
+        const unsupportedVariant =
+          response.id === 0 && typeof response.error === "string"
+            ? UNKNOWN_VARIANT_ERROR.exec(response.error)?.[1]
+            : undefined;
+        if (unsupportedVariant !== undefined) {
+          this.unsupportedTypes.add(unsupportedVariant);
+          let matchedId: number | undefined;
+          let matchedRequest: PendingRequest | undefined;
+          for (const [pendingId, pendingRequest] of this.pending) {
+            if (pendingRequest.type === unsupportedVariant) {
+              matchedId = pendingId;
+              matchedRequest = pendingRequest;
+              break;
+            }
+          }
+          if (matchedId !== undefined && matchedRequest !== undefined) {
+            this.pending.delete(matchedId);
+            matchedRequest.reject(new Error(response.error ?? "scanner command unsupported"));
+            this.scheduleIdleIfEmpty();
+          }
+          continue;
+        }
         failAll(response.error ?? "scanner protocol error");
         this.child.kill();
         return;
@@ -410,11 +468,15 @@ class ScannerWorker {
     if (this.closed) {
       return Promise.reject(new Error("scanner worker closed"));
     }
+    const type = typeof payload.type === "string" ? payload.type : "";
+    if (type.length > 0 && this.unsupportedTypes.has(type)) {
+      return Promise.reject(new Error(`unsupported scanner command: ${type}`));
+    }
     const id = this.nextId++;
     this.keepAliveForActiveRequest();
     const line = `${JSON.stringify({ version: PROTOCOL_VERSION, id, ...payload })}\n`;
     return new Promise<WorkerResponse>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { type, resolve, reject });
       try {
         this.child.stdin.write(line, "utf8");
       } catch (error) {
@@ -466,10 +528,16 @@ function getWorker(): ScannerWorker | null {
 }
 
 export function stopNativeTranscriptScanner(): void {
+  unsupportedAntigravityBinaryPath = null;
   if (activeWorker !== null) {
     activeWorker.shutdown();
     activeWorker = null;
   }
+}
+
+export function setNativeTranscriptScannerSpawnerForTest(spawner: WorkerSpawner | undefined): void {
+  stopNativeTranscriptScanner();
+  customWorkerSpawner = spawner;
 }
 
 export async function nativeListTranscriptFiles(
@@ -577,8 +645,9 @@ export async function nativeScanAntigravityBatch(
   } catch (error) {
     if (
       error instanceof Error &&
-      error.message.includes("unknown variant") &&
-      error.message.includes("scanAntigravityBatch")
+      ((error.message.includes("unknown variant") &&
+        error.message.includes("scanAntigravityBatch")) ||
+        error.message.includes("unsupported scanner command: scanAntigravityBatch"))
     ) {
       unsupportedAntigravityBinaryPath = binaryPath;
     }

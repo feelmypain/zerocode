@@ -124,18 +124,34 @@ it("names a lost subagent by the id the agent resumes it with", () => {
       description: `${"d".repeat(158)}🚀 deploy`,
     }).label.isWellFormed(),
   );
-  assert.isFalse(isAwaitedWork(cancelledRosterTaskWork({ kind: "command", taskId: "shell-2" })));
+  assert.isTrue(isAwaitedWork(cancelledRosterTaskWork({ kind: "command", taskId: "shell-2" })));
+  assert.isFalse(
+    isAwaitedWork(cancelledRosterTaskWork({ kind: "command", taskId: "dev", awaited: false })),
+  );
   assert.isTrue(
     isAwaitedWork(cancelledRosterTaskWork({ kind: "command", taskId: "tests", awaited: true })),
   );
-  assert.isFalse(isAwaitedWork(cancelledRosterTaskWork({ kind: "monitor", taskId: "watchdog" })));
+  assert.isTrue(isAwaitedWork(cancelledRosterTaskWork({ kind: "monitor", taskId: "watchdog" })));
+  assert.isFalse(
+    isAwaitedWork(cancelledRosterTaskWork({ kind: "monitor", taskId: "watchdog", awaited: false })),
+  );
   assert.isTrue(
     isAwaitedWork(cancelledRosterTaskWork({ kind: "monitor", taskId: "ci", awaited: true })),
   );
   const codexCommand = { id: "item-2", type: "command_execution", input: "sleep 180" };
-  assert.isFalse(isAwaitedWork(cancelledTurnItemWork(codexCommand as never)!));
+  assert.isTrue(isAwaitedWork(cancelledTurnItemWork(codexCommand as never)!));
   assert.isTrue(
     isAwaitedWork(cancelledTurnItemWork({ ...codexCommand, completionWake: "always" } as never)!),
+  );
+  assert.isFalse(
+    isAwaitedWork(
+      cancelledTurnItemWork({
+        id: "item-persistent-monitor",
+        type: "dynamic_tool",
+        toolName: "grok.monitor",
+        input: { persistent: true, command: "tail -f" },
+      } as never)!,
+    ),
   );
   assert.equal(
     cancelledTurnItemWork({

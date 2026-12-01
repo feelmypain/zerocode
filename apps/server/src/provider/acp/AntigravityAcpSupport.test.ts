@@ -16,7 +16,9 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   applyAntigravityAcpModelSelection,
   antigravityClientInfo,
+  antigravityModelOptions,
   antigravityPermissionDisposition,
+  antigravityRuntimeModeForSessionMode,
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
@@ -42,16 +44,17 @@ function makeModelRuntime(
     if (failure) return yield* failure;
     selections.push(model);
   });
-  const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
+  const setConfigOption = (
     configId: string,
     value: string | boolean,
     options?: { readonly allowUnlistedValue?: boolean },
-  ) {
-    selections.push(
-      `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
-    );
-    return { configOptions };
-  });
+  ) =>
+    Effect.sync(() => {
+      selections.push(
+        `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
+      );
+      return { configOptions };
+    });
   return {
     runtime: { getConfigOptions: Effect.succeed(configOptions), setModel, setConfigOption },
     selections,
@@ -152,7 +155,10 @@ describe("Antigravity Auto", () => {
       ]) {
         expect(antigravityPermissionDisposition(policy, zeroCodeCall)).toBe("allow");
         expect(
-          antigravityPermissionDisposition({ ...policy, approvalPolicy: "on-request" }, zeroCodeCall),
+          antigravityPermissionDisposition(
+            { ...policy, approvalPolicy: "on-request" },
+            zeroCodeCall,
+          ),
         ).toBe("ask");
         expect(
           antigravityPermissionDisposition(
@@ -301,6 +307,94 @@ describe("applyAntigravityAcpModelSelection", () => {
       expect(selections).toEqual(["model=gemini-3.8-flash-low (unlisted)"]);
     }),
   );
+
+  it.effect("matches category='model' config options with a non-'model' id", () =>
+    Effect.gen(function* () {
+      const customConfig: EffectAcpSchema.SessionConfigOption = {
+        ...modelConfig,
+        id: "agy_model_picker",
+        category: "model",
+        currentValue: "gemini-default",
+        options: [
+          { value: "gemini-default", name: "Gemini default" },
+          { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+        ],
+      };
+      expect(antigravityModelOptions([customConfig]).map((entry) => entry.value)).toEqual([
+        "gemini-default",
+        "gemini-3.8-flash",
+      ]);
+      const { runtime, selections } = makeModelRuntime([customConfig]);
+      const model = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-3.8-flash-high",
+        mapError: (cause) => cause,
+      });
+      expect(model).toBe("gemini-3.8-flash");
+      expect(selections).toEqual(["agy_model_picker=gemini-3.8-flash-high (unlisted)"]);
+    }),
+  );
+
+  it.effect("rejects unknown hyphenated model suffixes outside known thinking levels", () =>
+    Effect.gen(function* () {
+      const { runtime, selections } = makeModelRuntime([
+        {
+          ...modelConfig,
+          options: [{ value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }],
+        },
+      ]);
+      const error = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-3.8-flash-preview-2099",
+        mapError: (cause) => cause,
+      }).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "AcpRequestError", code: -32602 });
+      expect(selections).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "remembers the initial session default so resetting to ANTIGRAVITY_DEFAULT_MODEL mid-session works without a catalog default",
+    () =>
+      Effect.gen(function* () {
+        let current = "gemini-default";
+        const selections: string[] = [];
+        const runtime = {
+          getConfigOptions: Effect.sync(() => [{ ...modelConfig, currentValue: current }]),
+          setModel: (model: string) =>
+            Effect.sync(() => {
+              current = model;
+              selections.push(model);
+            }),
+          setConfigOption: (configId: string, value: string | boolean) =>
+            Effect.sync(() => {
+              current = String(value);
+              selections.push(`${configId}=${current}`);
+              return { configOptions: [{ ...modelConfig, currentValue: current }] };
+            }),
+        };
+
+        const picked = yield* applyAntigravityAcpModelSelection({
+          runtime,
+          model: "gemini-saved",
+          mapError: (cause) => cause,
+        });
+        expect(picked).toBe("gemini-saved");
+
+        const reset = yield* applyAntigravityAcpModelSelection({
+          runtime,
+          model: ANTIGRAVITY_DEFAULT_MODEL,
+          mapError: (cause) => cause,
+        });
+        expect(reset).toBe("gemini-default");
+        expect(selections).toEqual(["gemini-saved", "gemini-default"]);
+      }),
+  );
+
+  it("maps accept-edits session mode back to auto-accept-edits", () => {
+    expect(antigravityRuntimeModeForSessionMode("accept-edits")).toBe("auto-accept-edits");
+    expect(antigravityRuntimeModeForSessionMode("auto_edit")).toBe("auto-accept-edits");
+  });
 });
 
 const imageAttachment = {

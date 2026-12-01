@@ -14,7 +14,10 @@ import {
 import { subagentHoldsCompletion } from "@zerocode/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@zerocode/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
-import { latestRootProviderFailure, runRanAfter } from "@zerocode/shared/orchestrationV2ThreadError";
+import {
+  latestRootProviderFailure,
+  runRanAfter,
+} from "@zerocode/shared/orchestrationV2ThreadError";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
@@ -78,6 +81,7 @@ export function cancelledTurnItemWork(
         kind: monitor ? "monitor" : "task",
         label: compactLabel(item.title) ?? compactLabel(item.toolName) ?? "background tool",
         id: item.id,
+        ...(monitor ? { awaited: false as const } : {}),
       };
     }
     default:
@@ -129,7 +133,7 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
         description === undefined ? task.taskId : `${description} (id ${task.taskId})`,
       ) ?? "background task",
     id: task.taskId,
-    ...(task.awaited === true ? { awaited: true as const } : {}),
+    ...(task.awaited === undefined ? {} : { awaited: task.awaited }),
   };
 }
 
@@ -250,13 +254,9 @@ function isNoteSource(
   );
 }
 
-/**
- * Matches the Working-section hold: a shell or monitor wakes it only when the agent said it
- * waits on it. Most are dev servers and their watchdogs, so their note waits for the next
- * user message.
- */
+/** Matches the Working-section hold: work wakes on restart unless explicitly detached. */
 export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
-  return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
+  return work.awaited !== false;
 }
 
 export function runOutcome(

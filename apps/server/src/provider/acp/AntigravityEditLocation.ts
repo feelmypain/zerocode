@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - the tool-call normalizer is synchronous
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import { PositiveInt } from "@zerocode/contracts";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch, type StructuredPatchHunk } from "diff";
@@ -61,12 +62,48 @@ const pascalKeys = (value: unknown): unknown => {
   return result;
 };
 
-/** Reads a small file for snippet matching; edits to large or unreadable files stay unlocated. */
-export function readAntigravityPreEditFile(path: string): string | undefined {
+function isInsideRootSync(root: string, candidate: string): boolean {
+  const relative = NodePath.relative(root, candidate);
+  return (
+    relative === "" ||
+    (relative !== ".." &&
+      !relative.startsWith(`..${NodePath.sep}`) &&
+      !NodePath.isAbsolute(relative))
+  );
+}
+
+/** Reads a small workspace-contained file for snippet matching; edits outside allowed roots or to large files stay unlocated. */
+export function readAntigravityPreEditFile(
+  filePath: string,
+  options: {
+    readonly cwd: string | null;
+    readonly allowedRoots: ReadonlyArray<string>;
+  },
+): string | undefined {
+  if (filePath.trim().length === 0 || filePath.includes("\0")) return undefined;
+  let resolved: string;
+  if (NodePath.isAbsolute(filePath)) {
+    resolved = NodePath.resolve(filePath);
+  } else if (options.cwd !== null && options.cwd.trim().length > 0) {
+    resolved = NodePath.resolve(options.cwd, filePath);
+  } else {
+    return undefined;
+  }
   try {
-    const stat = NodeFS.statSync(path);
+    const real = NodeFS.realpathSync(resolved);
+    const roots = options.allowedRoots.map((root) => {
+      try {
+        return NodeFS.realpathSync(root);
+      } catch {
+        return NodePath.resolve(root);
+      }
+    });
+    if (!roots.some((root) => isInsideRootSync(root, real))) {
+      return undefined;
+    }
+    const stat = NodeFS.statSync(real);
     return stat.isFile() && stat.size <= PRE_EDIT_FILE_LIMIT
-      ? NodeFS.readFileSync(path, "utf8")
+      ? NodeFS.readFileSync(real, "utf8")
       : undefined;
   } catch {
     return undefined;

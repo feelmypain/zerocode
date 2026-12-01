@@ -4619,9 +4619,11 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
   it.effect.each([
     { name: "releases", key: "", pendingBackgroundTasks: [], released: true },
     {
-      name: "keeps while an unawaited background command runs",
+      name: "keeps while a detached background command runs",
       key: "-background",
-      pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command" as const }],
+      pendingBackgroundTasks: [
+        { taskId: "dev-server", kind: "command" as const, awaited: false as const },
+      ],
       released: false,
     },
   ])(
@@ -6109,7 +6111,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
                     ...(open
                       ? [{ taskId: "sleep-900", kind: "command" as const, awaited: true as const }]
                       : []),
-                    { taskId: "log-watcher", kind: "monitor" as const },
+                    { taskId: "log-watcher", kind: "monitor" as const, awaited: false as const },
                   ],
                 },
               }

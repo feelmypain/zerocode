@@ -60,6 +60,7 @@ function writeNativeSessionDb(dbPath: string, blob?: Uint8Array) {
 const makeNativeSessionFixture = Effect.fn("makeNativeSessionFixture")(function* (input: {
   readonly sessionId?: string;
   readonly workspacePaths: ReadonlyArray<string>;
+  readonly rawWorkspaceUris?: ReadonlyArray<string>;
   readonly metadataSessionId?: string;
   readonly corruptBlob?: boolean;
 }) {
@@ -83,7 +84,9 @@ const makeNativeSessionFixture = Effect.fn("makeNativeSessionFixture")(function*
     ? Uint8Array.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff])
     : encodeTrajectoryMetadata({
         sessionId: input.metadataSessionId ?? sessionId,
-        workspaceUris: input.workspacePaths.map((entry) => NodeURL.pathToFileURL(entry).href),
+        workspaceUris:
+          input.rawWorkspaceUris ??
+          input.workspacePaths.map((entry) => NodeURL.pathToFileURL(entry).href),
       });
   writeNativeSessionDb(`${base}.db`, blob);
   yield* fs.writeFileString(`${base}.db-wal`, "wal");
@@ -173,7 +176,9 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const helperCwd = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-agy-helper-" });
-      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-agy-attachments-" });
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "zerocode-agy-attachments-",
+      });
       const fixture = yield* makeNativeSessionFixture({
         workspacePaths: [helperCwd, attachmentsDir],
       });
@@ -218,6 +223,58 @@ it.layer(NodeServices.layer)("removeAntigravitySessionFiles", (it) => {
 
         expect(yield* fs.exists(`${wrongId.base}.db`)).toBe(true);
         expect(yield* fs.exists(`${corrupt.base}.db`)).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "matches legacy .meta cwd via pathKey and handles plain or non-file workspace entries",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-agy-meta-" });
+        const realCwd = yield* fs.realPath(cwd);
+
+        // Legacy .meta with trailing slash / different casing on Windows still matches via pathKey.
+        const metaFixture = yield* makeNativeSessionFixture({ workspacePaths: [] });
+        const variantCwd =
+          path.sep === "\\"
+            ? `${realCwd.slice(0, 1).toLowerCase()}${realCwd.slice(1)}\\`
+            : `${realCwd}/`;
+        yield* fs.writeFileString(`${metaFixture.base}.meta`, JSON.stringify({ cwd: variantCwd }));
+        yield* removeAntigravitySessionFiles({
+          profileDirectory: metaFixture.profileDirectory,
+          sessionId: metaFixture.sessionId,
+          cwd,
+        });
+        expect(yield* fs.exists(`${metaFixture.base}.db`)).toBe(false);
+        expect(yield* fs.exists(`${metaFixture.base}.meta`)).toBe(false);
+        expect(yield* fs.exists(metaFixture.brain)).toBe(false);
+
+        // Plain filesystem path (without file:// scheme) in trajectory metadata cleans up cleanly.
+        const plainFixture = yield* makeNativeSessionFixture({
+          workspacePaths: [],
+          rawWorkspaceUris: [realCwd],
+        });
+        yield* removeAntigravitySessionFiles({
+          profileDirectory: plainFixture.profileDirectory,
+          sessionId: plainFixture.sessionId,
+          cwd,
+        });
+        expect(yield* fs.exists(`${plainFixture.base}.db`)).toBe(false);
+        expect(yield* fs.exists(plainFixture.brain)).toBe(false);
+
+        // Non-file URI scheme fails closed and keeps session files without throwing.
+        const remoteFixture = yield* makeNativeSessionFixture({
+          workspacePaths: [],
+          rawWorkspaceUris: ["vscode-remote://ssh-remote+host/workspace"],
+        });
+        yield* removeAntigravitySessionFiles({
+          profileDirectory: remoteFixture.profileDirectory,
+          sessionId: remoteFixture.sessionId,
+          cwd,
+        });
+        expect(yield* fs.exists(`${remoteFixture.base}.db`)).toBe(true);
       }),
   );
 });
