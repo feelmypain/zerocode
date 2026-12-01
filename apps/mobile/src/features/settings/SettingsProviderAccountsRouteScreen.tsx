@@ -260,6 +260,10 @@ function ProviderAccount({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const reconnectsAntigravityCredentials =
+    provider.driver === "antigravity" &&
+    provider.auth.type !== undefined &&
+    provider.auth.type !== "oauth-personal";
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
@@ -336,8 +340,8 @@ function ProviderAccount({
       ? [
           {
             id: "change",
-            title: gt("Change account"),
-            image: "person.crop.circle",
+            title: reconnectsAntigravityCredentials ? gt("Reconnect") : gt("Change account"),
+            image: reconnectsAntigravityCredentials ? "arrow.clockwise" : "person.crop.circle",
             attributes: { disabled: signInDisabled },
             ...(methodActions.length > 1
               ? {

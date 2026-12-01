@@ -334,8 +334,14 @@ describe("ThreadManagedProjectsSheet logic", () => {
         relationshipToParent: "subagent",
       },
     });
+    const ephemeral = makeThreadShellFixture({
+      environmentId: ENV_ID,
+      id: THREAD_ID,
+      ephemeral: true,
+    });
     expect(canThreadManageProjects(normal)).toBe(true);
     expect(canThreadManageProjects(subagent)).toBe(false);
+    expect(canThreadManageProjects(ephemeral)).toBe(false);
   });
 });
 
@@ -495,6 +501,26 @@ describe("ThreadManagedProjectsSheet", () => {
 
       expect(screen.container.textContent).toContain(
         "Subagent threads cannot manage additional projects.",
+      );
+      expect(screen.checkboxByTitle("API").disabled).toBe(true);
+      expect(screen.checkboxByTitle("Web").disabled).toBe(true);
+    }
+
+    {
+      using screen = setupSheet({
+        thread: makeThreadShellFixture({
+          environmentId: ENV_ID,
+          id: THREAD_ID,
+          projectId: PRIMARY_ID,
+          managedProjectIds: [api.id],
+          ephemeral: true,
+        }),
+        projects: [makeProject(String(PRIMARY_ID)), api, web],
+        canOperate: true,
+      });
+
+      expect(screen.container.textContent).toContain(
+        "Ephemeral chats cannot manage additional projects.",
       );
       expect(screen.checkboxByTitle("API").disabled).toBe(true);
       expect(screen.checkboxByTitle("Web").disabled).toBe(true);

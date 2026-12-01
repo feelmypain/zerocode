@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderDriverKind,
@@ -14,6 +15,7 @@ import {
   buildModelOptions,
   describeUnavailableModelSelection,
   groupByProvider,
+  isAntigravitySelectionUnauthenticated,
   isModelSelectionUnavailable,
   resolveDefaultableModelSelection,
   resolveNewTaskModelSelection,
@@ -566,6 +568,126 @@ describe("mobile model options", () => {
       expect(buildModelOptions(null, selection, undefined, null)[0]?.isUnavailable).not.toBe(true);
       expect(isModelSelectionUnavailable(unknownConfig, selection, null)).toBe(false);
       expect(resolveSelectableModelSelection(unknownConfig, selection, null)).toBeNull();
+    });
+
+    it("keeps cold-restarted Antigravity selections available before the first probe", () => {
+      const defaultSelection = {
+        instanceId: selection.instanceId,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+      };
+      const coldRestartConfig = {
+        providers: [
+          {
+            instanceId: selection.instanceId,
+            driver: "antigravity",
+            displayName: "Google Work",
+            enabled: true,
+            installed: true,
+            availability: "available",
+            auth: { status: "unknown", type: "oauth-personal" },
+            models: [],
+          },
+        ],
+      } as unknown as ServerConfig;
+
+      expect(isModelSelectionUnavailable(coldRestartConfig, defaultSelection, null)).toBe(false);
+      expect(isModelSelectionUnavailable(coldRestartConfig, selection, null)).toBe(false);
+      expect(isAntigravitySelectionUnauthenticated(coldRestartConfig, defaultSelection, null)).toBe(
+        false,
+      );
+      expect(buildModelOptions(coldRestartConfig, defaultSelection, undefined, null)).toMatchObject(
+        [
+          {
+            label: "Default",
+            providerLabel: "Google Work",
+            providerDriver: "antigravity",
+            selection: defaultSelection,
+          },
+        ],
+      );
+      expect(
+        buildModelOptions(coldRestartConfig, defaultSelection, undefined, null)[0]?.isUnavailable,
+      ).not.toBe(true);
+    });
+
+    it("resolves ANTIGRAVITY_DEFAULT_MODEL and model aliases to their catalog display name", () => {
+      const aliasedConfig = {
+        providers: [
+          {
+            instanceId: selection.instanceId,
+            driver: "antigravity",
+            displayName: "Google Work",
+            enabled: true,
+            installed: true,
+            availability: "available",
+            auth: { status: "authenticated" },
+            models: [
+              {
+                ...model,
+                slug: "gemini-3.1-pro",
+                name: "Gemini 3.1 Pro",
+                aliases: [ANTIGRAVITY_DEFAULT_MODEL, "gemini-3.1-pro-preview"],
+              },
+            ],
+          },
+        ],
+      } as unknown as ServerConfig;
+      const defaultSelection = {
+        instanceId: selection.instanceId,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+      };
+      const aliasSelection = {
+        instanceId: selection.instanceId,
+        model: "gemini-3.1-pro-preview",
+      };
+
+      expect(isModelSelectionUnavailable(aliasedConfig, defaultSelection, null)).toBe(false);
+      expect(isModelSelectionUnavailable(aliasedConfig, aliasSelection, null)).toBe(false);
+
+      const defaultOptions = buildModelOptions(aliasedConfig, defaultSelection, undefined, null);
+      expect(defaultOptions).toHaveLength(1);
+      expect(defaultOptions[0]).toMatchObject({
+        label: "Gemini 3.1 Pro",
+        selection: defaultSelection,
+      });
+      expect(defaultOptions[0]?.isUnavailable).not.toBe(true);
+
+      const aliasOptions = buildModelOptions(aliasedConfig, aliasSelection, undefined, null);
+      expect(aliasOptions).toHaveLength(1);
+      expect(aliasOptions[0]).toMatchObject({
+        label: "Gemini 3.1 Pro",
+        selection: aliasSelection,
+      });
+      expect(aliasOptions[0]?.isUnavailable).not.toBe(true);
+    });
+
+    it("points unavailable Antigravity guidance to mobile Settings → Providers", () => {
+      const unauthenticatedConfig = {
+        ...config,
+        providers: config.providers.map((provider) => ({
+          ...provider,
+          auth: { status: "unauthenticated" as const, type: "oauth-personal" },
+        })),
+      };
+      const missingBinaryConfig = {
+        ...config,
+        providers: config.providers.map((provider) => ({ ...provider, installed: false })),
+      };
+
+      expect(isAntigravitySelectionUnauthenticated(unauthenticatedConfig, selection, null)).toBe(
+        true,
+      );
+      expect(isAntigravitySelectionUnauthenticated(missingBinaryConfig, selection, null)).toBe(
+        false,
+      );
+      expect(describeUnavailableModelSelection(unauthenticatedConfig, selection, null)).toEqual({
+        title: "Antigravity model unavailable",
+        detail: "Sign in to Antigravity in Settings → Providers, or choose another model.",
+      });
+      expect(describeUnavailableModelSelection(missingBinaryConfig, selection, null)).toEqual({
+        title: "Antigravity model unavailable",
+        detail: "Set up Antigravity in Settings → Providers, or choose another model.",
+      });
     });
   });
 

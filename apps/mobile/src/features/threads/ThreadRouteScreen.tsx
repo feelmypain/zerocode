@@ -60,6 +60,7 @@ import { scopeThreadRef } from "@zerocode/client-runtime/environment";
 import {
   deleteMobileEphemeralThreadOnLeave,
   trackMobileEphemeralThread,
+  trackOpenedMobileEphemeralThread,
 } from "../../lib/ephemeralThreads";
 import { useThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
@@ -127,6 +128,7 @@ import {
   threadRouteOpensDraft,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { canThreadManageProjects } from "./ThreadManagedProjectsSheet";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -146,6 +148,7 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 }
 
 const RECONNECT_ERROR_DELAY_MS = 5_000;
+const activeEphemeralLeaveMountsByKey = new Map<string, number>();
 
 // The inspector pane's bar belongs to ThreadInspectorHeader; the fallback must not draw its own.
 const InspectorHeaderShownContext = createContext(false);
@@ -186,6 +189,7 @@ type ThreadRouteScreenRouteProps = StaticScreenProps<{
 
 interface ThreadRouteScreenProps extends ThreadRouteScreenRouteProps {
   readonly inspectorPresentation?: ThreadInspectorPresentation;
+  readonly deleteEphemeralOnLeave?: boolean;
   readonly onReturnToThread?: () => void;
   readonly renderInspector?: () => ReactNode;
 }
@@ -268,24 +272,68 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const environmentIdRaw = firstRouteParam(params.environmentId);
   const threadIdRaw = firstRouteParam(params.threadId);
   const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
-  const primaryEnvironmentId =
-    !props.inspectorPresentation && environmentId !== null && threadIdRaw !== null
+  const routeThreadId = threadIdRaw !== null ? ThreadId.make(threadIdRaw) : null;
+  const shouldDeleteEphemeralOnLeave =
+    props.deleteEphemeralOnLeave ?? props.inspectorPresentation === undefined;
+  const leaveCleanupEnvironmentId =
+    shouldDeleteEphemeralOnLeave && environmentId !== null && routeThreadId !== null
       ? environmentId
       : null;
-  const primaryThreadId =
-    !props.inspectorPresentation && environmentId !== null && threadIdRaw !== null
-      ? ThreadId.make(threadIdRaw)
+  const leaveCleanupThreadId =
+    shouldDeleteEphemeralOnLeave && environmentId !== null && routeThreadId !== null
+      ? routeThreadId
       : null;
-  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- deletes an ephemeral thread when leaving it for another thread or closing the primary route
+  const routeThreadRef =
+    environmentId !== null && routeThreadId !== null
+      ? scopeThreadRef(environmentId, routeThreadId)
+      : null;
+  const routeThreadShell = useThreadShell(routeThreadRef);
+  const routeThreadIsEphemeral = routeThreadShell?.ephemeral === true;
+  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- tracks opened ephemeral threads from any client so leave cleanup still runs if the shell clears
   useEffect(() => {
-    if (primaryEnvironmentId === null || primaryThreadId === null) {
+    if (
+      leaveCleanupEnvironmentId === null ||
+      leaveCleanupThreadId === null ||
+      !routeThreadIsEphemeral
+    ) {
       return;
     }
-    const currentRef = scopeThreadRef(primaryEnvironmentId, primaryThreadId);
+    trackOpenedMobileEphemeralThread(
+      scopeThreadRef(leaveCleanupEnvironmentId, leaveCleanupThreadId),
+    );
+  }, [leaveCleanupEnvironmentId, leaveCleanupThreadId, routeThreadIsEphemeral]);
+  const leaveCleanupKeyRef = useRef<string | null>(null);
+  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- deletes an ephemeral thread when leaving it for another thread or closing the route
+  useEffect(() => {
+    if (leaveCleanupEnvironmentId === null || leaveCleanupThreadId === null) {
+      leaveCleanupKeyRef.current = null;
+      return;
+    }
+    const currentRef = scopeThreadRef(leaveCleanupEnvironmentId, leaveCleanupThreadId);
+    const key = scopedThreadKey(leaveCleanupEnvironmentId, leaveCleanupThreadId);
+    leaveCleanupKeyRef.current = key;
+    activeEphemeralLeaveMountsByKey.set(key, (activeEphemeralLeaveMountsByKey.get(key) ?? 0) + 1);
     return () => {
-      deleteMobileEphemeralThreadOnLeave(currentRef);
+      const nextCount = (activeEphemeralLeaveMountsByKey.get(key) ?? 1) - 1;
+      if (nextCount <= 0) {
+        activeEphemeralLeaveMountsByKey.delete(key);
+      } else {
+        activeEphemeralLeaveMountsByKey.set(key, nextCount);
+      }
+      if (leaveCleanupKeyRef.current === key) {
+        leaveCleanupKeyRef.current = null;
+      }
+      // Defer past React StrictMode's synchronous dev remount before deleting on unmount.
+      queueMicrotask(() => {
+        if (
+          leaveCleanupKeyRef.current !== key &&
+          (activeEphemeralLeaveMountsByKey.get(key) ?? 0) === 0
+        ) {
+          deleteMobileEphemeralThreadOnLeave(currentRef);
+        }
+      });
     };
-  }, [primaryEnvironmentId, primaryThreadId]);
+  }, [leaveCleanupEnvironmentId, leaveCleanupThreadId]);
   const routeEnvironmentRuntime = useRemoteEnvironmentRuntime(environmentId);
   const routeEnvironmentShellState = useEnvironmentShellReadiness(environmentId);
   const { onReconnectEnvironment } = useRemoteConnections();
@@ -400,7 +448,7 @@ function ThreadRouteContent(
     selectedThreadProject,
     selectedEnvironmentConnection,
   } = useThreadSelection();
-  useRememberThreadProject(selectedThreadProject);
+  useRememberThreadProject(selectedThread?.ephemeral === true ? null : selectedThreadProject);
   const canOperateThread = useEnvironmentScope(
     selectedThread?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -530,6 +578,7 @@ function ThreadRouteContent(
   // supplies an inspector, which is also the default whenever it does.
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
   const previewTarget = props.inspectorPresentation ? undefined : params.inspector;
+  const isEphemeralThread = selectedThread?.ephemeral === true;
   const inspectorMode = (() => {
     if (previewTarget) return "preview";
     const mode =
@@ -540,6 +589,7 @@ function ThreadRouteContent(
         : chosenInspectorMode === null || chosenInspectorMode === "route"
           ? "route"
           : chosenInspectorMode;
+    if (isEphemeralThread && (mode === "files" || mode === "git")) return null;
     return mode === "files" && selectedThreadCwd === null ? null : mode;
   })();
   const revealPreview = useEffectEvent(() => showInspector());
@@ -571,7 +621,7 @@ function ThreadRouteContent(
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
   const headerSubtitle = [
-    selectedThreadProject?.title ?? null,
+    isEphemeralThread ? null : (selectedThreadProject?.title ?? null),
     selectedEnvironmentConnection?.environmentLabel ?? null,
     // A linked environment's delegated task names its parent; other linked work its origin.
     delegatedFrom !== null
@@ -583,7 +633,7 @@ function ThreadRouteContent(
     .filter(Boolean)
     .join(" · ");
   const gitStatus = useEnvironmentQuery(
-    selectedThread !== null && selectedThreadCwd !== null
+    selectedThread !== null && !isEphemeralThread && selectedThreadCwd !== null
       ? vcsEnvironment.status({
           environmentId: selectedThread.environmentId,
           input: { cwd: selectedThreadCwd },
@@ -656,7 +706,9 @@ function ThreadRouteContent(
           <ThreadFileNavigatorPane
             cwd={selectedThreadCwd}
             environmentId={selectedThread.environmentId}
-            projectName={selectedThreadProject?.title ?? gt("Files")}
+            projectName={
+              isEphemeralThread ? gt("Files") : (selectedThreadProject?.title ?? gt("Files"))
+            }
             selectedPath={null}
             onSelectFile={(path) =>
               closeInspectorSheet
@@ -847,29 +899,35 @@ function ThreadRouteContent(
   const threadGitControlProps = {
     environmentId: environmentIdRaw ?? "",
     threadId: threadId ?? "",
-    onOpenFilesInspector: selectedThreadCwd !== null ? handleOpenFilesInspector : undefined,
-    onOpenGitInspector: handleOpenGitInspector,
+    hideGitMenu: isEphemeralThread,
+    hideProjectScripts: isEphemeralThread,
+    onOpenFilesInspector:
+      !isEphemeralThread && selectedThreadCwd !== null ? handleOpenFilesInspector : undefined,
+    onOpenGitInspector: isEphemeralThread ? undefined : handleOpenGitInspector,
     onMergeBack:
-      mergeBackTargetThreadId !== null && mergeBackRun !== null
+      !isEphemeralThread && mergeBackTargetThreadId !== null && mergeBackRun !== null
         ? () => void handleMergeBack()
         : undefined,
-    currentBranch: selectedThread?.branch ?? null,
-    tracksRepositories:
-      (selectedThreadProject?.trackedFolders?.length ?? 0) > 0 ||
-      (selectedThread?.managedProjectIds.length ?? 0) > 0,
-    gitStatus: gitStatus.data,
-    gitOperationLabel: gitState.gitOperationLabel,
-    canOpenTerminal:
-      Boolean(selectedThreadProject?.workspaceRoot) && (canReadTerminal || canOperateTerminal),
-    canOperateTerminal,
-    canOpenFiles: Boolean(selectedThreadProject?.workspaceRoot),
-    projectScripts: selectedThreadProject
-      ? resolveProjectScripts(
-          routeEnvironmentRuntime?.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
-          selectedThreadProject,
-        )
-      : [],
-    terminalSessions: terminalMenuSessions,
+    currentBranch: isEphemeralThread ? null : (selectedThread?.branch ?? null),
+    tracksRepositories: isEphemeralThread
+      ? false
+      : (selectedThreadProject?.trackedFolders?.length ?? 0) > 0 ||
+        (selectedThread?.managedProjectIds.length ?? 0) > 0,
+    gitStatus: isEphemeralThread ? null : gitStatus.data,
+    gitOperationLabel: isEphemeralThread ? null : gitState.gitOperationLabel,
+    canOpenTerminal: isEphemeralThread
+      ? false
+      : Boolean(selectedThreadProject?.workspaceRoot) && (canReadTerminal || canOperateTerminal),
+    canOperateTerminal: isEphemeralThread ? false : canOperateTerminal,
+    canOpenFiles: isEphemeralThread ? false : Boolean(selectedThreadProject?.workspaceRoot),
+    projectScripts:
+      !isEphemeralThread && selectedThreadProject
+        ? resolveProjectScripts(
+            routeEnvironmentRuntime?.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
+            selectedThreadProject,
+          )
+        : [],
+    terminalSessions: isEphemeralThread ? [] : terminalMenuSessions,
     onOpenTerminal: handleOpenTerminal,
     onOpenNewTerminal: handleOpenNewTerminal,
     onRunProjectScript: handleRunProjectScript,
@@ -895,7 +953,9 @@ function ThreadRouteContent(
           draftId: restoredNewTaskDraftKey(creation.messageId),
           environmentId: String(creation.environmentId),
           projectId: String(creation.creation.projectId),
-          ...(selectedThreadProject ? { title: selectedThreadProject.title } : {}),
+          ...(!creation.creation.ephemeral && selectedThreadProject
+            ? { title: selectedThreadProject.title }
+            : {}),
         },
       }),
     );
@@ -1065,6 +1125,15 @@ function ThreadRouteContent(
     );
   }
 
+  const handleOpenManagedProjects = () => {
+    if (!canThreadManageProjects(selectedThread)) {
+      return;
+    }
+    navigation.navigate("ThreadManagedProjects", {
+      environmentId: selectedThread.environmentId,
+      threadId: selectedThread.id,
+    });
+  };
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   return (
     <>
@@ -1091,17 +1160,22 @@ function ThreadRouteContent(
             <ThreadHeader
               title={selectedThread.title}
               subtitle={threadStatusLabel ?? headerSubtitle}
-              ephemeral={selectedThread.ephemeral === true}
+              ephemeral={isEphemeralThread}
               managedProjectCount={
-                threadStatusLabel === null
+                !isEphemeralThread && threadStatusLabel === null
                   ? normalizeManagedProjectIds(
                       selectedThread.managedProjectIds,
                       selectedThread.projectId,
                     ).length
                   : 0
               }
+              onPressManagedProjects={
+                !isEphemeralThread && canThreadManageProjects(selectedThread)
+                  ? handleOpenManagedProjects
+                  : undefined
+              }
               gitControls={threadGitControlProps}
-              hasThreadCwd={selectedThreadCwd !== null}
+              hasThreadCwd={!isEphemeralThread && selectedThreadCwd !== null}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
@@ -1212,6 +1286,7 @@ export function FullscreenThreadRouteScreen(
     <InspectorContentScope>
       <ThreadRouteScreen
         route={props.route}
+        deleteEphemeralOnLeave
         inspectorPresentation={{ onClose: () => navigation.goBack() }}
       />
     </InspectorContentScope>

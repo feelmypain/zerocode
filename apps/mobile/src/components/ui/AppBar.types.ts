@@ -74,11 +74,18 @@ export interface AppBarSearch {
   readonly onClose?: () => void;
 }
 
+export interface AppBarSubtitleBadge {
+  readonly label: string;
+  readonly accessibilityLabel?: string;
+  readonly onPress?: () => void;
+}
+
 export interface AppBarProps {
   readonly title: string;
   /** Android: replaces the title text, such as the brand title. iOS ignores it. */
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
+  readonly subtitleBadge?: AppBarSubtitleBadge | null;
   readonly actions?: ReadonlyArray<AppBarAction>;
   /**
    * Pull-to-refresh is the gesture on both platforms. Android also lists this in the overflow

@@ -205,8 +205,14 @@ describe("resolveThreadListV2Status", () => {
   });
 
   it.each([
-    { roster: "dev server", task: { kind: "command" }, status: "ready" },
-    { roster: "dev server watchdog", task: { kind: "monitor" }, status: "ready" },
+    { roster: "detached dev server", task: { kind: "command", awaited: false }, status: "ready" },
+    {
+      roster: "detached watchdog monitor",
+      task: { kind: "monitor", awaited: false },
+      status: "ready",
+    },
+    { roster: "active command", task: { kind: "command" }, status: "waiting" },
+    { roster: "active monitor", task: { kind: "monitor" }, status: "waiting" },
     { roster: "awaited command", task: { kind: "command", awaited: true }, status: "waiting" },
   ] as const)(
     "presents an unseen completion with a $roster roster as $status",

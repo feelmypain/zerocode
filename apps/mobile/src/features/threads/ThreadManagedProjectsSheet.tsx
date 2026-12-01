@@ -63,8 +63,10 @@ export interface ManagedProjectCandidateGroups {
   readonly atLimit: boolean;
 }
 
-export function canThreadManageProjects(thread: Pick<EnvironmentThreadShell, "lineage">): boolean {
-  return thread.lineage.relationshipToParent !== "subagent";
+export function canThreadManageProjects(
+  thread: Pick<EnvironmentThreadShell, "lineage" | "ephemeral">,
+): boolean {
+  return thread.lineage.relationshipToParent !== "subagent" && thread.ephemeral !== true;
 }
 
 export function toggleManagedProjectSelection(input: {
@@ -340,7 +342,9 @@ export function ThreadManagedProjectsView(props: {
   };
 
   const notice = !canManage
-    ? gt("Subagent threads cannot manage additional projects.")
+    ? thread.ephemeral === true
+      ? gt("Ephemeral chats cannot manage additional projects.")
+      : gt("Subagent threads cannot manage additional projects.")
     : !canOperate
       ? gt("This connection cannot change managed projects.")
       : atLimit

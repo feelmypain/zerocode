@@ -91,6 +91,7 @@ export type ThreadGitMenuProps = {
   readonly threadId: ThreadId | string;
   readonly currentBranch: string | null;
   readonly hasThread?: boolean;
+  readonly hideGitMenu?: boolean;
   /** The project tracks repositories besides its folder, which then need not be one itself. */
   readonly tracksRepositories?: boolean;
   readonly gitStatus: VcsStatusResult | null;
@@ -106,6 +107,7 @@ export type ThreadGitControlsProps = ThreadGitMenuProps & {
   readonly canOpenTerminal: boolean;
   readonly canOperateTerminal: boolean;
   readonly canOpenFiles: boolean;
+  readonly hideProjectScripts?: boolean;
   readonly projectScripts: ReadonlyArray<ProjectScript>;
   readonly terminalSessions: ReadonlyArray<TerminalMenuSession>;
   readonly onOpenTerminal: (terminalId?: string | null) => void;
@@ -281,30 +283,33 @@ export function threadTerminalMenu(
   resolve: MessageResolver = m,
 ): AppBarMenu | null {
   if (!props.canOpenTerminal) return null;
+  const scriptItems = props.hideProjectScripts
+    ? []
+    : props.projectScripts.length > 0
+      ? props.projectScripts.map((script) => ({
+          id: `script-${script.id}`,
+          title: projectScriptMenuLabel(script, resolve),
+          icon: projectScriptMenuIcon(script.icon),
+          subtitle: script.command,
+          disabled: !props.canOperateTerminal,
+          onPress: () => void props.onRunProjectScript(script),
+        }))
+      : [
+          {
+            id: "script-none",
+            title: resolve(msg("No project scripts")),
+            icon: "play",
+            subtitle: resolve(msg("This project has no saved scripts yet")),
+            disabled: true,
+            onPress: () => {},
+          },
+        ];
   return {
     title: resolve(msg("Terminal")),
     icon: "terminal",
     separateBackground: false,
     items: [
-      ...(props.projectScripts.length > 0
-        ? props.projectScripts.map((script) => ({
-            id: `script-${script.id}`,
-            title: projectScriptMenuLabel(script, resolve),
-            icon: projectScriptMenuIcon(script.icon),
-            subtitle: script.command,
-            disabled: !props.canOperateTerminal,
-            onPress: () => void props.onRunProjectScript(script),
-          }))
-        : [
-            {
-              id: "script-none",
-              title: resolve(msg("No project scripts")),
-              icon: "play",
-              subtitle: resolve(msg("This project has no saved scripts yet")),
-              disabled: true,
-              onPress: () => {},
-            },
-          ]),
+      ...scriptItems,
       ...props.terminalSessions.map((session) => ({
         id: `terminal-${session.terminalId}`,
         title: session.displayLabel,
@@ -340,6 +345,9 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   const model = useThreadGitControlModel(props);
   const gt = useGT();
   const messages = useMessages();
+  if (props.hideGitMenu) {
+    return null;
+  }
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const repositoriesOnly = !model.isRepo && props.tracksRepositories === true;
   return {

@@ -761,6 +761,7 @@ function ThreadListV2ManagedProjects(props: {
   readonly textClassName: string;
   readonly iconTintClassName: string;
   readonly paddingLeft: number;
+  readonly onSelectManagedProject?: (project: EnvironmentProject) => void;
 }) {
   const gt = useGT();
   const visibleIds = props.managedProjectIds.slice(0, MAX_VISIBLE_MANAGED_PROJECT_CHIPS);
@@ -777,27 +778,57 @@ function ThreadListV2ManagedProjects(props: {
 
   return (
     <View className="mt-1 flex-row items-center gap-1" style={{ paddingLeft: props.paddingLeft }}>
-      {resolved.map((project) => (
-        <View
-          key={project.id}
-          className={cn(
-            "max-w-[116px] flex-row items-center gap-1 rounded-md px-1.5 py-0.5",
-            chipBgClassName,
-          )}
-        >
-          <ProjectFavicon
-            environmentId={props.environmentId}
-            faviconPath={project.faviconPath}
-            projectIcon={project.projectIcon}
-            size={12}
-            projectTitle={project.title}
-            workspaceRoot={project.workspaceRoot}
-          />
-          <Text className={cn("shrink text-2xs", props.textClassName)} numberOfLines={1}>
-            {project.title}
-          </Text>
-        </View>
-      ))}
+      {resolved.map((project) => {
+        const chipContent = (
+          <>
+            <ProjectFavicon
+              environmentId={props.environmentId}
+              faviconPath={project.faviconPath}
+              projectIcon={project.projectIcon}
+              size={12}
+              projectTitle={project.title}
+              workspaceRoot={project.workspaceRoot}
+            />
+            <Text className={cn("shrink text-2xs", props.textClassName)} numberOfLines={1}>
+              {project.title}
+            </Text>
+          </>
+        );
+        if (props.onSelectManagedProject) {
+          return (
+            <Pressable
+              key={project.id}
+              accessibilityRole="button"
+              accessibilityLabel={gt("Filter threads by {project}", { project: project.title })}
+              className={cn(
+                "max-w-[116px] flex-row items-center gap-1 rounded-md px-1.5 py-0.5",
+                chipBgClassName,
+              )}
+              hitSlop={4}
+              onPress={(event) => {
+                event?.stopPropagation?.();
+                props.onSelectManagedProject?.(project);
+              }}
+              // Handle long-press so opening the iOS row menu cannot also trigger the chip on release.
+              onLongPress={() => undefined}
+              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+            >
+              {chipContent}
+            </Pressable>
+          );
+        }
+        return (
+          <View
+            key={project.id}
+            className={cn(
+              "max-w-[116px] flex-row items-center gap-1 rounded-md px-1.5 py-0.5",
+              chipBgClassName,
+            )}
+          >
+            {chipContent}
+          </View>
+        );
+      })}
       {overflowCount > 0 ? (
         <View
           className={cn("flex-row items-center gap-1 rounded-md px-1.5 py-0.5", chipBgClassName)}
@@ -844,6 +875,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly selected?: boolean;
   readonly fullSwipeWidth?: number;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+  readonly onSelectManagedProject?: (project: EnvironmentProject) => void;
   readonly onOpenThreadPullRequests: (
     thread: EnvironmentThreadShell,
     pr: ThreadPrPresentation,
@@ -972,7 +1004,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const managedProjectIds =
-    thread.managedProjectIds.length === 0
+    thread.ephemeral === true || thread.managedProjectIds.length === 0
       ? EMPTY_MANAGED_PROJECT_IDS
       : normalizeManagedProjectIds(thread.managedProjectIds, thread.projectId);
   // List items keep marked text so they stay the same objects across a language switch.
@@ -1625,6 +1657,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               : rowAppearance.tertiaryIconTintClassName
           }
           paddingLeft={titleTextInset}
+          onSelectManagedProject={props.onSelectManagedProject}
         />
       ) : null}
       {props.searchMatch ? (

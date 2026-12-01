@@ -112,20 +112,46 @@ export function AppBar(props: AppBarProps) {
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar;
   const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
+  const subtitleBadgePress = props.subtitleBadge?.onPress;
+  const subtitleBadge = props.subtitleBadge ?? null;
+  const effectiveSubtitle = [
+    props.subtitle || null,
+    subtitleBadge !== null && subtitleBadgePress === undefined ? subtitleBadge.label : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
   // and a Live Activity pushes them down further. More than one tool shares one menu there.
   const groupTrailing =
     usesNativeWorkspaceColumns &&
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
-    (props.actions?.length ?? 0) + trailingMenus.length > 1;
+    (props.actions?.length ?? 0) + trailingMenus.length + (subtitleBadgePress ? 1 : 0) > 1;
   const actions = groupTrailing ? [] : (props.actions ?? []);
+  const inlineSubtitleBadge =
+    !groupTrailing && subtitleBadge !== null && subtitleBadgePress !== undefined
+      ? {
+          label: subtitleBadge.label,
+          accessibilityLabel: subtitleBadge.accessibilityLabel ?? subtitleBadge.label,
+          onPress: subtitleBadgePress,
+        }
+      : null;
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
     ? [
         {
           title: gt("More actions"),
           icon: "ellipsis",
           items: [
+            ...(subtitleBadge !== null && subtitleBadgePress !== undefined
+              ? [
+                  {
+                    id: subtitleBadge.accessibilityLabel ?? subtitleBadge.label,
+                    title: subtitleBadge.label,
+                    icon: "folder.badge.plus",
+                    onPress: subtitleBadgePress,
+                  },
+                ]
+              : []),
             ...(props.actions ?? []).map((action) => ({
               id: action.accessibilityLabel,
               title: action.accessibilityLabel,
@@ -167,7 +193,7 @@ export function AppBar(props: AppBarProps) {
             !(props.guardBack && props.onBack),
           ...(props.guardBack ? { gestureEnabled: false } : undefined),
           title: props.title,
-          unstable_headerSubtitle: props.subtitle || undefined,
+          unstable_headerSubtitle: effectiveSubtitle || undefined,
           ...(props.matchSearchSurface
             ? { contentStyle: { backgroundColor: themeVariables["--color-sheet-solid"] } }
             : undefined),
@@ -255,12 +281,21 @@ export function AppBar(props: AppBarProps) {
           ) : null}
         </Toolbar>
       ) : null}
-      {actions.length ||
+      {inlineSubtitleBadge !== null ||
+      actions.length ||
       visibleMenus.length ||
       props.trailing ||
       props.confirm ||
       closeInspector ? (
         <Toolbar placement="right">
+          {inlineSubtitleBadge !== null ? (
+            <Toolbar.Button
+              accessibilityLabel={inlineSubtitleBadge.accessibilityLabel}
+              label={inlineSubtitleBadge.label}
+              onPress={inlineSubtitleBadge.onPress}
+              separateBackground
+            />
+          ) : null}
           {actions.map(({ loading, ...action }) =>
             loading ? (
               <Toolbar.Custom key={action.accessibilityLabel}>
@@ -330,4 +365,5 @@ export type {
   AppBarMenuItem,
   AppBarProps,
   AppBarSearch,
+  AppBarSubtitleBadge,
 } from "./AppBar.types";

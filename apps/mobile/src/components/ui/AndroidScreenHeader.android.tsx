@@ -2,9 +2,11 @@ import { AppActivityIndicator } from "./AppActivityIndicator";
 import { Column, Text as NativeText, RNHostView } from "@expo/ui/jetpack-compose";
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
+import type { AppBarSubtitleBadge } from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
+import { AppText as Text } from "./AppText";
 import { NativeAppBar } from "./NativeAppBar.android";
 import { IconButton } from "./IconButton";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
@@ -42,6 +44,7 @@ export function AndroidScreenHeader(props: {
   readonly title: string;
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
+  readonly subtitleBadge?: AppBarSubtitleBadge | null;
   readonly actions?: ReadonlyArray<AndroidHeaderAction>;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
@@ -60,6 +63,13 @@ export function AndroidScreenHeader(props: {
     props.actions ?? [],
     headerWidth >= 600,
   );
+  const subtitleBadge = props.subtitleBadge ?? null;
+  const plainSubtitle = [
+    props.subtitle || null,
+    subtitleBadge !== null && subtitleBadge.onPress === undefined ? subtitleBadge.label : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <View
@@ -99,7 +109,50 @@ export function AndroidScreenHeader(props: {
             <RNHostView matchContents={{ vertical: true }}>
               <View collapsable={false}>{props.titleContent}</View>
             </RNHostView>
-          ) : !props.subtitle ? (
+          ) : subtitleBadge !== null && subtitleBadge.onPress !== undefined ? (
+            <RNHostView matchContents={{ vertical: true }}>
+              <View collapsable={false} className="justify-center">
+                <Text
+                  className="text-header-foreground"
+                  style={titleTypography}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  {props.title}
+                </Text>
+                <View className="flex-row items-center gap-1.5">
+                  {props.subtitle ? (
+                    <Text
+                      className="shrink text-foreground-muted"
+                      style={subtitleTypography}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
+                      {props.subtitle}
+                    </Text>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={subtitleBadge.accessibilityLabel ?? subtitleBadge.label}
+                    hitSlop={8}
+                    onPress={subtitleBadge.onPress}
+                    className="shrink-0 rounded-full bg-subtle px-1.5 py-0.5 active:opacity-60"
+                  >
+                    <Text
+                      className="font-zerocode-medium text-header-foreground"
+                      style={{
+                        fontSize: Math.max(10, subtitleTypography.fontSize - 1),
+                        lineHeight: subtitleTypography.lineHeight,
+                      }}
+                      numberOfLines={1}
+                    >
+                      {subtitleBadge.label}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            </RNHostView>
+          ) : !plainSubtitle ? (
             <NativeText
               color={colors["--color-header-foreground"]}
               maxLines={1}
@@ -118,16 +171,14 @@ export function AndroidScreenHeader(props: {
               >
                 {props.title}
               </NativeText>
-              {props.subtitle ? (
-                <NativeText
-                  color={colors["--color-foreground-muted"]}
-                  maxLines={1}
-                  overflow="ellipsis"
-                  style={subtitleTypography}
-                >
-                  {props.subtitle}
-                </NativeText>
-              ) : null}
+              <NativeText
+                color={colors["--color-foreground-muted"]}
+                maxLines={1}
+                overflow="ellipsis"
+                style={subtitleTypography}
+              >
+                {plainSubtitle}
+              </NativeText>
             </Column>
           )
         }

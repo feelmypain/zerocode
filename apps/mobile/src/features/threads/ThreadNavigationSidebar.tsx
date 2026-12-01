@@ -52,6 +52,7 @@ import {
 } from "../home/home-list-filter-menu";
 import {
   buildHomeProjectScopes,
+  findHomeProjectScope,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
 } from "../home/homeThreadList";
@@ -335,6 +336,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const handleScrollBeginDrag = () => {
     openSwipeableRef.current?.close();
   };
+  const handleSelectManagedProject = (project: EnvironmentProject) => {
+    openSwipeableRef.current?.close();
+    const rawKey = scopedProjectKey(project.environmentId, project.id);
+    const scope = findHomeProjectScope(pickableProjectGroups(projectScopes), rawKey);
+    setSelectedProjectKey(scope?.key ?? rawKey);
+  };
   const onFabScroll = useFabScroll();
   // Recycle equality needs project/search data for titles and favicons; keep the minute clock on items to limit updates.
   const listExtraData = {
@@ -439,6 +446,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             }
             fullSwipeWidth={props.width - 20}
             onSelectThread={handleSelectThread}
+            onSelectManagedProject={handleSelectManagedProject}
             onOpenThreadPullRequests={handleOpenThreadPullRequests}
             onDeleteThread={confirmDeleteThread}
             onArchiveThread={archiveThread}

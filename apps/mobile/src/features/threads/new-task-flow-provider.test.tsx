@@ -9,6 +9,7 @@ import {
   ProjectId,
   type VcsListRefsResult,
 } from "@zerocode/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -461,3 +462,112 @@ it.each([
     expect(screen.current.selectedProject).toEqual(screen.projects[expectedProject]);
   },
 );
+
+it("switches to scratch and forces local workspace when enabling ephemeral mode", async () => {
+  using screen = setup();
+  const scratchProject: EnvironmentProject = {
+    ...project("one", "scratch"),
+    isScratch: true,
+    defaultThreadEnvMode: "local",
+  };
+  mocks.projects.mockReturnValue([...screen.projects, scratchProject]);
+  mocks.serverConfig.mockReturnValue({
+    scratchWorkspaceRoot: "/scratch",
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "gpt-5", name: "GPT-5", isCustom: false }],
+      },
+    ],
+    settings: DEFAULT_SERVER_SETTINGS,
+  });
+  mocks.openScratch.mockResolvedValue({ _tag: "Success", value: scratchProject });
+
+  await screen.render(true);
+  act(() => screen.current.setPrompt("quick ephemeral question"));
+  act(() => screen.current.setWorkspaceMode("worktree"));
+  expect(screen.current.workspaceMode).toBe("worktree");
+  expect(screen.current.selectedProject?.id).toBe(ProjectId.make("a"));
+
+  let enabled = false;
+  await act(async () => {
+    enabled = await screen.current.setEphemeral(true);
+  });
+
+  expect(enabled).toBe(true);
+  expect(mocks.openScratch).toHaveBeenCalledWith({
+    environmentId: EnvironmentId.make("one"),
+    input: {},
+  });
+  expect(screen.current.ephemeral).toBe(true);
+  expect(screen.current.selectedProject).toEqual(scratchProject);
+  expect(screen.current.workspaceMode).toBe("local");
+  expect(screen.current.selectedBranchName).toBeNull();
+  expect(screen.current.selectedWorktreePath).toBeNull();
+  expect(screen.current.canChooseWorkspace).toBe(false);
+  expect(screen.current.prompt).toBe("quick ephemeral question");
+
+  const pending = screen.current.buildPendingTaskMessage(
+    {
+      threadId: "thread-ephemeral",
+      messageId: "msg-1",
+      commandId: "cmd-1",
+      createdAt: "2026-10-26T00:00:00Z",
+    },
+    { currentCheckoutBranch: "main" },
+  );
+  expect(pending?.creation).toMatchObject({
+    projectId: scratchProject.id,
+    workspaceMode: "local",
+    branch: null,
+    worktreePath: null,
+    ephemeral: true,
+  });
+
+  // Picking a real project clears ephemeral mode so it can never bind to a real project.
+  await act(async () => screen.current.setProject(screen.projects[1]!));
+  expect(screen.current.ephemeral).toBe(false);
+  expect(screen.current.selectedProject).toEqual(screen.projects[1]);
+});
+
+it("keeps ephemeral disabled when opening scratch fails or is cancelled", async () => {
+  using screen = setup();
+  mocks.openScratch.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("offline")));
+  await screen.render(true);
+
+  let enabled = true;
+  await act(async () => {
+    enabled = await screen.current.setEphemeral(true);
+  });
+
+  expect(enabled).toBe(false);
+  expect(screen.current.ephemeral).toBe(false);
+  expect(screen.current.selectedProject).toEqual(screen.projects[0]);
+
+  let resolveScratch!: (result: unknown) => void;
+  mocks.openScratch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveScratch = resolve;
+    }),
+  );
+  let enabling!: Promise<boolean>;
+  act(() => {
+    enabling = screen.current.setEphemeral(true);
+  });
+  await act(async () => {
+    await screen.current.setEphemeral(false);
+  });
+  await act(async () => {
+    resolveScratch({ _tag: "Success", value: { ...project("one", "scratch"), isScratch: true } });
+    enabled = await enabling;
+  });
+
+  expect(enabled).toBe(false);
+  expect(screen.current.ephemeral).toBe(false);
+  expect(screen.current.selectedProject).toEqual(screen.projects[0]);
+});

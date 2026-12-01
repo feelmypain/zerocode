@@ -1,5 +1,6 @@
 import {
   MessageId,
+  PlanId,
   RuntimeRequestId,
   NodeId,
   ProviderInstanceId,
@@ -2325,4 +2326,97 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(activity.detail).toBe(text);
   expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
   expect(activity.getCopyText()).toContain(text);
+});
+
+describe("Antigravity todo_list checklists and file_change summaries", () => {
+  it("renders todo_list items as standalone expandable task checklists in the feed", () => {
+    const at = "2026-06-20T00:00:02.000Z";
+    const todoItem: OrchestrationV2TurnItem = {
+      ...base("todo-1", at, 1),
+      type: "todo_list",
+      planId: PlanId.make("plan-1"),
+      explanation: "Tracking verification progress",
+      steps: [
+        { id: "s1", text: "Audit mobile options", status: "completed" },
+        { id: "s2", text: "Run targeted tests", status: "running" },
+        { id: "s3", text: "Report results", status: "pending" },
+      ],
+    };
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command(), 1),
+      projected(todoItem, 2),
+      projected(command(), 3),
+    ]);
+    const todoGroups = feed.filter(
+      (entry) =>
+        entry.type === "activity-group" &&
+        entry.activities.some((activity) => activity.projectedItem.item.type === "todo_list"),
+    );
+    expect(todoGroups).toHaveLength(1);
+    const todoActivity =
+      todoGroups[0]?.type === "activity-group" ? todoGroups[0].activities[0] : undefined;
+    expect(todoGroups[0]?.type === "activity-group" ? todoGroups[0].activities : []).toHaveLength(
+      1,
+    );
+    expect(todoActivity).toBeDefined();
+    expect(todoActivity!.summary).toBe("Tasks 1/3 · Run targeted tests");
+    expect(workEntryRowLabel(todoActivity!.workEntry)).toBe("Tasks 1/3 · Run targeted tests");
+    expect(todoActivity!.canExpand).toBe(true);
+    expect(todoActivity!.getFullDetail()).toBe(
+      "Tracking verification progress\n✓ Audit mobile options\n◉ Run targeted tests\n○ Report results",
+    );
+    expect(todoActivity!.getFullDetail()).not.toContain('"sourceThreadId"');
+
+    const livePresented = deriveThreadFeedPresentation(
+      feed,
+      { runId, status: "running", startedAt: at, completedAt: null },
+      new Set(),
+      new Set(),
+      at,
+    );
+    const presentedTodo = livePresented
+      .flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))
+      .find((activity) => activity.projectedItem.item.type === "todo_list");
+    expect(presentedTodo?.groupStandIn?.label).toBe("Tasks 1/3 · Run targeted tests");
+  });
+
+  it("formats completed todo_list items without a current step suffix", () => {
+    const at = "2026-06-20T00:00:02.000Z";
+    const todoItem: OrchestrationV2TurnItem = {
+      ...base("todo-done", at, 1),
+      type: "todo_list",
+      planId: PlanId.make("plan-2"),
+      steps: [
+        { id: "s1", text: "Step one", status: "completed" },
+        { id: "s2", text: "Step two", status: "completed" },
+      ],
+    };
+    const activity = buildThreadFeed([projected(todoItem, 0)]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0];
+    expect(activity?.summary).toBe("Tasks 2/2");
+    expect(workEntryRowLabel(activity!.workEntry)).toBe("Tasks 2/2");
+  });
+
+  it("formats file_change full detail as readable paths and counts instead of raw internal JSON", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("file-change-summary", "2026-06-20T00:00:04.000Z", 1),
+      type: "file_change",
+      fileName: "src/app.ts",
+      additions: 12,
+      deletions: 4,
+      changes: [
+        { operation: "update", path: "src/app.ts" },
+        { operation: "rename", path: "src/new.ts", oldPath: "src/old.ts" },
+      ],
+    };
+    const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0]!;
+    const detail = activity.getFullDetail();
+    expect(detail).toBe("update src/app.ts\nrename src/old.ts → src/new.ts\n+12 -4");
+    expect(detail).not.toContain('"visibility"');
+    expect(detail).not.toContain('"sourceThreadId"');
+  });
 });

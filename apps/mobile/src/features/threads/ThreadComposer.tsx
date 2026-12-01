@@ -89,9 +89,11 @@ import {
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import {
   buildModelOptions,
+  isAntigravitySelectionUnauthenticated,
   isModelSelectionUnavailable,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
+import { openSettings as openSettingsPage } from "../settings/settings-navigation";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 import { Menu } from "../../components/ui/Menu";
@@ -193,6 +195,7 @@ export interface ThreadComposerProps {
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
+  readonly onOpenProviderAccounts?: () => void;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
@@ -349,6 +352,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       currentModelSelection,
       props.selectedThread.projectId,
     );
+  const antigravityNeedsSignIn =
+    modelUnavailable &&
+    isAntigravitySelectionUnauthenticated(
+      props.serverConfig,
+      currentModelSelection,
+      props.selectedThread.projectId,
+    );
   const selectedProviderStatus = (() => {
     if (!props.serverConfig) return null;
     return (
@@ -357,6 +367,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ) ?? null
     );
   })();
+  const antigravityUsesCredentials =
+    selectedProviderStatus?.driver === "antigravity" &&
+    (selectedProviderStatus.auth.type === "gemini-api-key" ||
+      selectedProviderStatus.auth.type === "agent-platform");
+  const openProviderAccounts = () => {
+    Keyboard.dismiss();
+    if (props.onOpenProviderAccounts) {
+      props.onOpenProviderAccounts();
+      return;
+    }
+    openSettingsPage(navigation, "SettingsProviderAccounts");
+  };
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {
@@ -404,6 +426,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       currentModelSelection.instanceId,
       props.serverConfig?.providers ?? [],
       props.serverConfig?.usageLimitSources ?? [],
+      // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
       Date.now(),
       currentModelSelection.model,
     );
@@ -805,7 +828,21 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             {selectedProviderStatus.compatibilityAdvisory.message}
           </Text>
         ) : null}
-        {modelUnavailable ? (
+        {antigravityNeedsSignIn ? (
+          <Button
+            label={
+              antigravityUsesCredentials
+                ? gt("Connect {provider} in Settings → Providers.", {
+                    provider: selectedProviderStatus?.displayName ?? "Antigravity",
+                  })
+                : gt("Sign in to {provider} in Settings → Providers.", {
+                    provider: selectedProviderStatus?.displayName ?? "Antigravity",
+                  })
+            }
+            tone="text"
+            onPress={openProviderAccounts}
+          />
+        ) : modelUnavailable ? (
           <Button
             label={gt("Model unavailable. Open model settings.")}
             tone="text"

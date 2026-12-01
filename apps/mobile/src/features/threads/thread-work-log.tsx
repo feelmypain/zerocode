@@ -22,7 +22,7 @@ import { Image } from "expo-image";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import { useIsFocused } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   useEffect,
   useId,
@@ -46,6 +46,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type OrchestrationV2TurnItem,
   type RunId,
   type ThreadId,
   type ToolActivityIcon,
@@ -111,6 +112,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { fileRoutePathSegments, resolveWorkspaceRelativeFilePath } from "../files/filePath";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { SHIMMER_MAX_OPACITY, startWorkShimmerPulse } from "./work-shimmer-steps";
 import {
@@ -418,6 +420,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       anchorKey={props.anchorKey}
       interactionStore={props.interactionStore}
       environmentId={props.environmentId}
+      workspaceRoot={props.workspaceRoot}
       iconSubtleColor={props.iconSubtleColor}
       onCopyRow={props.onCopyRow}
       onToggleRow={props.onToggleRow}
@@ -794,6 +797,245 @@ function HighlightedCodeText({
 // Rows that aren't sign-in notices read this, so every row reads an atom.
 const NOT_SIGNED_IN = Atom.make(false);
 
+const FILE_CHANGE_PREVIEW_MAX_LINES = 80;
+
+type TodoListTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "todo_list" }>;
+type FileChangeTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "file_change" }>;
+
+function TodoListDetail(props: { readonly item: TodoListTurnItem }) {
+  const gt = useGT();
+  const explanation = props.item.explanation?.trim();
+  return (
+    <View className="gap-1.5">
+      {explanation ? (
+        <Text selectable className="text-xs leading-normal text-foreground-muted">
+          {explanation}
+        </Text>
+      ) : null}
+      {props.item.steps.map((step) => {
+        const iconName: AppSymbolName =
+          step.status === "completed"
+            ? "checkmark.circle.fill"
+            : step.status === "running"
+              ? "circle.inset.filled"
+              : "circle";
+        const tintColorClassName =
+          step.status === "completed"
+            ? "accent-adaptive-emerald-600-400"
+            : step.status === "running"
+              ? "accent-primary"
+              : "accent-icon-subtle";
+        const statusLabel =
+          step.status === "completed"
+            ? gt("{step}, completed", { step: step.text })
+            : step.status === "running"
+              ? gt("{step}, in progress", { step: step.text })
+              : gt("{step}, pending", { step: step.text });
+        return (
+          <View
+            key={step.id}
+            accessible
+            accessibilityLabel={statusLabel}
+            className="flex-row items-start gap-2 py-0.5"
+          >
+            <View className="mt-0.5 h-4 w-4 shrink-0 items-center justify-center">
+              <SymbolView
+                name={iconName}
+                size={13}
+                tintColorClassName={tintColorClassName}
+                type="monochrome"
+              />
+            </View>
+            <Text
+              selectable
+              className={cn(
+                "min-w-0 flex-1 text-xs leading-normal",
+                step.status === "completed"
+                  ? "text-foreground-muted"
+                  : step.status === "running"
+                    ? "font-zerocode-medium text-foreground"
+                    : "text-foreground-secondary",
+              )}
+            >
+              {step.text}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function boundedPreviewLines(text: string, maxLines = FILE_CHANGE_PREVIEW_MAX_LINES) {
+  const allLines = text.replace(/\r\n/g, "\n").trimEnd().split("\n");
+  if (allLines.length <= maxLines) {
+    return { lines: allLines, truncatedCount: 0 };
+  }
+  return {
+    lines: allLines.slice(0, maxLines),
+    truncatedCount: allLines.length - maxLines,
+  };
+}
+
+function fileChangeDiffLineClassName(line: string): string {
+  if (line.startsWith("+") && !line.startsWith("+++")) return "text-adaptive-emerald-700-300";
+  if (line.startsWith("-") && !line.startsWith("---")) return "text-adaptive-rose-700-300";
+  if (
+    line.startsWith("@@") ||
+    line.startsWith("diff --git ") ||
+    line.startsWith("--- ") ||
+    line.startsWith("+++ ")
+  ) {
+    return "text-foreground-muted";
+  }
+  return "text-foreground";
+}
+
+function FileChangeDetail(props: {
+  readonly item: FileChangeTurnItem;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly workspaceRoot?: string | null | undefined;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const { item, workspaceRoot } = props;
+  const formatPath = (path: string) =>
+    resolveWorkspaceRelativeFilePath(workspaceRoot, path) ?? path;
+  const displayPrimaryPath = formatPath(item.fileName);
+  const hasCounts = item.additions !== undefined || item.deletions !== undefined;
+  const openCandidatePath =
+    item.status === "failed"
+      ? null
+      : item.changes?.length
+        ? (item.changes.find((change) => change.operation !== "delete")?.path ?? null)
+        : item.fileName;
+  const openRelativePath =
+    openCandidatePath === null
+      ? null
+      : resolveWorkspaceRelativeFilePath(workspaceRoot, openCandidatePath);
+  const diffText = item.diffStr?.trim() ? item.diffStr : null;
+  const diffPreview = item.status !== "failed" && diffText ? boundedPreviewLines(diffText) : null;
+  const beforePreview =
+    item.status !== "failed" && !diffPreview && item.oldStr !== undefined && item.oldStr.length > 0
+      ? boundedPreviewLines(item.oldStr, 30)
+      : null;
+  const afterPreview =
+    item.status !== "failed" && !diffPreview && item.newStr !== undefined && item.newStr.length > 0
+      ? boundedPreviewLines(item.newStr, 30)
+      : null;
+
+  return (
+    <View className="gap-1.5">
+      <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+        <Text selectable className="font-mono text-2xs leading-normal text-foreground">
+          {displayPrimaryPath}
+        </Text>
+        {hasCounts ? (
+          <View className="flex-row items-center gap-1.5">
+            <Text className="font-mono text-2xs leading-normal text-adaptive-emerald-700-300">
+              +{item.additions ?? 0}
+            </Text>
+            <Text className="font-mono text-2xs leading-normal text-adaptive-rose-700-300">
+              -{item.deletions ?? 0}
+            </Text>
+          </View>
+        ) : null}
+        {openRelativePath !== null ? (
+          <Button
+            label={gt("Open file")}
+            size="compact"
+            tone="secondary"
+            onPress={() => {
+              void Haptics.selectionAsync();
+              navigation.navigate("ThreadFile", {
+                environmentId: String(props.environmentId),
+                threadId: String(props.threadId),
+                path: fileRoutePathSegments(openRelativePath),
+              });
+            }}
+          />
+        ) : null}
+      </View>
+
+      {item.changes !== undefined && item.changes.length > 0 ? (
+        <View className="gap-0.5">
+          {item.changes.map((change) => {
+            const pathLabel = change.oldPath
+              ? `${formatPath(change.oldPath)} → ${formatPath(change.path)}`
+              : formatPath(change.path);
+            const meta = [change.fileType, change.mimeType].filter(Boolean).join(", ");
+            return (
+              <Text
+                key={JSON.stringify([change.operation, change.oldPath, change.path])}
+                selectable
+                className="font-mono text-2xs leading-normal text-foreground-muted"
+              >
+                {change.operation} {pathLabel}
+                {meta ? ` (${meta})` : ""}
+              </Text>
+            );
+          })}
+        </View>
+      ) : null}
+
+      {item.status === "failed" ? (
+        <Text selectable className="font-mono text-2xs leading-normal text-danger-foreground">
+          {diffText ?? gt("Failed")}
+        </Text>
+      ) : null}
+
+      {diffPreview ? (
+        <View className="rounded-lg bg-subtle px-2.5 py-1.5">
+          {diffPreview.lines.map((line, index) => (
+            /* oxlint-disable react/no-array-index-key -- Diff preview lines are stateless positions within this snapshot. */
+            <Text
+              key={`${index}:${line}`}
+              selectable
+              className={cn("font-mono text-2xs leading-normal", fileChangeDiffLineClassName(line))}
+            >
+              {line.length === 0 ? " " : line}
+            </Text>
+            /* oxlint-enable react/no-array-index-key */
+          ))}
+          {diffPreview.truncatedCount > 0 ? (
+            <Text className="mt-1 text-2xs text-foreground-muted">
+              {gt("{count, plural, one {{count} more line} other {{count} more lines}}", {
+                count: diffPreview.truncatedCount,
+              })}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      {beforePreview ? (
+        <View className="gap-0.5 rounded-lg bg-subtle px-2.5 py-1.5">
+          <Text className="text-2xs font-zerocode-medium text-foreground-muted">
+            {gt("Before", { $context: "label above file content before an edit" })}
+          </Text>
+          <Text selectable className="font-mono text-2xs leading-normal text-adaptive-rose-700-300">
+            {beforePreview.lines.join("\n")}
+          </Text>
+        </View>
+      ) : null}
+
+      {afterPreview ? (
+        <View className="gap-0.5 rounded-lg bg-subtle px-2.5 py-1.5">
+          <Text className="text-2xs font-zerocode-medium text-foreground-muted">
+            {gt("After", { $context: "label above file content after an edit" })}
+          </Text>
+          <Text
+            selectable
+            className="font-mono text-2xs leading-normal text-adaptive-emerald-700-300"
+          >
+            {afterPreview.lines.join("\n")}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
@@ -954,6 +1196,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const fetchedItem = fetchedDetail.data?.item ?? null;
   const isRead = toolGroupAction(row.workEntry) === "read";
   const shownItem = fetchedItem ?? row.projectedItem.item;
+  const todoList = shownItem.type === "todo_list" ? shownItem : null;
+  const fileChange = shownItem.type === "file_change" ? shownItem : null;
   const call =
     expanded && !isRead && shownItem.type === "command_execution"
       ? toolCallLines({ command: shownItem.input })
@@ -969,7 +1213,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       ? shownItem.exitCode
       : null;
   const fullDetail =
-    expanded && !reasoning && !call && !row.workEntry.questionAnswer
+    expanded && !reasoning && !todoList && !fileChange && !call && !row.workEntry.questionAnswer
       ? fetchedItem && !isRead
         ? formatItemFullDetail(row.projectedItem, fetchedItem)
         : row.getFullDetail()
@@ -1014,7 +1258,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
-  const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+  const icon = reasoning
+    ? "brain"
+    : todoList
+      ? "list.number"
+      : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
 
   return (
     <Animated.View
@@ -1176,6 +1424,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 
       {expanded &&
       (reasoning ||
+        todoList ||
+        fileChange ||
         fullDetail ||
         call ||
         fetchedOutput ||
@@ -1186,7 +1436,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
           exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
           layout={WORK_LOG_LAYOUT_TRANSITION}
-          className={reasoning ? "ml-7 py-1" : "pb-1 pt-0.5"}
+          className={reasoning || todoList ? "ml-7 py-1" : "pb-1 pt-0.5"}
         >
           {row.workEntry.questionAnswer ? (
             <QuestionAnswerHistory
@@ -1226,6 +1476,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           >
             {reasoning ? (
               props.renderReasoning(reasoning.text)
+            ) : todoList ? (
+              <TodoListDetail item={todoList} />
+            ) : fileChange ? (
+              <FileChangeDetail
+                item={fileChange}
+                environmentId={props.environmentId}
+                threadId={row.projectedItem.sourceThreadId}
+                workspaceRoot={props.workspaceRoot}
+              />
             ) : call ? (
               [
                 call.command ? (

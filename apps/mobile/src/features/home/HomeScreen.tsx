@@ -426,7 +426,13 @@ export function HomeScreen(props: HomeScreenProps) {
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
-  const { onSelectThread } = props;
+  const { onProjectChange, onSelectThread } = props;
+  const handleSelectManagedProject = (project: EnvironmentProject) => {
+    openSwipeableRef.current?.close();
+    const rawKey = scopedProjectKey(project.environmentId, project.id);
+    const scope = findHomeProjectScope(pickableProjectGroups(projectScopes), rawKey);
+    onProjectChange(scope?.key ?? rawKey);
+  };
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const selectThread = (thread: EnvironmentThreadShell) => {
@@ -551,6 +557,7 @@ export function HomeScreen(props: HomeScreenProps) {
         }
         searchQuery={threadSearch.query}
         onSelectThread={selectThread}
+        onSelectManagedProject={handleSelectManagedProject}
         onOpenThreadPullRequests={handleOpenThreadPullRequests}
         onDeleteThread={handleDeleteThread}
         onArchiveThread={props.onArchiveThread}

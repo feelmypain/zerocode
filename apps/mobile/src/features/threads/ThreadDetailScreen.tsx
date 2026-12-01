@@ -76,7 +76,11 @@ import {
   type ProviderSubagentStatus,
 } from "@zerocode/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@zerocode/shared/model";
-import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@zerocode/contracts";
+import {
+  ANTIGRAVITY_DEFAULT_MODEL,
+  AuthOrchestrationOperateScope,
+  isProviderNativeSubagentThread,
+} from "@zerocode/contracts";
 import type { QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@zerocode/client-runtime/state/composer-dispatch";
@@ -191,6 +195,10 @@ import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
+import {
+  NativeChildWorkInlineHistory,
+  shouldShowInlineAntigravityHistory,
+} from "./NativeChildWorkSheet";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
@@ -1284,6 +1292,14 @@ function ThreadDetailBody(
   const providerSubagentCatalogModel = providerSubagentProvider?.models.find(
     (model) => model.slug === providerSubagentModelSlug,
   );
+  const showInlineAntigravityHistory = shouldShowInlineAntigravityHistory({
+    isDraft: Boolean(props.draftMode),
+    contentReady: contentPresentationKind === "ready",
+    isProviderSubagent,
+    providerDriver: providerSubagentProvider?.driver,
+    hasServerDetail: props.selectedThreadDetailRef !== null,
+    feed: props.selectedThreadFeed,
+  });
   const workspaceContentWidth = useWorkspaceContentWidth();
   // Clearing animated width can retain the unfolded width after Android resumes folded.
   const composerWidthStyle = useAnimatedStyle(() =>
@@ -1568,6 +1584,14 @@ function ThreadDetailBody(
                   feed={props.selectedThreadFeed}
                   pendingHandoff={props.pendingHandoff}
                   statusLines={statusLines}
+                  listFooter={
+                    showInlineAntigravityHistory ? (
+                      <NativeChildWorkInlineHistory
+                        environmentId={props.environmentId}
+                        threadId={props.selectedThread.id}
+                      />
+                    ) : undefined
+                  }
                   worktreeSetup={props.worktreeSetup}
                   preparingWorktree={
                     props.creationState?.kind === "preparing" &&
@@ -1914,7 +1938,9 @@ function ThreadDetailBody(
                         provider={providerSubagentProvider ?? null}
                         modelLabel={
                           providerSubagentCatalogModel?.name ??
-                          formatModelSlugName(props.selectedThread.modelSelection.model)
+                          (props.selectedThread.modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL
+                            ? gt("Default", { $context: "model label, uses the provider default" })
+                            : formatModelSlugName(props.selectedThread.modelSelection.model))
                         }
                         effortLabel={formatModelSelectionEffort(
                           props.selectedThread.modelSelection,

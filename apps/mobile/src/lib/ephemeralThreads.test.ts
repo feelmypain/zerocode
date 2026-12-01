@@ -43,9 +43,11 @@ import {
   clearTrackedMobileEphemeralThreads,
   deleteMobileEphemeralThreadOnLeave,
   flushPendingMobileEphemeralDeletion,
+  isMobileEphemeralThreadKept,
   isTrackedMobileEphemeralThread,
   markMobileEphemeralThreadKept,
   trackMobileEphemeralThread,
+  trackOpenedMobileEphemeralThread,
   unmarkMobileEphemeralThreadKept,
   untrackMobileEphemeralThread,
 } from "./ephemeralThreads";
@@ -54,6 +56,12 @@ const ENV_ID = EnvironmentId.make("env:mobile-ephemeral-test");
 const THREAD_A = ThreadId.make("thread:mobile-ephemeral-a");
 const THREAD_B = ThreadId.make("thread:mobile-ephemeral-b");
 const THREAD_KEPT = ThreadId.make("thread:mobile-ephemeral-kept");
+
+async function flushMicrotasks(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
 
 describe("mobile ephemeralThreads leave cleanup", () => {
   afterEach(() => {
@@ -64,10 +72,48 @@ describe("mobile ephemeralThreads leave cleanup", () => {
     vi.restoreAllMocks();
   });
 
-  it("posts bearer-authenticated cleanup for an ephemeral thread on leave", () => {
+  it("prefers threadEnvironment.delete over WebSocket on leave and untracks once confirmed", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    mocks.preparedConnection = Option.some({
+      httpBaseUrl: "http://127.0.0.1:3773",
+      httpAuthorization: { _tag: "Bearer", token: "secret-token" },
+    });
+    mocks.shellByThreadId.set(THREAD_A, { id: THREAD_A, ephemeral: true });
+    let resolveDelete!: (value: unknown) => void;
+    mocks.runAtomCommand.mockReturnValue(
+      new Promise((resolve) => {
+        resolveDelete = resolve;
+      }),
+    );
+
+    const ref = { environmentId: ENV_ID, threadId: THREAD_A };
+    trackMobileEphemeralThread(ref);
+    expect(isTrackedMobileEphemeralThread(ref)).toBe(true);
+
+    deleteMobileEphemeralThreadOnLeave(ref);
+
+    // Remains tracked until deletion is confirmed.
+    expect(isTrackedMobileEphemeralThread(ref)).toBe(true);
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
+    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+      appAtomRegistry,
+      mocks.deleteCommand,
+      { environmentId: ENV_ID, input: { threadId: THREAD_A } },
+      { reportFailure: false },
+    );
+
+    resolveDelete({ _tag: "Success", value: undefined });
+    await flushMicrotasks();
+
+    expect(isTrackedMobileEphemeralThread(ref)).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("falls back to bearer-authenticated HTTP cleanup when WS delete fails", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response(null, { status: 204 }));
+    mocks.runAtomCommand.mockResolvedValue({ _tag: "Failure", cause: "offline" });
     mocks.preparedConnection = Option.some({
       httpBaseUrl: "http://127.0.0.1:3773",
       httpAuthorization: { _tag: "Bearer", token: "secret-token" },
@@ -76,11 +122,10 @@ describe("mobile ephemeralThreads leave cleanup", () => {
 
     const ref = { environmentId: ENV_ID, threadId: THREAD_A };
     trackMobileEphemeralThread(ref);
-    expect(isTrackedMobileEphemeralThread(ref)).toBe(true);
-
     deleteMobileEphemeralThreadOnLeave(ref);
+    await flushMicrotasks();
 
-    expect(isTrackedMobileEphemeralThread(ref)).toBe(false);
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url, init] = fetchSpy.mock.calls[0]!;
     expect(url).toBe(`http://127.0.0.1:3773${EPHEMERAL_THREADS_CLEANUP_PATH}`);
@@ -93,13 +138,14 @@ describe("mobile ephemeralThreads leave cleanup", () => {
       },
       body: JSON.stringify({ threadIds: [THREAD_A] }),
     });
-    expect(mocks.runAtomCommand).not.toHaveBeenCalled();
+    expect(isTrackedMobileEphemeralThread(ref)).toBe(false);
   });
 
-  it("uses credentialed cleanup fetch for cookie-authenticated connections", () => {
+  it("falls back to credentialed HTTP cleanup for cookie-authenticated connections", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response(null, { status: 204 }));
+    mocks.runAtomCommand.mockRejectedValue(new Error("socket closed"));
     mocks.preparedConnection = Option.some({
       httpBaseUrl: "https://zerocode.local",
       httpAuthorization: null,
@@ -107,6 +153,7 @@ describe("mobile ephemeralThreads leave cleanup", () => {
     mocks.shellByThreadId.set(THREAD_A, { id: THREAD_A, ephemeral: true });
 
     deleteMobileEphemeralThreadOnLeave({ environmentId: ENV_ID, threadId: THREAD_A });
+    await flushMicrotasks();
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url, init] = fetchSpy.mock.calls[0]!;
@@ -118,73 +165,107 @@ describe("mobile ephemeralThreads leave cleanup", () => {
     });
   });
 
-  it("falls back to threadEnvironment.delete when HTTP connection is absent or uses DPoP", () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    mocks.preparedConnection = Option.some({
-      httpBaseUrl: "https://relay.zerocode.test",
-      httpAuthorization: { _tag: "Dpop", accessToken: "dpop-token", expiresAtEpochMs: 1 },
-    });
-    mocks.shellByThreadId.set(THREAD_A, { id: THREAD_A, ephemeral: true });
-
-    deleteMobileEphemeralThreadOnLeave({ environmentId: ENV_ID, threadId: THREAD_A });
-
-    mocks.preparedConnection = Option.none();
-    mocks.shellByThreadId.set(THREAD_B, { id: THREAD_B, ephemeral: true });
-    deleteMobileEphemeralThreadOnLeave({ environmentId: ENV_ID, threadId: THREAD_B });
-
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(2);
-    expect(mocks.runAtomCommand).toHaveBeenNthCalledWith(
-      1,
-      appAtomRegistry,
-      mocks.deleteCommand,
-      { environmentId: ENV_ID, input: { threadId: THREAD_A } },
-      { reportFailure: false },
-    );
-    expect(mocks.runAtomCommand).toHaveBeenNthCalledWith(
-      2,
-      appAtomRegistry,
-      mocks.deleteCommand,
-      { environmentId: ENV_ID, input: { threadId: THREAD_B } },
-      { reportFailure: false },
-    );
-  });
-
-  it("skips promoted threads and threads marked kept, but deletes again if keep is reverted", () => {
+  it("keeps the thread tracked for retry when both WS delete and HTTP cleanup fail", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response(null, { status: 204 }));
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    mocks.runAtomCommand
+      .mockResolvedValueOnce({ _tag: "Failure", cause: "disconnected" })
+      .mockResolvedValueOnce({ _tag: "Failure", cause: "disconnected" });
     mocks.preparedConnection = Option.some({
       httpBaseUrl: "http://127.0.0.1:3773",
       httpAuthorization: { _tag: "Bearer", token: "secret-token" },
     });
+    const ref = { environmentId: ENV_ID, threadId: THREAD_A };
+    mocks.shellByThreadId.set(THREAD_A, { id: THREAD_A, ephemeral: true });
+
+    trackMobileEphemeralThread(ref);
+    deleteMobileEphemeralThreadOnLeave(ref);
+    await flushMicrotasks();
+
+    // Non-ok HTTP response must NOT untrack the thread.
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(isTrackedMobileEphemeralThread(ref)).toBe(true);
+
+    // Even if the shell later clears, the thread stays tracked and retries cleanly.
+    mocks.shellByThreadId.delete(THREAD_A);
+    deleteMobileEphemeralThreadOnLeave(ref);
+    await flushMicrotasks();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(isTrackedMobileEphemeralThread(ref)).toBe(false);
+  });
+
+  it("does not attempt HTTP fallback for DPoP or absent HTTP connections and stays tracked on WS failure", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    mocks.runAtomCommand.mockResolvedValue({ _tag: "Failure", cause: "disconnected" });
+    mocks.preparedConnection = Option.some({
+      httpBaseUrl: "https://relay.zerocode.test",
+      httpAuthorization: { _tag: "Dpop", accessToken: "dpop-token", expiresAtEpochMs: 1 },
+    });
+    const refA = { environmentId: ENV_ID, threadId: THREAD_A };
+    mocks.shellByThreadId.set(THREAD_A, { id: THREAD_A, ephemeral: true });
+
+    deleteMobileEphemeralThreadOnLeave(refA);
+    await flushMicrotasks();
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
+    expect(isTrackedMobileEphemeralThread(refA)).toBe(true);
+  });
+
+  it("tracks opened live server ephemeral threads created in another client unless marked kept", async () => {
+    mocks.runAtomCommand.mockResolvedValue({ _tag: "Success", value: undefined });
+    const refA = { environmentId: ENV_ID, threadId: THREAD_A };
+    const refKept = { environmentId: ENV_ID, threadId: THREAD_KEPT };
+    mocks.shellByThreadId.set(THREAD_A, { id: THREAD_A, ephemeral: true });
+    mocks.shellByThreadId.set(THREAD_KEPT, { id: THREAD_KEPT, ephemeral: true });
+
+    // Opened from another client/session: tracked automatically.
+    trackOpenedMobileEphemeralThread(refA);
+    expect(isTrackedMobileEphemeralThread(refA)).toBe(true);
+
+    // If the shell disappears before leave, leave deletion still fires because it was tracked.
+    mocks.shellByThreadId.delete(THREAD_A);
+    deleteMobileEphemeralThreadOnLeave(refA);
+    await flushMicrotasks();
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
+    expect(isTrackedMobileEphemeralThread(refA)).toBe(false);
+
+    // If already marked kept, opening must NOT re-track or clear the kept marker.
+    markMobileEphemeralThreadKept(refKept);
+    trackOpenedMobileEphemeralThread(refKept);
+    expect(isMobileEphemeralThreadKept(refKept)).toBe(true);
+    expect(isTrackedMobileEphemeralThread(refKept)).toBe(false);
+  });
+
+  it("skips promoted threads and threads marked kept, but deletes again if keep is reverted", async () => {
+    mocks.runAtomCommand.mockResolvedValue({ _tag: "Success", value: undefined });
     mocks.shellByThreadId.set(THREAD_KEPT, { id: THREAD_KEPT, ephemeral: false });
     mocks.shellByThreadId.set(THREAD_A, { id: THREAD_A, ephemeral: true });
 
     const promotedRef = { environmentId: ENV_ID, threadId: THREAD_KEPT };
     trackMobileEphemeralThread(promotedRef);
     deleteMobileEphemeralThreadOnLeave(promotedRef);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    await flushMicrotasks();
+    expect(mocks.runAtomCommand).not.toHaveBeenCalled();
 
     const refA = { environmentId: ENV_ID, threadId: THREAD_A };
     trackMobileEphemeralThread(refA);
     markMobileEphemeralThreadKept(refA);
     deleteMobileEphemeralThreadOnLeave(refA);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    await flushMicrotasks();
+    expect(mocks.runAtomCommand).not.toHaveBeenCalled();
 
     unmarkMobileEphemeralThreadKept(refA);
     deleteMobileEphemeralThreadOnLeave(refA);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await flushMicrotasks();
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
   });
 
-  it("flushes pending leave deletion once in-flight creation finishes", () => {
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response(null, { status: 204 }));
-    mocks.preparedConnection = Option.some({
-      httpBaseUrl: "http://127.0.0.1:3773",
-      httpAuthorization: { _tag: "Bearer", token: "secret-token" },
-    });
+  it("flushes pending leave deletion once in-flight creation finishes", async () => {
+    mocks.runAtomCommand.mockResolvedValue({ _tag: "Success", value: undefined });
 
     const refA = { environmentId: ENV_ID, threadId: THREAD_A };
     const refB = { environmentId: ENV_ID, threadId: THREAD_B };
@@ -192,25 +273,30 @@ describe("mobile ephemeralThreads leave cleanup", () => {
     // Untracked thread without a shell is ignored.
     deleteMobileEphemeralThreadOnLeave(refB);
     flushPendingMobileEphemeralDeletion(refB);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    await flushMicrotasks();
+    expect(mocks.runAtomCommand).not.toHaveBeenCalled();
 
     // Tracked ephemeral thread whose shell has not arrived yet: leaving marks pending deletion.
     trackMobileEphemeralThread(refA);
     deleteMobileEphemeralThreadOnLeave(refA);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await flushMicrotasks();
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(1);
 
     // Outbox creation finishes afterwards and flushes the pending deletion once.
     flushPendingMobileEphemeralDeletion(refA);
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    await flushMicrotasks();
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(2);
 
     // Subsequent flushes are no-ops.
     flushPendingMobileEphemeralDeletion(refA);
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    await flushMicrotasks();
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(2);
 
     // Explicit untrack clears tracking before leave.
     trackMobileEphemeralThread(refB);
     untrackMobileEphemeralThread(refB);
     deleteMobileEphemeralThreadOnLeave(refB);
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    await flushMicrotasks();
+    expect(mocks.runAtomCommand).toHaveBeenCalledTimes(2);
   });
 });

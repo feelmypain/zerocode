@@ -26,10 +26,13 @@ export function DraftThreadHeader(props: {
   const messages = useMessages();
   const navigation = useNavigation();
   const environmentId = props.thread.environmentId;
+  const isEphemeral = props.thread.ephemeral === true;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canWriteGit = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const status = useEnvironmentQuery(
-    props.cwd ? vcsEnvironment.status({ environmentId, input: { cwd: props.cwd } }) : null,
+    !isEphemeral && props.cwd
+      ? vcsEnvironment.status({ environmentId, input: { cwd: props.cwd } })
+      : null,
   );
   const target = { environmentId, cwd: props.cwd };
   const progress = useVcsActionState(target);
@@ -38,7 +41,7 @@ export function DraftThreadHeader(props: {
   });
   const pull = useAtomCommand(vcsEnvironment.pull, { reportFailure: false });
   const openFiles = () => {
-    if (!props.cwd || !canReadFiles) return;
+    if (isEphemeral || !props.cwd || !canReadFiles) return;
     navigation.navigate("NewTaskFiles", {
       environmentId,
       cwd: props.cwd,
@@ -52,21 +55,23 @@ export function DraftThreadHeader(props: {
       draft
       title={gt("New thread")}
       subtitle=""
-      ephemeral={props.thread.ephemeral === true}
-      hasThreadCwd={props.cwd !== null}
+      ephemeral={isEphemeral}
+      hasThreadCwd={!isEphemeral && props.cwd !== null}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}
       gitControls={{
         environmentId,
         threadId: props.thread.id,
         hasThread: false,
-        tracksRepositories: (props.project.trackedFolders?.length ?? 0) > 0,
-        currentBranch: props.thread.branch,
-        gitStatus: status.data,
-        gitOperationLabel: vcsActionLabelText(progress, messages),
+        hideGitMenu: isEphemeral,
+        hideProjectScripts: isEphemeral,
+        tracksRepositories: isEphemeral ? false : (props.project.trackedFolders?.length ?? 0) > 0,
+        currentBranch: isEphemeral ? null : props.thread.branch,
+        gitStatus: isEphemeral ? null : status.data,
+        gitOperationLabel: isEphemeral ? null : vcsActionLabelText(progress, messages),
         canOpenTerminal: false,
         canOperateTerminal: false,
-        canOpenFiles: canReadFiles && props.cwd !== null,
+        canOpenFiles: !isEphemeral && canReadFiles && props.cwd !== null,
         projectScripts: [],
         terminalSessions: [],
         onOpenFilesInspector: openFiles,
@@ -77,13 +82,13 @@ export function DraftThreadHeader(props: {
           requiresThread();
         },
         onPull: async () => {
-          if (!canWriteGit || !props.cwd) return;
+          if (isEphemeral || !canWriteGit || !props.cwd) return;
           const result = await pull({ environmentId, input: { cwd: props.cwd } });
           if (AsyncResult.isFailure(result))
             Dialog.alert(gt("Could not pull"), String(Cause.squash(result.cause)));
         },
         onRunAction: async (input) => {
-          if (!canWriteGit || !props.cwd) return null;
+          if (isEphemeral || !canWriteGit || !props.cwd) return null;
           const result = await runAction({
             ...input,
             projectId: props.project.id,

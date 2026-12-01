@@ -62,6 +62,7 @@ import { trackMobileEphemeralThread } from "../../lib/ephemeralThreads";
 import { scopeThreadRef } from "@zerocode/client-runtime/environment";
 
 import {
+  clearComposerDraft,
   clearComposerDraftContent,
   getComposerDraftSnapshot,
   updateComposerDraftSettings,
@@ -184,11 +185,47 @@ export function NewTaskDraftScreen(props: {
   const { projectScopes, selectedProject, selectedProjectKey, setProject } = flow;
   // selectedProject falls back to the environment's first project; remember only a chosen one.
   useRememberThreadProject(
-    selectedProject &&
+    !flow.ephemeral &&
+      selectedProject &&
       selectedProjectKey === scopedProjectKey(selectedProject.environmentId, selectedProject.id)
       ? selectedProject
       : null,
   );
+  const activeEphemeralDraftStateRef = useRef<{
+    draftKey: string | null;
+    ephemeral: boolean;
+    submittedDraftKey: string | null;
+  }>({
+    draftKey: null,
+    ephemeral: false,
+    submittedDraftKey: null,
+  });
+  const isMountedRef = useRef(false);
+  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- tracks the latest draft key and ephemeral state for unmount discard
+  useEffect(() => {
+    activeEphemeralDraftStateRef.current.draftKey = flow.draftKey;
+    activeEphemeralDraftStateRef.current.ephemeral = flow.ephemeral;
+  }, [flow.draftKey, flow.ephemeral]);
+  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- discards unsent ephemeral draft content when leaving the draft screen
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      const { draftKey, ephemeral, submittedDraftKey } = activeEphemeralDraftStateRef.current;
+      if (!ephemeral || draftKey === null || submittedDraftKey === draftKey) {
+        return;
+      }
+      // Defer past React StrictMode's synchronous dev remount before discarding on unmount.
+      queueMicrotask(() => {
+        if (
+          !isMountedRef.current &&
+          activeEphemeralDraftStateRef.current.submittedDraftKey !== draftKey
+        ) {
+          clearComposerDraft(draftKey);
+        }
+      });
+    };
+  }, []);
   const selectedProjectLabel = (() => {
     if (!selectedProject) return null;
     const scope = projectScopes.find((candidate) =>
@@ -397,7 +434,10 @@ export function NewTaskDraftScreen(props: {
   const contextImports = useAtomValue(composerContextImportsAtom);
   const isImportingContext = flow.draftKey ? contextImports[flow.draftKey] === true : false;
   const isComposerInteractionLocked =
-    isIncomingShareTransferPending || flow.submitting || isImportingContext;
+    isIncomingShareTransferPending ||
+    flow.submitting ||
+    flow.switchingToEphemeral ||
+    isImportingContext;
   const { environments, selectedEnvironmentId, switchEnvironment, switchingToEnvironmentId } = flow;
   const cycleEnvironment = () => {
     if (isComposerInteractionLocked) return true;
@@ -553,7 +593,7 @@ export function NewTaskDraftScreen(props: {
   const { loadBranches } = flow;
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- requests the selected project's branch list from the server once per project
   useEffect(() => {
-    if (!selectedProject) {
+    if (!selectedProject || flow.ephemeral) {
       loadedBranchesProjectKeyRef.current = null;
       return;
     }
@@ -563,7 +603,7 @@ export function NewTaskDraftScreen(props: {
     }
     loadedBranchesProjectKeyRef.current = projectKey;
     loadBranches();
-  }, [loadBranches, selectedProject]);
+  }, [flow.ephemeral, loadBranches, selectedProject]);
 
   const selectedEnvironmentLabel =
     flow.environments.find(
@@ -729,6 +769,7 @@ export function NewTaskDraftScreen(props: {
     if (message.creation?.ephemeral === true) {
       trackMobileEphemeralThread(scopeThreadRef(message.environmentId, message.threadId));
     }
+    activeEphemeralDraftStateRef.current.submittedDraftKey = draftKey;
     promptInputRef.current?.blur();
     navigation.dispatch(
       CommonActions.setParams(
@@ -806,60 +847,63 @@ export function NewTaskDraftScreen(props: {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
-  const hero = flow.isScratchDraft ? (
-    <View className="items-center gap-2 px-6" testID="new-task-hero">
-      <Text className="text-center text-2xl font-zerocode-medium tracking-tight text-foreground">
-        <T>What should we work on?</T>
-      </Text>
-      <View className="flex-row flex-wrap items-center justify-center gap-x-1">
-        <ComposerInlineControl
-          accessibilityHint={gt("Opens the project picker")}
-          accessibilityLabel={gt("No project")}
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          icon="folder"
-          label={gt("No project")}
-          onPress={chooseProject}
-        />
-        {environmentControl}
-      </View>
-      {shareUnavailableNotice}
-    </View>
-  ) : (
-    <View className="items-center gap-6 px-6" testID="new-task-hero">
-      <View className="w-full items-center gap-1.5">
+  const hero =
+    flow.ephemeral || flow.isScratchDraft ? (
+      <View className="items-center gap-2 px-6" testID="new-task-hero">
         <Text className="text-center text-2xl font-zerocode-medium tracking-tight text-foreground">
-          {headingFirstLine}
+          <T>What should we work on?</T>
         </Text>
-        <View className="max-w-full flex-row items-center justify-center">
-          <Text className="text-2xl font-zerocode-medium tracking-tight text-foreground">
-            {headingLead}
-          </Text>
-          <Pressable
-            accessibilityHint={gt("Opens the project picker")}
-            accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
-            accessibilityRole="button"
-            disabled={isComposerInteractionLocked}
-            onPress={chooseProject}
-            className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
-          >
-            <Text
-              className="text-2xl font-zerocode-medium tracking-tight text-foreground"
-              numberOfLines={1}
-            >
-              {selectedProjectLabel ?? selectedProject.title}
-            </Text>
-          </Pressable>
-          <Text className="text-2xl font-zerocode-medium tracking-tight text-foreground">
-            {headingAfter}
-          </Text>
+        <View className="flex-row flex-wrap items-center justify-center gap-x-1">
+          {flow.ephemeral ? null : (
+            <ComposerInlineControl
+              accessibilityHint={gt("Opens the project picker")}
+              accessibilityLabel={gt("No project")}
+              chevronDirection="right"
+              disabled={isComposerInteractionLocked}
+              icon="folder"
+              label={gt("No project")}
+              onPress={chooseProject}
+            />
+          )}
+          {environmentControl}
         </View>
+        {shareUnavailableNotice}
       </View>
+    ) : (
+      <View className="items-center gap-6 px-6" testID="new-task-hero">
+        <View className="w-full items-center gap-1.5">
+          <Text className="text-center text-2xl font-zerocode-medium tracking-tight text-foreground">
+            {headingFirstLine}
+          </Text>
+          <View className="max-w-full flex-row items-center justify-center">
+            <Text className="text-2xl font-zerocode-medium tracking-tight text-foreground">
+              {headingLead}
+            </Text>
+            <Pressable
+              accessibilityHint={gt("Opens the project picker")}
+              accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
+              accessibilityRole="button"
+              disabled={isComposerInteractionLocked}
+              onPress={chooseProject}
+              className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
+            >
+              <Text
+                className="text-2xl font-zerocode-medium tracking-tight text-foreground"
+                numberOfLines={1}
+              >
+                {selectedProjectLabel ?? selectedProject.title}
+              </Text>
+            </Pressable>
+            <Text className="text-2xl font-zerocode-medium tracking-tight text-foreground">
+              {headingAfter}
+            </Text>
+          </View>
+        </View>
 
-      {environmentControl}
-      {shareUnavailableNotice}
-    </View>
-  );
+        {environmentControl}
+        {shareUnavailableNotice}
+      </View>
+    );
   // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
   const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
     viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
@@ -902,18 +946,20 @@ export function NewTaskDraftScreen(props: {
     : (selectedProjectLabel ?? selectedProject.title);
   const contextControls = (
     <View className="flex-row items-center gap-1 px-2">
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          accessibilityHint={gt("Opens the project picker")}
-          accessibilityLabel={gt("Project: {project}", { project: contextProjectLabel })}
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          icon="folder"
-          label={contextProjectLabel}
-          maxWidth="100%"
-          onPress={chooseProject}
-        />
-      </View>
+      {flow.ephemeral ? null : (
+        <View className="min-w-0 shrink">
+          <ComposerInlineControl
+            accessibilityHint={gt("Opens the project picker")}
+            accessibilityLabel={gt("Project: {project}", { project: contextProjectLabel })}
+            chevronDirection="right"
+            disabled={isComposerInteractionLocked}
+            icon="folder"
+            label={contextProjectLabel}
+            maxWidth="100%"
+            onPress={chooseProject}
+          />
+        </View>
+      )}
       <View className="min-w-0 shrink">
         <ComposerInlineControl
           accessibilityLabel={
@@ -1014,7 +1060,7 @@ export function NewTaskDraftScreen(props: {
 
   const draftControls = (viewportHeight: number) => (
     <View className="pb-1">
-      {projectClone && projectClone.phase !== "done" && selectedProject ? (
+      {!flow.ephemeral && projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
           <ProjectCloneBanner
             clone={projectClone}
@@ -1044,7 +1090,7 @@ export function NewTaskDraftScreen(props: {
           accessibilityHint={
             flow.ephemeral
               ? gt("Turns off ephemeral mode so this chat stays in your history")
-              : gt("Deletes this chat when you leave the app")
+              : gt("Deletes this chat when you leave this chat")
           }
           accessibilityLabel={flow.ephemeral ? gt("Ephemeral chat enabled") : gt("Ephemeral chat")}
           disabled={isComposerInteractionLocked}
@@ -1052,10 +1098,12 @@ export function NewTaskDraftScreen(props: {
           label={gt("Ephemeral")}
           selected={flow.ephemeral}
           showChevron={false}
-          onPress={() => flow.setEphemeral(!flow.ephemeral)}
+          onPress={() => {
+            void flow.setEphemeral(!flow.ephemeral);
+          }}
         />
       </View>
-      {flow.canChooseWorkspace ? workspaceControls : null}
+      {!flow.ephemeral && flow.canChooseWorkspace ? workspaceControls : null}
     </View>
   );
 

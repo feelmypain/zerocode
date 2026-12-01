@@ -14,6 +14,7 @@ import type {
   ServerConfig as T3ServerConfig,
 } from "@zerocode/contracts";
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
   isManagedDriverAllowed,
   isProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
@@ -84,7 +85,34 @@ function providerDisplayLabel(provider: {
   if (provider.driver === "codex") return "Codex";
   if (provider.driver === "claudeAgent") return "Claude";
   if (provider.driver === "pi") return "Pi";
+  if (provider.driver === "antigravity") return "Antigravity";
   return provider.instanceId;
+}
+
+function resolveProviderCatalogModel(
+  provider: T3ServerConfig["providers"][number] | undefined,
+  driver: string,
+  modelSlug: string,
+) {
+  if (!provider) return undefined;
+  const direct = provider.models.find((candidate) => candidate.slug === modelSlug);
+  if (direct) return direct;
+  const aliased = provider.models.find((candidate) => candidate.aliases?.includes(modelSlug));
+  if (aliased) return aliased;
+  if (driver === "antigravity" && modelSlug === ANTIGRAVITY_DEFAULT_MODEL) {
+    return (
+      provider.models.find(
+        (candidate) =>
+          candidate.slug !== ANTIGRAVITY_DEFAULT_MODEL &&
+          candidate.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL),
+      ) ??
+      provider.models.find(
+        (candidate) => candidate.slug !== ANTIGRAVITY_DEFAULT_MODEL && candidate.isDefault,
+      ) ??
+      provider.models.find((candidate) => candidate.slug !== ANTIGRAVITY_DEFAULT_MODEL)
+    );
+  }
+  return undefined;
 }
 
 function isProviderEnabledForProject(
@@ -204,14 +232,53 @@ export function isModelSelectionUnavailable(
   if (isDriverDisallowed(config, driver)) {
     return true;
   }
-  return (
-    driver === "antigravity" &&
-    (!provider ||
-      !provider.installed ||
-      provider.auth.status === "unauthenticated" ||
-      provider.availability === "unavailable" ||
-      !provider.models.some((model) => model.slug === selection.model))
+  if (driver !== "antigravity") {
+    return false;
+  }
+  if (
+    !provider ||
+    !provider.installed ||
+    provider.auth.status === "unauthenticated" ||
+    provider.availability === "unavailable"
+  ) {
+    return true;
+  }
+  if (provider.auth.status === "unknown") {
+    return false;
+  }
+  if (provider.models.length === 0) {
+    return true;
+  }
+  return !(
+    selection.model === ANTIGRAVITY_DEFAULT_MODEL ||
+    provider.models.some(
+      (model) => model.slug === selection.model || model.aliases?.includes(selection.model),
+    )
   );
+}
+
+export function isAntigravitySelectionUnauthenticated(
+  config: T3ServerConfig | null | undefined,
+  selection: ModelSelection | null | undefined,
+  projectId: ProjectId | null,
+): boolean {
+  if (!config || !selection) {
+    return false;
+  }
+  const provider = config.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
+  );
+  if (
+    !provider ||
+    provider.driver !== "antigravity" ||
+    !provider.installed ||
+    provider.availability === "unavailable" ||
+    isDisabledForProject(config, provider, selection.instanceId, projectId) ||
+    isDriverDisallowed(config, provider.driver)
+  ) {
+    return false;
+  }
+  return provider.auth.status === "unauthenticated";
 }
 
 export function describeUnavailableModelSelection(
@@ -247,11 +314,18 @@ export function describeUnavailableModelSelection(
       }
     : {
         title: m(msg("{provider} model unavailable", { provider: "Antigravity" })),
-        detail: m(
-          msg("Set up {provider} on web or desktop, or choose another model.", {
-            provider: "Antigravity",
-          }),
-        ),
+        detail:
+          provider?.auth.status === "unauthenticated"
+            ? m(
+                msg("Sign in to {provider} in Settings → Providers, or choose another model.", {
+                  provider: "Antigravity",
+                }),
+              )
+            : m(
+                msg("Set up {provider} in Settings → Providers, or choose another model.", {
+                  provider: "Antigravity",
+                }),
+              ),
       };
 }
 
@@ -410,7 +484,9 @@ export function buildModelOptions(
     const hiddenModels = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const models = provider.models.filter(
-      (model) => includeHidden || model.isCustom || !hiddenModels.has(model.slug),
+      (model) =>
+        !(provider.driver === "antigravity" && model.slug === ANTIGRAVITY_DEFAULT_MODEL) &&
+        (includeHidden || model.isCustom || !hiddenModels.has(model.slug)),
     );
     if (order.size > 0)
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
@@ -460,9 +536,22 @@ export function buildModelOptions(
         ?.models.find((model) => model.slug === fallbackModelSelection.model)?.isCustom)
   ) {
     const key = `${fallbackModelSelection.instanceId}:${fallbackModelSelection.model}`;
-    const existing = options.get(key);
+    const provider = config?.providers.find(
+      (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
+    );
+    const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
+    const providerDriver =
+      provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
+    const model = resolveProviderCatalogModel(
+      provider,
+      providerDriver,
+      fallbackModelSelection.model,
+    );
+    const existing =
+      options.get(key) ??
+      (model ? options.get(`${fallbackModelSelection.instanceId}:${model.slug}`) : undefined);
     if (existing) {
-      options.set(key, {
+      options.set(existing.key, {
         ...existing,
         selection:
           existing.providerDriver === "antigravity"
@@ -470,15 +559,6 @@ export function buildModelOptions(
             : normalizeSelectionOptions(fallbackModelSelection, existing.capabilities),
       });
     } else {
-      const provider = config?.providers.find(
-        (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
-      );
-      const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
-      const model = provider?.models.find(
-        (candidate) => candidate.slug === fallbackModelSelection.model,
-      );
-      const providerDriver =
-        provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
       const providerLabel = providerDisplayLabel({
         driver: providerDriver,
         displayName: provider?.displayName ?? instanceConfig?.displayName,
@@ -487,9 +567,15 @@ export function buildModelOptions(
       const shortName = model
         ? resolveModelShortName(model, isProviderDriverKind(providerDriver) ? providerDriver : null)
         : undefined;
+      const fallbackLabel =
+        model?.name ??
+        (providerDriver === "antigravity" &&
+        fallbackModelSelection.model === ANTIGRAVITY_DEFAULT_MODEL
+          ? m(msg("Default", { $context: "model label, uses the provider default" }))
+          : fallbackModelSelection.model);
       options.set(key, {
         key,
-        label: model?.name ?? fallbackModelSelection.model,
+        label: fallbackLabel,
         ...(shortName ? { shortName } : {}),
         subtitle: model?.subProvider ?? "",
         providerKey: fallbackModelSelection.instanceId,
@@ -500,7 +586,9 @@ export function buildModelOptions(
         isLegacy: model?.isLegacy === true,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
         (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
-        provider?.updateRequiredModels?.some((gated) => gated.slug === fallbackModelSelection.model)
+        provider?.updateRequiredModels?.some(
+          (gated) => gated.slug === (model?.slug ?? fallbackModelSelection.model),
+        )
           ? { isUnavailable: true }
           : {}),
         capabilities: model?.capabilities ?? null,

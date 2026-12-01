@@ -75,6 +75,7 @@ import {
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
 import { availableScratchWorkspaceRoot } from "@zerocode/client-runtime/operations/projects";
+import { isScratchProject } from "@zerocode/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -170,6 +171,7 @@ type NewTaskFlowContextValue = {
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly submitting: boolean;
   readonly ephemeral: boolean;
+  readonly switchingToEphemeral: boolean;
   readonly branchesLoading: boolean;
   readonly availableBranches: ReadonlyArray<VcsRef>;
   readonly currentCheckoutBranchName: string | null;
@@ -226,7 +228,7 @@ type NewTaskFlowContextValue = {
   readonly removeAttachment: (imageId: string) => void;
   readonly clearAttachments: () => void;
   readonly setSubmitting: (value: boolean) => void;
-  readonly setEphemeral: (value: boolean) => void;
+  readonly setEphemeral: (value: boolean) => Promise<boolean>;
   readonly loadBranches: () => void;
   readonly setRuntimeMode: (value: RuntimeMode) => void;
   readonly setSelectedModelOptions: (
@@ -402,8 +404,9 @@ export function NewTaskFlowProvider(
   const { choices: worktreeRepositoryChoices, tracksGitRepositories } =
     useWorktreeRepositoryChoices(props.active === false ? null : selectedProject);
   const projectSettings = projectDefaults.projectSettings;
-  const canChooseWorkspace = !isScratchDraft;
-  const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;
+  const canChooseWorkspace = !isScratchDraft && !ephemeral;
+  const defaultWorkspaceMode: WorkspaceMode =
+    isScratchDraft || ephemeral ? "local" : projectDefaults.defaultWorkspaceMode;
   const branchState = usePaginatedBranches({
     environmentId: selectedProject?.environmentId ?? null,
     cwd: selectedProject?.workspaceRoot || null,
@@ -600,15 +603,27 @@ export function NewTaskFlowProvider(
     return createNewTaskDraft(target);
   };
 
+  const [switchingToEphemeral, setSwitchingToEphemeral] = useState(false);
+  const latestEphemeralSwitchRef = useRef<object | null>(null);
+
   const setProject = (project: EnvironmentProject) => {
+    latestEphemeralSwitchRef.current = null;
+    setSwitchingToEphemeral(false);
+    const targetIsScratch = isScratchProject(
+      project,
+      serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot,
+    );
     updateFlow({
       draftKey: carryDraftContentTo(project),
       environmentId: project.environmentId,
       projectKey: scopedProjectKey(project.environmentId, project.id),
+      ...(targetIsScratch ? {} : { ephemeral: false }),
     });
   };
 
   const selectEnvironment = (environmentId: EnvironmentId) => {
+    latestEphemeralSwitchRef.current = null;
+    setSwitchingToEphemeral(false);
     const match = resolveEnvironmentProjectMatch(
       projects.filter((project) => project.environmentId === environmentId),
       selectedProject,
@@ -622,6 +637,7 @@ export function NewTaskFlowProvider(
         : readFlow().draftKey,
       environmentId,
       projectKey: match ? scopedProjectKey(match.environmentId, match.id) : null,
+      ephemeral: false,
     });
   };
 
@@ -637,7 +653,7 @@ export function NewTaskFlowProvider(
       setSwitchingToEnvironmentId(null);
       return true;
     }
-    if (!isScratchDraft) {
+    if (!isScratchDraft && !ephemeral) {
       selectEnvironment(environmentId);
       return true;
     }
@@ -665,7 +681,21 @@ export function NewTaskFlowProvider(
         const nextText = replaceTriagePlaybookLink(text, triage.value.prompt);
         if (nextText !== text) setComposerDraftText(draftKey, nextText);
       }
-      setProject(result.value);
+      const nextDraftKey = carryDraftContentTo(result.value);
+      if (readFlow().ephemeral) {
+        updateComposerDraftSettings(nextDraftKey, {
+          workspaceSelection: {
+            mode: "local",
+            branch: null,
+            worktreePath: null,
+          },
+        });
+      }
+      updateFlow({
+        draftKey: nextDraftKey,
+        environmentId: result.value.environmentId,
+        projectKey: scopedProjectKey(result.value.environmentId, result.value.id),
+      });
       return true;
     }
     if (!isAtomCommandInterrupted(result)) {
@@ -676,6 +706,71 @@ export function NewTaskFlowProvider(
           (triage?._tag === "Failure"
             ? m(msg("The server could not prepare triage."))
             : m(msg("The folder for threads without a project could not be created."))),
+      );
+    }
+    return false;
+  };
+
+  const setEphemeral = async (value: boolean): Promise<boolean> => {
+    if (!value) {
+      latestEphemeralSwitchRef.current = null;
+      setSwitchingToEphemeral(false);
+      updateFlow({ ephemeral: false });
+      return true;
+    }
+    if (isScratchDraft) {
+      latestEphemeralSwitchRef.current = null;
+      setSwitchingToEphemeral(false);
+      const draftKey = readFlow().draftKey;
+      if (draftKey !== null) {
+        updateComposerDraftSettings(draftKey, {
+          workspaceSelection: {
+            mode: "local",
+            branch: null,
+            worktreePath: null,
+          },
+        });
+      }
+      updateFlow({ ephemeral: true });
+      return true;
+    }
+    const environmentId = selectedProject?.environmentId ?? selectedEnvironmentId;
+    if (environmentId === null) {
+      return false;
+    }
+    const request = {};
+    latestEphemeralSwitchRef.current = request;
+    setSwitchingToEphemeral(true);
+    const { projectKey } = readFlow();
+    const result = await openScratch({ environmentId, input: {} });
+    if (latestEphemeralSwitchRef.current !== request) return false;
+    latestEphemeralSwitchRef.current = null;
+    setSwitchingToEphemeral(false);
+    const currentFlow = readFlow();
+    if (currentFlow.projectKey !== projectKey || currentFlow.submitting) return false;
+    if (result._tag === "Success") {
+      const nextDraftKey = carryDraftContentTo(result.value);
+      updateComposerDraftSettings(nextDraftKey, {
+        workspaceSelection: {
+          mode: "local",
+          branch: null,
+          worktreePath: null,
+        },
+      });
+      updateFlow({
+        draftKey: nextDraftKey,
+        environmentId: result.value.environmentId,
+        projectKey: scopedProjectKey(result.value.environmentId, result.value.id),
+        ephemeral: true,
+      });
+      return true;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(
+        m(msg("Could not enable ephemeral chat")),
+        errorDisplayMessage(error, m) ??
+          m(msg("The folder for threads without a project could not be created.")),
       );
     }
     return false;
@@ -814,7 +909,10 @@ export function NewTaskFlowProvider(
     ) {
       return null;
     }
-    const workspaceSelection = resolveWorkspaceSelection(draft.workspaceSelection);
+    const isEphemeral = readFlow().ephemeral;
+    const workspaceSelection = isEphemeral
+      ? { mode: "local" as const, branch: null, worktreePath: null }
+      : resolveWorkspaceSelection(draft.workspaceSelection);
     const mode = workspaceSelection.mode;
     return {
       environmentId: selectedProject.environmentId,
@@ -836,21 +934,26 @@ export function NewTaskFlowProvider(
         projectTitle: selectedProject.title,
         projectCwd: selectedProject.workspaceRoot,
         workspaceMode: mode,
-        ...(mode === "worktree" && workspaceSelection?.pullRequestReference
+        ...(!isEphemeral && mode === "worktree" && workspaceSelection?.pullRequestReference
           ? { pullRequestReference: workspaceSelection.pullRequestReference }
           : {}),
         // Queued local tasks use drain-time checkout; snapshot branches only for immediate sends or explicit choices.
-        branch: resolveProjectThreadCreationBranch({
-          workspaceMode: mode,
-          selectedBranch: workspaceSelection?.branch ?? null,
-          currentCheckoutBranch: options?.currentCheckoutBranch ?? null,
-        }),
-        worktreePath: mode === "worktree" ? null : (workspaceSelection?.worktreePath ?? null),
-        ...((workspaceSelection?.startFromOrigin ?? startFromOrigin)
+        branch: isEphemeral
+          ? null
+          : resolveProjectThreadCreationBranch({
+              workspaceMode: mode,
+              selectedBranch: workspaceSelection?.branch ?? null,
+              currentCheckoutBranch: options?.currentCheckoutBranch ?? null,
+            }),
+        worktreePath:
+          isEphemeral || mode === "worktree" ? null : (workspaceSelection?.worktreePath ?? null),
+        ...(!isEphemeral && (workspaceSelection?.startFromOrigin ?? startFromOrigin)
           ? { startFromOrigin: true }
           : {}),
-        ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
-        ...(readFlow().ephemeral ? { ephemeral: true } : {}),
+        ...(!isEphemeral && mode === "worktree"
+          ? worktreeCreation(workspaceSelection.repositories)
+          : {}),
+        ...(isEphemeral ? { ephemeral: true } : {}),
       },
       createdAt: metadata.createdAt,
     };
@@ -871,7 +974,7 @@ export function NewTaskFlowProvider(
   const selectedWorkspaceBasename = selectedProject?.workspaceRoot.split("/").at(-1) || null;
   const selectedProjectTitle = selectedProject?.title ?? null;
   const environments = (() => {
-    if (isScratchDraft) {
+    if (isScratchDraft || ephemeral) {
       return scratchEnvironments.map((environment) => ({
         environmentId: environment.environmentId,
         environmentLabel: environment.environmentLabel,
@@ -942,6 +1045,7 @@ export function NewTaskFlowProvider(
     attachments,
     submitting,
     ephemeral,
+    switchingToEphemeral,
     branchesLoading,
     availableBranches,
     currentCheckoutBranchName,
@@ -981,10 +1085,12 @@ export function NewTaskFlowProvider(
       if (value) {
         latestSwitchRef.current = null;
         setSwitchingToEnvironmentId(null);
+        latestEphemeralSwitchRef.current = null;
+        setSwitchingToEphemeral(false);
       }
       updateFlow({ submitting: value });
     },
-    setEphemeral: (value: boolean) => updateFlow({ ephemeral: value }),
+    setEphemeral,
     loadBranches,
     setRuntimeMode,
     setSelectedModelOptions,

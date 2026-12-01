@@ -294,7 +294,7 @@ export function workEntryRowLabel(
   expanded = false,
   resolve: MessageResolver = m,
 ): string {
-  if (entry.itemType === "fork") return entry.label;
+  if (entry.itemType === "fork" || entry.itemType === "todo_list") return entry.label;
   if (expanded && entry.itemType === "reasoning")
     return entry.toolLifecycleStatus === "inProgress"
       ? resolve(msg("Thinking"))
@@ -648,6 +648,21 @@ function itemSummary(
   if (item.type === "notification") return item.summary;
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve);
+  if (item.type === "todo_list") {
+    const done = item.steps.filter((step) => step.status === "completed").length;
+    const current =
+      item.steps.find((step) => step.status === "running") ??
+      item.steps.find((step) => step.status === "pending");
+    return current
+      ? resolve(
+          msg("Tasks {done}/{total} · {current}", {
+            done,
+            total: item.steps.length,
+            current: current.text,
+          }),
+        )
+      : resolve(msg("Tasks {done}/{total}", { done, total: item.steps.length }));
+  }
   const title =
     (item.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
@@ -718,8 +733,6 @@ function itemSummary(
     }
     case "proposed_plan":
       return resolve(msg("Proposed plan"));
-    case "todo_list":
-      return resolve(msg("Plan updated"));
     case "user_message":
       return resolve(msg("User message"));
     case "assistant_message":
@@ -775,12 +788,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
     case "proposed_plan":
       return item.markdown || null;
     case "todo_list":
-      return resolve(
-        msg("{completed}/{total} completed", {
-          completed: item.steps.filter((step) => step.status === "completed").length,
-          total: item.steps.length,
-        }),
-      );
+      return null;
     case "user_message":
     case "assistant_message":
       return item.text || null;
@@ -860,6 +868,8 @@ function toWorkLogEntry(
           title ?? item.toolName ?? resolve(msg("Tool", { $context: "noun, an agent tool call" })),
         toolData: { input: item.input, output: item.output },
       };
+    case "todo_list":
+      return { ...common, toolData: item };
     default:
       return { ...common, ...(detail ? { detail } : {}), toolData: item };
   }
@@ -881,6 +891,34 @@ export function formatItemFullDetail(
   );
 }
 
+function formatTodoListDetailText(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "todo_list" }>,
+): string | null {
+  const lines = item.steps.map(
+    (step) =>
+      `${step.status === "completed" ? "✓" : step.status === "running" ? "◉" : "○"} ${step.text}`,
+  );
+  const explanation = item.explanation?.trim();
+  const parts = explanation ? [explanation, ...lines] : lines;
+  return parts.length > 0 ? parts.join("\n") : null;
+}
+
+function formatFileChangeDetailText(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "file_change" }>,
+): string {
+  const paths = item.changes?.length
+    ? item.changes.map(
+        (change) =>
+          `${change.operation} ${change.oldPath ? `${change.oldPath} → ` : ""}${change.path}`,
+      )
+    : [item.fileName];
+  const counts =
+    item.additions !== undefined || item.deletions !== undefined
+      ? `+${item.additions ?? 0} -${item.deletions ?? 0}`
+      : null;
+  return counts ? `${paths.join("\n")}\n${counts}` : paths.join("\n");
+}
+
 function toFeedActivity(
   row: OrchestrationV2ProjectedTurnItem,
   attemptId: RunAttemptId | null,
@@ -899,11 +937,15 @@ function toFeedActivity(
   const getFullDetail = memoizeValue(() =>
     item.type === "proposed_plan"
       ? item.markdown
-      : readPaths
-        ? readPaths.join("\n") || null
-        : item.type === "notification"
-          ? item.detail?.trim() || null
-          : formatItemFullDetail(row, item),
+      : item.type === "todo_list"
+        ? formatTodoListDetailText(item)
+        : item.type === "file_change"
+          ? formatFileChangeDetailText(item)
+          : readPaths
+            ? readPaths.join("\n") || null
+            : item.type === "notification"
+              ? item.detail?.trim() || null
+              : formatItemFullDetail(row, item),
   );
   const getCopyText = memoizeValue(() =>
     item.type === "proposed_plan"
@@ -1040,7 +1082,8 @@ function groupAdjacentActivities(
       entry.activity.workEntry.questionAnswer !== undefined ||
       entry.activity.projectedItem.item.type === "compaction" ||
       entry.activity.projectedItem.item.type === "handoff" ||
-      entry.activity.projectedItem.item.type === "notification";
+      entry.activity.projectedItem.item.type === "notification" ||
+      entry.activity.projectedItem.item.type === "todo_list";
     if (
       isStandaloneActivity ||
       entry.activity.prominent ||
@@ -2593,7 +2636,7 @@ export function buildThreadFeed(
     const row = visibleTurnItems[index]!;
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
-    if (item.type === "todo_list" || item.type === "checkpoint") continue;
+    if (item.type === "checkpoint") continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
