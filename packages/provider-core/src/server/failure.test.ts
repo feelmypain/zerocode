@@ -142,6 +142,29 @@ it("preserves actionable ZeroCode errors wrapped by turn startup", () => {
     }).message,
     unanswered.message,
   );
+  const attachmentTooLarge = {
+    _tag: "AcpAttachmentPromptError",
+    message: "Antigravity image attachments are limited to 10 MiB.",
+  };
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(
+        new ProviderAdapter.ProviderAdapterTurnStartError({
+          driver: ProviderDriverKind.make("antigravity"),
+          threadId: ThreadId.make("thread:attachment-limit"),
+          providerThreadId: ProviderThreadId.make("provider-thread:attachment-limit"),
+          runId: RunId.make("run:attachment-limit"),
+          cause: new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: ProviderDriverKind.make("antigravity"),
+            detail: attachmentTooLarge.message,
+            reason: "attachment_unreadable",
+            cause: attachmentTooLarge,
+          }),
+        }),
+      ),
+    }).message,
+    attachmentTooLarge.message,
+  );
 });
 
 it("names how the provider process exited and the stage it failed in, without its output", () => {

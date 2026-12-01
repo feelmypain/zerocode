@@ -393,8 +393,8 @@ export const OrchestratorMcpThreadBackgroundTask = Schema.Struct({
   taskId: TrimmedNonEmptyString,
   kind: Schema.Literals(["subagent", "command", "monitor", "background_task"]),
   description: Schema.optional(TrimmedNonEmptyString),
-  /** The agent waits on this command or monitor. Other kinds always hold the thread. */
-  awaited: Schema.optional(Schema.Literal(true)),
+  /** False when the agent explicitly detached this work; otherwise it holds the thread. */
+  awaited: Schema.optional(Schema.Boolean),
   childThreadId: Schema.optional(ThreadId),
 });
 export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBackgroundTask.Type;

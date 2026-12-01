@@ -112,29 +112,42 @@ describe("V2 client presentation", () => {
   });
 
   it.each([
-    { kinds: ["command"], expected: "completed" },
-    { kinds: ["command", "subagent"], expected: "idle" },
-    { kinds: ["background_task"], expected: "idle" },
-  ] as const)("presents a completed shell with $kinds as $expected", ({ kinds, expected }) => {
-    const pendingBackgroundTasks = kinds.map((kind, index) => ({
-      taskId: `bg-${index}`,
-      kind,
-    }));
+    {
+      name: "detached command",
+      tasks: [{ taskId: "bg-0", kind: "command", awaited: false }],
+      expected: "completed",
+    },
+    { name: "active command", tasks: [{ taskId: "bg-0", kind: "command" }], expected: "idle" },
+    { name: "active monitor", tasks: [{ taskId: "bg-0", kind: "monitor" }], expected: "idle" },
+    {
+      name: "detached command and subagent",
+      tasks: [
+        { taskId: "bg-0", kind: "command", awaited: false },
+        { taskId: "bg-1", kind: "subagent" },
+      ],
+      expected: "idle",
+    },
+    {
+      name: "background task",
+      tasks: [{ taskId: "bg-0", kind: "background_task" }],
+      expected: "idle",
+    },
+  ] as const)("presents a completed shell with $name as $expected", ({ tasks, expected }) => {
     const shell = presentThreadShell(environmentId, {
       ...v2ThreadShell,
       latestRunId: RunId.make("run-completed"),
       activeRunId: null,
       status: "completed",
-      pendingBackgroundTasks,
+      pendingBackgroundTasks: tasks,
     });
 
     expect(shell.latestRun?.status).toBe("completed");
     expect(shell.runtime).toMatchObject({ status: expected, activeRunId: null });
-    expect(shell.pendingBackgroundTasks).toEqual(pendingBackgroundTasks);
+    expect(shell.pendingBackgroundTasks).toEqual(tasks);
   });
 
   it.each(["running", "waiting"] as const)(
-    "preserves shell %s while only commands remain in the roster",
+    "preserves shell %s while only detached commands remain in the roster",
     (status) => {
       const runId = RunId.make("run-command");
       const shell = presentThreadShell(environmentId, {
@@ -142,12 +155,14 @@ describe("V2 client presentation", () => {
         latestRunId: runId,
         activeRunId: runId,
         status,
-        pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command" }],
+        pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command", awaited: false }],
       });
 
       expect(shell.latestRun?.status).toBe(status);
       expect(shell.runtime).toMatchObject({ status, activeRunId: runId });
-      expect(shell.pendingBackgroundTasks).toEqual([{ taskId: "dev-server", kind: "command" }]);
+      expect(shell.pendingBackgroundTasks).toEqual([
+        { taskId: "dev-server", kind: "command", awaited: false },
+      ]);
     },
   );
 
@@ -408,10 +423,36 @@ describe("V2 client presentation", () => {
     };
     expect(
       deriveThreadRuntime({ ...v2Projection, runs: [run], turnItems: [commandItem] }),
+    ).toMatchObject({ status: "idle", activeRunId: null });
+    expect(
+      deriveThreadRuntime({
+        ...v2Projection,
+        runs: [run],
+        providerThreads: [
+          {
+            id: ProviderThreadId.make("provider-thread-detached-waiting"),
+            driver: ProviderDriverKind.make("claudeCode"),
+            providerInstanceId: v2Projection.thread.providerInstanceId,
+            providerSessionId: null,
+            appThreadId: v2Projection.thread.id,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle" as const,
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+            handoffIds: [],
+            forkedFrom: null,
+            pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command", awaited: false }],
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      }),
     ).toMatchObject({ status: "waiting", activeRunId: null });
 
     for (const [turnItems, status] of [
-      [[commandItem], "completed"],
+      [[commandItem], "idle"],
       [[backgroundItem], "idle"],
       [[commandItem, backgroundItem], "idle"],
     ] as const) {
@@ -424,7 +465,13 @@ describe("V2 client presentation", () => {
       ).toMatchObject({ status, activeRunId: null });
     }
 
-    for (const held of [{ kind: "monitor", awaited: true }, { kind: "background_task" }] as const) {
+    for (const [task, expected] of [
+      [{ kind: "command" }, "idle"],
+      [{ kind: "monitor" }, "idle"],
+      [{ kind: "monitor", awaited: true }, "idle"],
+      [{ kind: "background_task" }, "idle"],
+      [{ kind: "command", awaited: false }, "completed"],
+    ] as const) {
       const providerThread = {
         id: ProviderThreadId.make("provider-thread-background"),
         driver: ProviderDriverKind.make("claudeCode"),
@@ -439,7 +486,7 @@ describe("V2 client presentation", () => {
         lastRunOrdinal: 1,
         handoffIds: [],
         forkedFrom: null,
-        pendingBackgroundTasks: [{ taskId: "background-task", ...held }],
+        pendingBackgroundTasks: [{ taskId: "background-task", ...task }],
         createdAt: now,
         updatedAt: now,
       };
@@ -450,7 +497,7 @@ describe("V2 client presentation", () => {
             runs: [{ ...run, status, completedAt: now }],
             providerThreads: [providerThread],
           }),
-        ).toMatchObject({ status: status === "failed" ? "failed" : "idle", activeRunId: null });
+        ).toMatchObject({ status: status === "failed" ? "failed" : expected, activeRunId: null });
       }
     }
   });

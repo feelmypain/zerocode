@@ -826,8 +826,8 @@ export const OrchestrationV2RestartCancelledBackgroundWork = Schema.Struct({
   kind: Schema.Literals(["subagent", "shell", "monitor", "task"]),
   label: TrimmedNonEmptyString,
   id: Schema.optional(TrimmedNonEmptyString),
-  /** The agent was waiting on this work, so its restart note wakes the agent even for a shell. */
-  awaited: Schema.optional(Schema.Literal(true)),
+  /** False when the agent explicitly detached this work so it does not wake on restart. */
+  awaited: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2RestartCancelledBackgroundWork =
   typeof OrchestrationV2RestartCancelledBackgroundWork.Type;
@@ -1318,11 +1318,8 @@ const PendingBackgroundTaskFields = {
   nativeItemId: Schema.optional(TrimmedNonEmptyString),
   /** The run that was executing when the work first appeared, stamped by the projection. */
   runId: Schema.optional(RunId),
-  /**
-   * The agent declared it resumes when this work ends, so the thread holds like it does for a
-   * subagent. Only the agent knows whether a command is a wait or a dev server it left running.
-   */
-  awaited: Schema.optional(Schema.Literal(true)),
+  /** Background work holds completion unless explicitly detached with `awaited: false`. */
+  awaited: Schema.optional(Schema.Boolean),
 };
 
 export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
@@ -1339,10 +1336,11 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("background_task") }),
   ],
   (kind) => Schema.Struct({ ...PendingBackgroundTaskFields, kind }),
-  ({ taskId, description, parentTaskId }) => ({
+  ({ taskId, description, parentTaskId, awaited }) => ({
     taskId,
     ...(description === undefined ? {} : { description }),
     ...(parentTaskId === undefined ? {} : { parentTaskId }),
+    ...(awaited === undefined ? {} : { awaited }),
     kind: "background_task",
   }),
 );
@@ -2173,6 +2171,8 @@ const makeOrchestrationV2TurnItem = <DateTimeField extends OrchestrationV2DateTi
       diffStr: Schema.optional(Schema.String),
       oldStr: Schema.optional(Schema.String),
       newStr: Schema.optional(Schema.String),
+      /** Set on the wire so clients hide diff buttons when no patch or snippet was recorded. */
+      diffAvailable: Schema.optional(Schema.Boolean),
       changes: Schema.optional(Schema.Array(OrchestrationV2FileChangeDetail)),
     }),
     Schema.Struct({

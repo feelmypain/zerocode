@@ -8,10 +8,24 @@ import {
 
 describe("backgroundWorkHoldsCompletion", () => {
   it.each([
-    ["a dev server", false, [{ taskId: "dev", kind: "command" }]],
-    ["a dev server's watchdog monitor", false, [{ taskId: "watch", kind: "monitor" }]],
+    ["an active background command", true, [{ taskId: "build", kind: "command" }]],
+    ["an active background monitor", true, [{ taskId: "watch", kind: "monitor" }]],
     ["a command the agent waits on", true, [{ taskId: "tests", kind: "command", awaited: true }]],
+    ["a detached dev server", false, [{ taskId: "dev", kind: "command", awaited: false }]],
+    [
+      "a detached dev server's watchdog monitor",
+      false,
+      [{ taskId: "watch", kind: "monitor", awaited: false }],
+    ],
     ["a subagent", true, [{ taskId: "review", kind: "subagent" }]],
+    [
+      "a detached dev server alongside a subagent",
+      true,
+      [
+        { taskId: "dev", kind: "command", awaited: false },
+        { taskId: "review", kind: "subagent" },
+      ],
+    ],
   ] as const)("with %s pending, holds completion: %s", (_case, holds, tasks) => {
     expect(backgroundWorkHoldsCompletion(tasks)).toBe(holds);
   });
@@ -480,6 +494,7 @@ describe("derivePendingBackgroundWork kinds", () => {
           taskId: "pull-request-watch:github.com/acme/app#1",
           description: "Watching pull request #1",
           kind: "monitor",
+          awaited: false,
         },
       ]);
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(false);

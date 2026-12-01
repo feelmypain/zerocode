@@ -2,7 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@zerocode/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { isJsonToolText, turnItemOutputImages, turnItemOutputText } from "./itemDetail.ts";
+import {
+  isJsonToolText,
+  turnItemHasDetail,
+  turnItemOutputImages,
+  turnItemOutputText,
+} from "./itemDetail.ts";
 
 describe("isJsonToolText", () => {
   it.each([
@@ -212,5 +217,13 @@ describe("file search output text", () => {
     expect(turnItemOutputText(searchItem([{ fileName: "a.ts" }, { fileName: "b.ts" }]))).toBe(
       "a.ts\nb.ts",
     );
+  });
+});
+
+describe("turnItemHasDetail", () => {
+  it("returns true for dynamic_tool items with inline output text or images even when input is empty", () => {
+    expect(turnItemHasDetail(toolItem(undefined))).toBe(false);
+    expect(turnItemHasDetail(toolItem("Tool output text"))).toBe(true);
+    expect(turnItemHasDetail(toolItem([{ type: "image", mimeType: "image/png" }]))).toBe(true);
   });
 });

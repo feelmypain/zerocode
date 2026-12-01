@@ -575,7 +575,11 @@ function extractToolCallCommand(
   kind: string | undefined,
 ): string | undefined {
   if (isRecord(rawInput)) {
-    const directCommand = normalizeCommandValue(rawInput.command);
+    const directCommand =
+      normalizeCommandValue(rawInput.command) ??
+      normalizeCommandValue(rawInput.CommandLine) ??
+      normalizeCommandValue(rawInput.commandLine) ??
+      normalizeCommandValue(rawInput.command_line);
     if (directCommand) {
       return directCommand;
     }
@@ -645,13 +649,21 @@ function locationsFromToolCallInput(input: {
   }
   if (isRecord(input.rawInput)) {
     pushPath(input.rawInput.path);
+    pushPath(input.rawInput.Path);
     pushPath(input.rawInput.filePath);
     pushPath(input.rawInput.file_path);
+    pushPath(input.rawInput.AbsolutePath);
+    pushPath(input.rawInput.TargetFile);
+    pushPath(input.rawInput.DirectoryPath);
+    pushPath(input.rawInput.SearchPath);
   }
   if (isRecord(input.rawOutput)) {
     pushPath(input.rawOutput.path);
+    pushPath(input.rawOutput.Path);
     pushPath(input.rawOutput.filePath);
     pushPath(input.rawOutput.file_path);
+    pushPath(input.rawOutput.AbsolutePath);
+    pushPath(input.rawOutput.TargetFile);
   }
 
   return locations.length > 0 ? locations : undefined;
@@ -971,6 +983,85 @@ function parseTypedToolCallState(
   );
 }
 
+function isPlacedDiffPatch(patch: unknown): boolean {
+  return (
+    isRecord(patch) &&
+    typeof patch.text === "string" &&
+    patch.format !== "snippet" &&
+    patch.format !== "omitted"
+  );
+}
+
+function preservePlacedDiffPatches(previousContent: unknown, nextContent: unknown): unknown {
+  if (!Array.isArray(previousContent) || !Array.isArray(nextContent)) {
+    return nextContent;
+  }
+  const placedByPath = new Map<string, Array<Record<string, unknown>>>();
+  for (const entry of previousContent) {
+    if (
+      isRecord(entry) &&
+      entry.type === "diff" &&
+      typeof entry.path === "string" &&
+      isPlacedDiffPatch(entry.patch)
+    ) {
+      const existing = placedByPath.get(entry.path);
+      if (existing === undefined) {
+        placedByPath.set(entry.path, [entry]);
+      } else {
+        existing.push(entry);
+      }
+    }
+  }
+  if (placedByPath.size === 0) {
+    return nextContent;
+  }
+  let changed = false;
+  const emittedCombinedPaths = new Set<string>();
+  const merged: Array<unknown> = [];
+  for (const entry of nextContent) {
+    if (
+      !isRecord(entry) ||
+      entry.type !== "diff" ||
+      typeof entry.path !== "string" ||
+      entry.patch !== undefined
+    ) {
+      merged.push(entry);
+      continue;
+    }
+    if (emittedCombinedPaths.has(entry.path)) {
+      changed = true;
+      continue;
+    }
+    const candidates = placedByPath.get(entry.path);
+    if (candidates === undefined) {
+      merged.push(entry);
+      continue;
+    }
+    const combined = candidates.find(
+      (candidate) => candidate.oldText === undefined && candidate.newText === undefined,
+    );
+    if (combined !== undefined) {
+      emittedCombinedPaths.add(entry.path);
+      merged.push({ type: "diff", path: entry.path, patch: combined.patch });
+      changed = true;
+      continue;
+    }
+    const hasNextText = entry.oldText !== undefined || entry.newText !== undefined;
+    const exact = candidates.find((candidate) =>
+      hasNextText
+        ? candidate.oldText === entry.oldText && candidate.newText === entry.newText
+        : true,
+    );
+    if (exact !== undefined) {
+      merged.push({ ...entry, patch: exact.patch });
+      changed = true;
+    } else {
+      merged.push(entry);
+    }
+  }
+  return changed ? merged : nextContent;
+}
+
 export function mergeToolCallState(
   previous: AcpToolCallState | undefined,
   next: AcpToolCallState,
@@ -981,7 +1072,15 @@ export function mergeToolCallState(
   const status = next.data.status === null ? next.status : (next.status ?? previous?.status);
   const command = next.command ?? previous?.command;
   const detail = next.detail ?? previous?.detail;
-  const data = mergeToolActivityData(previous?.data, next.data) ?? next.data;
+  const mergedData = mergeToolActivityData(previous?.data, next.data) ?? next.data;
+  const preservedContent =
+    next.data.content !== undefined && next.data.content !== null
+      ? preservePlacedDiffPatches(previous?.data.content, mergedData.content)
+      : mergedData.content;
+  const data =
+    preservedContent === mergedData.content
+      ? mergedData
+      : { ...mergedData, content: preservedContent };
   return {
     toolCallId: next.toolCallId,
     ...(kind ? { kind } : {}),
@@ -1227,7 +1326,7 @@ export function extractMcpToolCallIdentity(
     meta?.toolName,
     claudeCode?.toolName,
     gooseToolCall?.toolName,
-    toolCall.data.title,
+    typeof toolCall.data.title === "string" ? toolCall.data.title : toolCall.title,
   ].filter((value): value is string => typeof value === "string");
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
@@ -1244,6 +1343,10 @@ export function extractMcpToolCallIdentity(
     if (qualified?.[1] && qualified[2] && !/^zero[-_ ]?code$/i.test(qualified[1]))
       return { server: qualified[1], tool: qualified[2] };
     const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
+    const nameQualified = /^mcp__(.+?)__(.+)$/i.exec(name);
+    if (nameQualified?.[1] && nameQualified[2] && !/^zero[-_ ]?code$/i.test(nameQualified[1])) {
+      return { server: nameQualified[1], tool: nameQualified[2] };
+    }
     const match =
       ZEROCODE_MCP_TITLE_CALL.exec(name) ??
       ZEROCODE_MCP_TITLE_SUFFIX_CALL.exec(name) ??
@@ -1251,6 +1354,17 @@ export function extractMcpToolCallIdentity(
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && ZEROCODE_MCP_TOOL_NAMES.has(candidateTool)) {
       return { server: "zerocode", tool: candidateTool };
+    }
+    if (meta?.is_mcp_tool_call === true) {
+      const agyMcp = /^mcp_(?<server>[^_]+)_(?<tool>.+)$/i.exec(name);
+      const agyServer = agyMcp?.groups?.server?.trim();
+      const agyTool = agyMcp?.groups?.tool?.trim();
+      if (agyServer && agyTool) {
+        return {
+          server: /^zero[-_ ]?code$/i.test(agyServer) ? "zerocode" : agyServer,
+          tool: agyTool,
+        };
+      }
     }
   }
   const commands = [
@@ -1406,8 +1520,11 @@ export function withUnknownChangedPaths(
 
 export function parsePermissionRequest(
   params: EffectAcpSchema.RequestPermissionRequest,
+  options?: {
+    readonly normalizeToolCall?: (toolCall: AcpToolCallState) => AcpToolCallState;
+  },
 ): AcpPermissionRequest {
-  const toolCall = makeToolCallState(
+  const rawToolCall = makeToolCallState(
     {
       toolCallId: params.toolCall.toolCallId,
       title: params.toolCall.title,
@@ -1417,14 +1534,24 @@ export function parsePermissionRequest(
       rawOutput: params.toolCall.rawOutput,
       content: params.toolCall.content,
       locations: params.toolCall.locations,
+      _meta: params.toolCall._meta,
     },
     { fallbackStatus: "pending" },
   );
-  const kind = normalizeToolKind(params.toolCall.kind) ?? "unknown";
+  const toolCall =
+    rawToolCall === undefined
+      ? undefined
+      : (options?.normalizeToolCall?.(rawToolCall) ?? rawToolCall);
+  const kind =
+    params.toolCall.kind === null
+      ? "unknown"
+      : (normalizeToolKind(params.toolCall.kind ?? toolCall?.kind) ?? "unknown");
+  const rawTitle = params.toolCall.title?.trim() || undefined;
   const detail =
     toolCall?.command ??
-    toolCall?.title ??
     toolCall?.detail ??
+    rawTitle ??
+    toolCall?.title ??
     (typeof params.sessionId === "string" ? `Session ${params.sessionId}` : undefined);
   return {
     kind,

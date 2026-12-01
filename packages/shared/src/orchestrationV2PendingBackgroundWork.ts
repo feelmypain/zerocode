@@ -102,22 +102,7 @@ export function hasPendingBackgroundSubagent(
 export function backgroundWorkHoldsCompletion(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
 ): boolean {
-  return tasks.some(
-    (task) => task.awaited === true || backgroundWorkKindHoldsCompletion(task.kind),
-  );
-}
-
-// Commands and monitors are as often a dev server or its watchdog as a wait, so they hold
-// only when the agent marks them awaited.
-function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind"]): boolean {
-  switch (kind) {
-    case "command":
-    case "monitor":
-      return false;
-    case "subagent":
-    case "background_task":
-      return true;
-  }
+  return tasks.some((task) => task.awaited !== false);
 }
 
 const PULL_REQUEST_WATCH_TASK_ID = "pull-request-watch:";
@@ -348,7 +333,7 @@ function pullRequestWatchTasks(
             ...(link.watch.checksPending === false &&
             link.watch.until !== "merged" &&
             link.snapshot?.state !== "merged"
-              ? {}
+              ? { awaited: false as const }
               : { awaited: true as const }),
           },
         ],

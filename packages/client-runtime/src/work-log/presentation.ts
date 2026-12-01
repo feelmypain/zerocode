@@ -272,7 +272,14 @@ export function genericCommandStatusLabel(
   );
 }
 
-const GENERIC_COMMAND_TITLES = new Set(["Ran command", "Run command", "Command"]);
+const GENERIC_COMMAND_TITLES = new Set([
+  "Ran command",
+  "Run command",
+  "Run command?",
+  "Running command",
+  "run_command",
+  "Command",
+]);
 
 export function commandlessCommandLabel(
   entry: Pick<
@@ -307,7 +314,9 @@ export function resolveWorkEntryToolPresentation(
   const status = entry.toolLifecycleStatus ?? fallbackStatus;
   return resolveZeroCodeMcpToolPresentation(
     definition,
-    definition && zeroCodeToolResultIndicatesFailure(workEntryToolOutput(entry)) ? "failed" : status,
+    definition && zeroCodeToolResultIndicatesFailure(workEntryToolOutput(entry))
+      ? "failed"
+      : status,
     entry.toolData,
     resolve,
   );
@@ -418,13 +427,45 @@ export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
   return (checksFor(entry).action ??= computeToolGroupAction(entry));
 }
 
+function isImageGenerationEntry(entry: WorkLogPresentationEntry): boolean {
+  const data = asRecord(entry.toolData);
+  const rawName =
+    entry.structuredPayload?.type === "dynamic_tool"
+      ? entry.structuredPayload.toolName
+      : typeof data?.toolName === "string"
+        ? data.toolName
+        : undefined;
+  const normalizedName = rawName
+    ?.trim()
+    .replace(/[_\s-]/gu, "")
+    .toLowerCase();
+  if (normalizedName === "generateimage" || normalizedName === "imagegeneration") {
+    return true;
+  }
+  const title = (entry.toolTitle ?? entry.label)?.trim().toLowerCase();
+  return title !== undefined && /^generat(?:e|ed|ing)\s+image\b/u.test(title);
+}
+
+function isWebSearchToolName(toolName: string | null | undefined): boolean {
+  const normalized = toolName
+    ?.trim()
+    .replace(/[_\s-]/gu, "")
+    .toLowerCase();
+  return normalized === "searchweb" || normalized === "readurlcontent";
+}
+
 function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
   if (entry.itemType === "thread_created") return "thread-create";
   const presentation = resolveWorkEntryToolPresentation(entry);
   if (presentation?.action !== undefined) return presentation.action;
   if (presentation?.icon === "browser") return "browser";
   if (presentation?.icon === "device") return "device";
-  if (entry.requestKind === "file-read" || entry.viewedImagePath !== undefined) return "read";
+  if (
+    entry.requestKind === "file-read" ||
+    (entry.viewedImagePath !== undefined && !isImageGenerationEntry(entry))
+  ) {
+    return "read";
+  }
   if (entry.itemType === "approval_request" || entry.itemType === "user_input_request") {
     return workLogEntryIsToolLike(entry) ? "other" : "update";
   }
@@ -456,7 +497,8 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
     return "command";
   }
   if (classified === "search") {
-    return entry.itemType === "web_search" && !workLogEntryIsLocalCodeSearch(entry)
+    return (entry.itemType === "web_search" && !workLogEntryIsLocalCodeSearch(entry)) ||
+      isWebSearchToolName(toolName)
       ? "search"
       : "code-search";
   }
@@ -791,7 +833,11 @@ export function summarizeToolGroup(
     count: group.entries.length,
     priority: summaryActionPriority(action),
     ...(group.zeroCodeAction
-      ? summarizeZeroCodeToolCalls(group.zeroCodeAction, group.entries.map(zeroCodeToolSummaryCall), resolve)
+      ? summarizeZeroCodeToolCalls(
+          group.zeroCodeAction,
+          group.entries.map(zeroCodeToolSummaryCall),
+          resolve,
+        )
       : {
           label: toolGroupActionLabel(
             group.action,

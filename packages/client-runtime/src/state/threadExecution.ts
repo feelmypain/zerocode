@@ -868,6 +868,7 @@ export interface ProviderGoalPresentation {
   readonly objective: string;
   readonly usage: string | null;
   readonly canResume: boolean;
+  readonly canClear: boolean;
 }
 
 const PROVIDER_GOAL_TITLES: Record<OrchestrationV2ProviderGoal["status"], string> = {
@@ -890,6 +891,7 @@ export function presentProviderGoal(
   goal: OrchestrationV2ProviderGoal,
   working: boolean,
   resolve: MFunctionType = mFallback,
+  driver?: ProviderDriverKind | null,
 ): ProviderGoalPresentation {
   const usage: Array<string> = [];
   if (goal.tokensUsed !== undefined && goal.tokensUsed > 0) {
@@ -914,6 +916,7 @@ export function presentProviderGoal(
       ),
     );
   }
+  const canClear = driver !== "antigravity";
   return {
     title:
       goal.status === "active" && !working
@@ -921,7 +924,12 @@ export function presentProviderGoal(
         : resolve(PROVIDER_GOAL_TITLES[goal.status]),
     objective: goal.objective,
     usage: usage.length === 0 ? null : usage.join(" · "),
-    canResume: goal.status !== "active" && goal.status !== "complete",
+    canResume:
+      canClear &&
+      driver !== "claudeAgent" &&
+      goal.status !== "active" &&
+      goal.status !== "complete",
+    canClear,
   };
 }
 

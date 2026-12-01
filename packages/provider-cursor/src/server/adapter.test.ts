@@ -4,6 +4,7 @@ import * as NodeHttp from "node:http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import type { InteractionUpdate } from "@cursor/sdk";
+import { backgroundWorkHoldsCompletion } from "@zerocode/shared/orchestrationV2PendingBackgroundWork";
 import { toolOutputImages } from "@zerocode/shared/toolOutput";
 import {
   CheckpointId,
@@ -2704,19 +2705,21 @@ describe("CursorAdapterV2", () => {
               ? [
                   {
                     tasks: (event.providerThread.pendingBackgroundTasks ?? []).map(
-                      ({ taskId, awaited }) => `${taskId}${awaited === true ? " awaited" : ""}`,
+                      ({ taskId, awaited }) =>
+                        `${taskId}${awaited === true ? " awaited" : awaited === false ? " detached" : ""}`,
                     ),
                     sessionScoped: event.sessionScoped === true,
                   },
                 ]
               : [],
           );
-        const nextUpdate = runtime.events.pipe(
-          Stream.take(1),
-          Stream.runCollect,
-          Effect.map(listed),
-        );
+        const rawTasks = (update: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+          update.filter((event) => event.type === "provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks ?? [];
+        const nextEvents = runtime.events.pipe(Stream.take(1), Stream.runCollect);
+        const nextUpdate = nextEvents.pipe(Effect.map(listed));
         assert.deepStrictEqual(listed(events).at(-1), { tasks: ["7", "8"], sessionScoped: false });
+        assert.isTrue(backgroundWorkHoldsCompletion(rawTasks(events)));
         // Idle release keeps the session while a shell runs.
         assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
 
@@ -2732,6 +2735,23 @@ describe("CursorAdapterV2", () => {
         assert.deepStrictEqual(yield* nextUpdate, [
           { tasks: ["7 awaited", "8"], sessionScoped: true },
         ]);
+        assert.deepStrictEqual(
+          yield* runtime.awaitBackgroundTasks!({
+            providerThread,
+            taskIds: ["80"],
+            awaited: false,
+          }),
+          { matched: ["80"] },
+        );
+        const afterDetach = yield* nextEvents;
+        assert.deepStrictEqual(listed(afterDetach), [
+          { tasks: ["7 awaited", "8 detached"], sessionScoped: true },
+        ]);
+        assert.isFalse(
+          backgroundWorkHoldsCompletion(
+            rawTasks(afterDetach).filter((task) => task.taskId === "8"),
+          ),
+        );
 
         yield* report({
           ...shell("8"),
@@ -3196,7 +3216,7 @@ describe("CursorAdapterV2", () => {
     };
 
     assert.deepEqual(cursorMcpServers(mcpSession), {
-      "zerocode": {
+      zerocode: {
         type: "http",
         url: "http://127.0.0.1:43123/mcp",
         headers: {

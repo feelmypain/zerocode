@@ -1128,7 +1128,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             readonly pid: number | undefined;
             readonly command: string;
             readonly stop: () => void;
-            awaited: boolean;
+            awaited: boolean | undefined;
           }
         >();
         // Runs a Stop ended; a shell they started that is reported only afterwards is stopped too.
@@ -1156,7 +1156,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     ...(shell.command.trim().length === 0
                       ? {}
                       : { description: shell.command.trim() }),
-                    ...(shell.awaited ? { awaited: true as const } : {}),
+                    ...(shell.awaited === undefined ? {} : { awaited: shell.awaited }),
                   },
                 ]
               : [],
@@ -1220,7 +1220,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               pid: shell.pid,
               command: shell.command,
               stop: shell.stop,
-              awaited: false,
+              awaited: undefined,
             });
             return yield* publishBackgroundShells(providerThreadId);
           }

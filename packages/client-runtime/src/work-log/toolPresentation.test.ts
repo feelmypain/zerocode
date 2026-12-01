@@ -50,6 +50,14 @@ describe("extractToolActivityPresentation", () => {
     expect(
       extractToolActivityPresentation({ viewedImagePath: " /workspace/reference.webp " }),
     ).toEqual({ viewedImagePath: "/workspace/reference.webp" });
+    expect(
+      extractToolActivityPresentation({
+        type: "dynamic_tool",
+        toolName: "generate_image",
+        title: "Generate image",
+        viewedImagePath: "/workspace/generated.png",
+      }),
+    ).toEqual({ viewedImagePath: "/workspace/generated.png" });
     for (const viewedImagePath of [
       "/workspace/README.md",
       "/workspace/a.png\nother",

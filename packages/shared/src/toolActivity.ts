@@ -137,13 +137,19 @@ function extractToolCommand(data: Record<string, unknown> | undefined, title: st
   const item = asRecord(data?.item);
   const itemInput = asRecord(item?.input);
   const itemResult = asRecord(item?.result);
+  const dataInput = asRecord(data?.input);
   const rawInput = asRecord(data?.rawInput);
   const candidates = [
     normalizeCommandValue(item?.command),
     normalizeCommandValue(itemInput?.command),
+    normalizeCommandValue(itemInput?.CommandLine),
     normalizeCommandValue(itemResult?.command),
     normalizeCommandValue(data?.command),
+    normalizeCommandValue(data?.CommandLine),
+    normalizeCommandValue(dataInput?.command),
+    normalizeCommandValue(dataInput?.CommandLine),
     normalizeCommandValue(rawInput?.command),
+    normalizeCommandValue(rawInput?.CommandLine),
   ];
   const direct = candidates.find((candidate) => candidate !== undefined);
   if (direct) {
@@ -162,13 +168,18 @@ function extractToolCommand(data: Record<string, unknown> | undefined, title: st
 
 const PATH_KEYS = [
   "path",
+  "Path",
   "filePath",
   "file_path",
+  "AbsolutePath",
+  "TargetFile",
   "relativePath",
   "filename",
   "fileName",
   "newPath",
   "oldPath",
+  "DirectoryPath",
+  "SearchPath",
 ] as const;
 
 function collectPaths(value: unknown, paths: string[], seen: Set<string>, depth: number): void {
@@ -323,33 +334,72 @@ export function classifyToolActivity(input: {
     toolName === "grep" ||
     toolName === "glob" ||
     toolName === "rg" ||
-    toolName === "ls"
+    toolName === "ls" ||
+    toolName === "grepsearch" ||
+    toolName === "findbyname" ||
+    toolName === "listdir" ||
+    toolName === "searchweb" ||
+    toolName === "readurlcontent"
   ) {
     return "search";
   }
   if (requestKind === "file-read" || kind === "read") {
     return "read";
   }
-  if (toolName === "terminal" || toolName === "bash" || toolName === "shell") {
+  if (
+    toolName === "terminal" ||
+    toolName === "bash" ||
+    toolName === "shell" ||
+    toolName === "runcommand"
+  ) {
     return "command";
   }
-  if (toolName === "read" || toolName === "readfile") {
+  if (
+    toolName === "editfile" ||
+    toolName === "writefile" ||
+    toolName === "writetofile" ||
+    toolName === "replacefilecontent" ||
+    toolName === "multireplacefilecontent"
+  ) {
+    return "file_change";
+  }
+  if (
+    toolName === "read" ||
+    toolName === "readfile" ||
+    toolName === "viewfile" ||
+    toolName === "clientviewfile"
+  ) {
     return "read";
   }
   return "other";
 }
 
-const SEARCH_QUERY_KEYS = ["pattern", "query", "searchTerm", "regex", "grep", "needle"] as const;
+const SEARCH_QUERY_KEYS = [
+  "pattern",
+  "Pattern",
+  "query",
+  "Query",
+  "searchTerm",
+  "regex",
+  "grep",
+  "needle",
+  "Url",
+] as const;
 const SEARCH_GLOB_KEYS = [
   "glob",
   "globPattern",
   "glob_pattern",
   "include",
+  "Includes",
   "filePattern",
   "file_pattern",
 ] as const;
 const SEARCH_TARGET_KEYS = [
   "path",
+  "Path",
+  "SearchPath",
+  "SearchDirectory",
+  "DirectoryPath",
   "target_directory",
   "targetDirectory",
   "directory",
@@ -368,6 +418,31 @@ function firstInputString(
     const value = asTrimmedString(record[key]);
     if (value) {
       return value;
+    }
+  }
+  return undefined;
+}
+
+function firstInputGlob(
+  record: Record<string, unknown> | undefined,
+  keys: readonly string[],
+): string | undefined {
+  if (!record) {
+    return undefined;
+  }
+  for (const key of keys) {
+    const raw = record[key];
+    const direct = asTrimmedString(raw);
+    if (direct) {
+      return direct;
+    }
+    if (Array.isArray(raw)) {
+      const parts = raw
+        .map(asTrimmedString)
+        .filter((entry): entry is string => entry !== undefined);
+      if (parts.length > 0) {
+        return parts.join(", ");
+      }
     }
   }
   return undefined;
@@ -394,7 +469,7 @@ export function searchToolLabelParts(data: Record<string, unknown> | undefined) 
   const input = searchInputRecord(data);
   return {
     query: firstInputString(input, SEARCH_QUERY_KEYS),
-    glob: firstInputString(input, SEARCH_GLOB_KEYS),
+    glob: firstInputGlob(input, SEARCH_GLOB_KEYS),
     target: searchTargetName(firstInputString(input, SEARCH_TARGET_KEYS)),
   };
 }

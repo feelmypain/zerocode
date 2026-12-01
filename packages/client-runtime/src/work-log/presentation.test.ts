@@ -4,8 +4,11 @@ import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@zerocode/co
 import * as DateTime from "effect/DateTime";
 
 import {
+  commandlessCommandLabel,
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
+  summarizeToolGroup,
+  toolGroupAction,
   toolItemForDisplay,
   type WorkLogPresentationEntry,
   workEntryIndicatesToolFailure,
@@ -290,5 +293,62 @@ describe("workEntriesViewedImages", () => {
         read("again", "/repo/a.png", "completed"),
       ]),
     ).toEqual(["/repo/a.png", "/repo/b.png"]);
+  });
+});
+
+describe("commandlessCommandLabel", () => {
+  it.each(["run_command", "Run command?", "Running command", "Run command completed"])(
+    "maps generic Antigravity command title %j to status copy",
+    (title) => {
+      const entry: WorkLogPresentationEntry = {
+        id: "cmd-1",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        label: title,
+        toolTitle: title,
+        tone: "tool",
+        itemType: "command_execution",
+        structuredPayload: commandItem({ input: "", title }),
+      };
+      expect(commandlessCommandLabel(entry, "inProgress")).toBe("Running command");
+      expect(commandlessCommandLabel(entry, "completed")).toBe("Ran command");
+    },
+  );
+});
+
+describe("generate_image viewedImagePath handling", () => {
+  it("keeps image previews without misclassifying generate_image as a file read", () => {
+    const entry: WorkLogPresentationEntry = {
+      id: "gen-img",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      label: "Generate image",
+      toolTitle: "Generate image",
+      tone: "tool",
+      itemType: "dynamic_tool",
+      toolLifecycleStatus: "completed",
+      viewedImagePath: "/repo/out/banner.png",
+      structuredPayload: {
+        id: TurnItemId.make("gen-img"),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: "Generate image",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-09-08T00:00:00.000Z"),
+        type: "dynamic_tool",
+        toolName: "generate_image",
+        input: { Prompt: "sunset banner", ImageName: "banner" },
+        viewedImagePath: "/repo/out/banner.png",
+      },
+    };
+    expect(toolGroupAction(entry)).toBe("other");
+    expect(workEntryViewedImagePath(entry)).toBe("/repo/out/banner.png");
+    expect(summarizeToolGroup([entry]).summary).toBe("Used 1 tool");
   });
 });

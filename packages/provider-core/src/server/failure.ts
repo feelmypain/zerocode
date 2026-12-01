@@ -135,6 +135,7 @@ function curatedCauseMessages(cause: unknown): {
             known: new ContextHandoffBackgroundWorkError().message,
             category: categoryMessage(),
           };
+        case "AcpAttachmentPromptError":
         case "AcpModelSelectionError":
         case "ClaudeBackgroundWorkBlocksQueryReplacementError":
         case "ClaudeAppendSystemPromptFileError":

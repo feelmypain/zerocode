@@ -18,12 +18,16 @@ Antigravity setup.
 
 ### Sign in from a remote device
 
-Google finishes on an Antigravity page that shows a code. Paste that code, or the
-page's full address, into the code field in the client where you started sign-in.
-This works the same from any device.
+- **Google account:** Google finishes on an Antigravity page that shows a code. Paste that code, or
+  the page's full address, into the code field in the client where you started sign-in. This works
+  the same from any device.
+- **Gemini Enterprise:** Google redirects to a `http://127.0.0.1` callback address. On the same
+  machine as the environment, sign-in completes automatically. From a remote device, that localhost
+  page will not load; copy its full address from your browser's address bar and paste it into the
+  redirect URL field in ZeroCode.
 
-The code is temporary. Paste it only into the setup field. The page alone does not
-confirm account access; wait for ZeroCode's confirmation.
+The code and callback URL are temporary. Paste them only into the setup field. Completing the
+browser page alone does not confirm account access; wait for ZeroCode's confirmation.
 
 ### Other sign-in methods
 
@@ -155,15 +159,18 @@ ZeroCode does not support Antigravity goal status, pause, resume, or clear comma
 ## Check access and troubleshoot
 
 Open **Usage > Limits** to see the remaining Gemini and shared Claude/GPT allowances
-for Google sign-ins. Each group has separate five-hour and weekly limits and reset
-times. Limits refresh with provider status and include usage outside ZeroCode.
+for personal **Google account** sign-ins. Each group has separate five-hour and weekly
+limits and reset times. Limits refresh with provider status and include usage outside
+ZeroCode. Gemini Enterprise, Gemini API key, and Agent Platform instances do not report
+usage limits there.
 
 A server restart keeps your Google sign-in. The provider shows the saved account
 until a session, a refresh, or a sign-out reports something new.
 
 To check access and reload models, use **Refresh provider status** in web or desktop
-provider settings, or **Refresh models** in mobile thread settings. If asked to
-sign in again, use provider settings on web or desktop, or **Settings > Providers** on mobile.
+provider settings, or on mobile pull to refresh in **Settings > Environments** (or open
+an environment and choose **Refresh providers**). If asked to sign in again, use provider
+settings on web or desktop, or **Settings > Providers** on mobile.
 
 If Google reports `SUBSCRIPTION_REQUIRED`, an account restriction, or a usage limit,
 follow the provider's message and any retry time. See [Google's account plans][plans]

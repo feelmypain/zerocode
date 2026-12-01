@@ -364,6 +364,15 @@ fn string_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     }
 }
 
+fn first_string_arg<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    for key in keys {
+        if let Some(value) = string_arg(args, key) {
+            return Some(value);
+        }
+    }
+    None
+}
+
 fn tool_path_label(raw_path: &str) -> &str {
     let normalized = raw_path.trim_end_matches(['/', '\\']);
     if normalized.is_empty() {
@@ -378,23 +387,55 @@ fn tool_path_label(raw_path: &str) -> &str {
 
 fn format_detached_tool_title(name: &str, args: &Value) -> String {
     match name {
-        "read_file" => match string_arg(args, "Path") {
+        "read_file" | "view_file" | "client_view_file" => match first_string_arg(
+            args,
+            &[
+                "Path",
+                "path",
+                "AbsolutePath",
+                "absolutePath",
+                "TargetFile",
+                "targetFile",
+            ],
+        ) {
             Some(target) => format!("Read {}", tool_path_label(target)),
             None => name.to_owned(),
         },
-        "edit_file" => match string_arg(args, "Path") {
-            Some(target) => format!("Edit {}", tool_path_label(target)),
-            None => name.to_owned(),
-        },
-        "write_file" => match string_arg(args, "Path") {
+        "edit_file" | "replace_file_content" | "multi_replace_file_content" => {
+            match first_string_arg(
+                args,
+                &[
+                    "Path",
+                    "path",
+                    "TargetFile",
+                    "targetFile",
+                    "AbsolutePath",
+                    "absolutePath",
+                ],
+            ) {
+                Some(target) => format!("Edit {}", tool_path_label(target)),
+                None => name.to_owned(),
+            }
+        }
+        "write_file" | "write_to_file" => match first_string_arg(
+            args,
+            &[
+                "Path",
+                "path",
+                "TargetFile",
+                "targetFile",
+                "AbsolutePath",
+                "absolutePath",
+            ],
+        ) {
             Some(target) => format!("Write {}", tool_path_label(target)),
             None => name.to_owned(),
         },
         "run_command" => {
-            if let Some(summary) = string_arg(args, "toolSummary") {
+            if let Some(summary) = first_string_arg(args, &["toolSummary", "ToolSummary"]) {
                 return summary.to_owned();
             }
-            match string_arg(args, "CommandLine") {
+            match first_string_arg(args, &["CommandLine", "commandLine", "command"]) {
                 Some(command) => {
                     let collapsed = collapse_js_whitespace(command);
                     format!("Run {}", cap_text(&collapsed, RUN_COMMAND_TITLE_CAP))
@@ -402,6 +443,90 @@ fn format_detached_tool_title(name: &str, args: &Value) -> String {
                 None => name.to_owned(),
             }
         }
+        "grep_search" => {
+            let query = first_string_arg(args, &["Query", "query", "Pattern", "pattern"]);
+            let search_path = first_string_arg(
+                args,
+                &[
+                    "SearchPath",
+                    "searchPath",
+                    "Path",
+                    "path",
+                    "DirectoryPath",
+                    "directoryPath",
+                ],
+            );
+            match (query, search_path) {
+                (Some(q), Some(path)) => format!(
+                    "Search {} in {}",
+                    cap_text(&collapse_js_whitespace(q), RUN_COMMAND_TITLE_CAP),
+                    tool_path_label(path)
+                ),
+                (Some(q), None) => format!(
+                    "Search {}",
+                    cap_text(&collapse_js_whitespace(q), RUN_COMMAND_TITLE_CAP)
+                ),
+                (None, Some(path)) => format!("Search {}", tool_path_label(path)),
+                (None, None) => name.to_owned(),
+            }
+        }
+        "find_by_name" => {
+            let pattern = first_string_arg(args, &["Pattern", "pattern", "Query", "query"]);
+            let dir = first_string_arg(
+                args,
+                &[
+                    "SearchDirectory",
+                    "searchDirectory",
+                    "SearchPath",
+                    "searchPath",
+                    "DirectoryPath",
+                    "directoryPath",
+                    "Path",
+                    "path",
+                ],
+            );
+            match (pattern, dir) {
+                (Some(p), Some(path)) => format!(
+                    "Find {} in {}",
+                    cap_text(&collapse_js_whitespace(p), RUN_COMMAND_TITLE_CAP),
+                    tool_path_label(path)
+                ),
+                (Some(p), None) => format!(
+                    "Find {}",
+                    cap_text(&collapse_js_whitespace(p), RUN_COMMAND_TITLE_CAP)
+                ),
+                (None, Some(path)) => format!("Find in {}", tool_path_label(path)),
+                (None, None) => name.to_owned(),
+            }
+        }
+        "list_dir" => match first_string_arg(
+            args,
+            &[
+                "DirectoryPath",
+                "directoryPath",
+                "Path",
+                "path",
+                "SearchPath",
+                "searchPath",
+            ],
+        ) {
+            Some(dir) => format!("List {}", tool_path_label(dir)),
+            None => name.to_owned(),
+        },
+        "search_web" => match first_string_arg(args, &["query", "Query"]) {
+            Some(q) => format!(
+                "Search web: {}",
+                cap_text(&collapse_js_whitespace(q), RUN_COMMAND_TITLE_CAP)
+            ),
+            None => "Search web".to_owned(),
+        },
+        "read_url_content" => match first_string_arg(args, &["Url", "url"]) {
+            Some(url) => format!(
+                "Read {}",
+                cap_text(&collapse_js_whitespace(url), RUN_COMMAND_TITLE_CAP)
+            ),
+            None => name.to_owned(),
+        },
         "send_message" => "Send message".to_owned(),
         _ => name.to_owned(),
     }
@@ -462,6 +587,7 @@ impl<'a> ScanState<'a> {
 
     fn on_invalid_or_oversized_line(&mut self) {
         self.last_step = None;
+        self.flush_pending_planner();
     }
 
     fn flush_pending_planner(&mut self) {
@@ -691,16 +817,15 @@ fn open_regular_file_no_follow(path: &Path) -> Option<(File, u64)> {
 
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (link_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return None;
-        }
+        // Rust's FileType::is_symlink() already rejects IO_REPARSE_TAG_SYMLINK and
+        // IO_REPARSE_TAG_MOUNT_POINT without rejecting CompactOS/WOF or OneDrive regular files.
         let file = File::open(path).ok()?;
         let handle_meta = file.metadata().ok()?;
-        if !handle_meta.is_file()
-            || (handle_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-        {
+        if !handle_meta.is_file() || handle_meta.file_type().is_symlink() {
+            return None;
+        }
+        let post_meta = fs::symlink_metadata(path).ok()?;
+        if post_meta.file_type().is_symlink() || !post_meta.is_file() {
             return None;
         }
         Some((file, handle_meta.len()))
@@ -1062,7 +1187,7 @@ mod tests {
                 ("run_command", "Unit test execution"),
                 ("run_command", expected_long_title.as_str()),
                 ("send_message", "Send message"),
-                ("grep_search", "grep_search"),
+                ("grep_search", "Search needle"),
             ]
         );
 
@@ -1463,6 +1588,133 @@ mod tests {
             Some("before huge")
         );
 
+        // An oversized or malformed line mid-tool-batch flushes pending_planner so later GENERIC
+        // lines are never shifted onto the wrong tool call.
+        let shift_file = dir.join("no-shift.jsonl");
+        let planner = serde_json::to_string(&json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "tool_calls": [
+                { "name": "read_file", "args": { "Path": "\"/repo/a.ts\"" } },
+                { "name": "read_file", "args": { "Path": "\"/repo/b.ts\"" } }
+            ]
+        }))
+        .unwrap();
+        let huge_generic = format!(
+            r#"{{"step_index":2,"type":"GENERIC","status":"DONE","content":"{}"}}"#,
+            "a".repeat(MAX_LINE_BYTES + 1024)
+        );
+        let second_generic = serde_json::to_string(&json!({
+            "step_index": 3,
+            "type": "GENERIC",
+            "status": "DONE",
+            "content": "contents of b.ts"
+        }))
+        .unwrap();
+        fs::write(
+            &shift_file,
+            format!("{planner}\n{huge_generic}\n{second_generic}\n"),
+        )
+        .unwrap();
+        let shift_res = &scan_antigravity_batch(&[AntigravityFileRequest {
+            child_id: "c-shift".to_owned(),
+            path: shift_file.to_string_lossy().into_owned(),
+            max_scan_bytes: DEFAULT_MAX_SCAN_BYTES,
+            step_text_cap: DEFAULT_STEP_TEXT_CAP,
+        }])[0];
+        assert!(shift_res.ok);
+        assert_eq!(shift_res.items.len(), 2);
+        for item in &shift_res.items {
+            match item {
+                AntigravityItem::Tool {
+                    has_gen, output, ..
+                } => {
+                    assert!(!has_gen);
+                    assert!(output.is_none());
+                }
+                other => panic!("expected unpaired tool item, got {other:?}"),
+            }
+        }
+
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn formats_all_native_antigravity_tool_titles() {
+        let cases = vec![
+            ("read_file", json!({ "path": "/repo/a.ts" }), "Read a.ts"),
+            (
+                "view_file",
+                json!({ "AbsolutePath": "C:\\repo\\b.ts" }),
+                "Read b.ts",
+            ),
+            (
+                "client_view_file",
+                json!({ "targetFile": "/repo/c.ts" }),
+                "Read c.ts",
+            ),
+            ("edit_file", json!({ "path": "/repo/d.ts" }), "Edit d.ts"),
+            (
+                "replace_file_content",
+                json!({ "TargetFile": "/repo/e.ts" }),
+                "Edit e.ts",
+            ),
+            (
+                "multi_replace_file_content",
+                json!({ "targetFile": "/repo/f.ts" }),
+                "Edit f.ts",
+            ),
+            ("write_file", json!({ "Path": "/repo/g.ts" }), "Write g.ts"),
+            (
+                "write_to_file",
+                json!({ "TargetFile": "/repo/h.ts" }),
+                "Write h.ts",
+            ),
+            (
+                "run_command",
+                json!({ "commandLine": "pnpm test" }),
+                "Run pnpm test",
+            ),
+            (
+                "run_command",
+                json!({ "ToolSummary": "Build workspace" }),
+                "Build workspace",
+            ),
+            (
+                "grep_search",
+                json!({ "Query": "needle", "SearchPath": "/repo/src" }),
+                "Search needle in src",
+            ),
+            (
+                "find_by_name",
+                json!({ "Pattern": "*.ts", "SearchDirectory": "/repo/apps" }),
+                "Find *.ts in apps",
+            ),
+            (
+                "list_dir",
+                json!({ "DirectoryPath": "/repo/packages" }),
+                "List packages",
+            ),
+            (
+                "search_web",
+                json!({ "query": "rust reparse point" }),
+                "Search web: rust reparse point",
+            ),
+            (
+                "read_url_content",
+                json!({ "Url": "https://example.com/docs" }),
+                "Read https://example.com/docs",
+            ),
+            (
+                "send_message",
+                json!({ "Recipient": "parent" }),
+                "Send message",
+            ),
+            ("custom_tool", json!({}), "custom_tool"),
+        ];
+        for (name, args, expected) in cases {
+            assert_eq!(format_detached_tool_title(name, &args), expected);
+        }
     }
 }

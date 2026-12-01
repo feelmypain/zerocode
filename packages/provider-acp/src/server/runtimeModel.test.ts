@@ -585,6 +585,113 @@ describe("AcpRuntimeModel", () => {
     expect(parsePermissionRequest(request).kind).toBe("unknown");
   });
 
+  it("extracts Antigravity command lines and edit file paths on permission requests without shadowing them with generic headings", () => {
+    const commandPermission = parsePermissionRequest({
+      sessionId: "session-1",
+      options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+      toolCall: {
+        toolCallId: "cmd-1",
+        title: "Run command?",
+        kind: "execute",
+        status: "pending",
+        rawInput: { CommandLine: "vp test run src/app.test.ts" },
+      },
+    });
+    expect(commandPermission).toMatchObject({
+      kind: "execute",
+      detail: "vp test run src/app.test.ts",
+      toolCall: { command: "vp test run src/app.test.ts" },
+    });
+
+    const editPermission = parsePermissionRequest({
+      sessionId: "session-1",
+      options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+      toolCall: {
+        toolCallId: "edit-1",
+        title: "Run replace_file_content?",
+        kind: "edit",
+        status: "pending",
+        rawInput: { TargetFile: "/workspace/src/main.ts" },
+      },
+    });
+    expect(editPermission).toMatchObject({
+      kind: "edit",
+      detail: "/workspace/src/main.ts",
+    });
+
+    const normalizedPermission = parsePermissionRequest(
+      {
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+        toolCall: {
+          toolCallId: "norm-1",
+          title: "Run command?",
+          rawInput: { commandLine: "git status" },
+        },
+      },
+      {
+        normalizeToolCall: (toolCall) => ({
+          ...toolCall,
+          kind: "execute",
+          command: "git status",
+          detail: "git status",
+        }),
+      },
+    );
+    expect(normalizedPermission).toMatchObject({
+      kind: "execute",
+      detail: "git status",
+    });
+  });
+
+  it("preserves placed diff patches across resent unpatched tool_call_update diffs", () => {
+    const initial: AcpToolCallState = {
+      toolCallId: "edit-placed",
+      kind: "edit",
+      status: "pending",
+      data: {
+        content: [
+          {
+            type: "diff",
+            path: "/workspace/a.ts",
+            oldText: "const a = 1;",
+            newText: "const a = 2;",
+            patch: {
+              text: "--- /workspace/a.ts\n+++ /workspace/a.ts\n@@ -10,1 +10,1 @@\n-const a = 1;\n+const a = 2;\n",
+            },
+          },
+        ],
+      },
+    };
+    const resent: AcpToolCallState = {
+      toolCallId: "edit-placed",
+      kind: "edit",
+      status: "completed",
+      data: {
+        content: [
+          {
+            type: "diff",
+            path: "/workspace/a.ts",
+            oldText: "const a = 1;",
+            newText: "const a = 2;",
+          },
+        ],
+      },
+    };
+    const merged = mergeToolCallState(initial, resent);
+    expect(merged.data.content).toEqual([
+      {
+        type: "diff",
+        path: "/workspace/a.ts",
+        oldText: "const a = 1;",
+        newText: "const a = 2;",
+        patch: {
+          text: "--- /workspace/a.ts\n+++ /workspace/a.ts\n@@ -10,1 +10,1 @@\n-const a = 1;\n+const a = 2;\n",
+        },
+      },
+    ]);
+  });
+
   const trackedToolCall = (
     ...updates: ReadonlyArray<Record<string, unknown>>
   ): AcpToolCallState | undefined => {
@@ -728,7 +835,10 @@ describe("AcpRuntimeModel", () => {
       { locations: [...inside, {}] },
       { locations: inside, rawInput: { path: 7 } },
       { locations: inside, content: [{ type: "diff", changes: [{ operation: "_swap" }] }] },
-      { locations: inside, content: [{ type: "_zerocode_unknown", originalType: "_patch", raw: {} }] },
+      {
+        locations: inside,
+        content: [{ type: "_zerocode_unknown", originalType: "_patch", raw: {} }],
+      },
     ]) {
       const tracked = trackedToolCall(update);
       // The card still lists the paths it can show.
@@ -1862,7 +1972,11 @@ describe("extractMcpToolCallIdentity", () => {
       kind: "other",
       title: "unrelated display title",
       status: "pending",
-      _meta: { toolName: "mcp::zerocode::zerocode_thread_send", serverId: "zerocode", provenance: "mcp" },
+      _meta: {
+        toolName: "mcp::zerocode::zerocode_thread_send",
+        serverId: "zerocode",
+        provenance: "mcp",
+      },
     });
 
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({
@@ -1970,6 +2084,37 @@ describe("extractMcpToolCallIdentity", () => {
 
     expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
   });
+
+  it.each([
+    "Run mcp_github_list_issues",
+    "Running mcp_github_list_issues",
+    "Run mcp_github_list_issues?",
+  ])(
+    "recognizes Antigravity 1.5.8+ direct third-party MCP call %s when is_mcp_tool_call is true",
+    (title) => {
+      const withFlag = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-mcp-1",
+        kind: "other",
+        title,
+        status: "in_progress",
+        _meta: { is_mcp_tool_call: true },
+      });
+      expect(extractMcpToolCallIdentity(withFlag)).toEqual({
+        server: "github",
+        tool: "list_issues",
+      });
+
+      const withoutFlag = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-mcp-2",
+        kind: "other",
+        title,
+        status: "in_progress",
+      });
+      expect(extractMcpToolCallIdentity(withoutFlag)).toBeUndefined();
+    },
+  );
 });
 
 describe("embeddedTerminalIdsFromSessionUpdate", () => {

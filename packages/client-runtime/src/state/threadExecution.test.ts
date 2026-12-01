@@ -947,6 +947,32 @@ describe("presentProviderGoal", () => {
       ).usage,
     ).toBe("1m / 1m tokens");
   });
+
+  it("gates goal clear and resume actions by provider driver", () => {
+    const pausedGoal = { objective: "Ship the feature", status: "paused" as const };
+    expect(
+      presentProviderGoal(pausedGoal, false, undefined, ProviderDriverKind.make("antigravity")),
+    ).toMatchObject({
+      canClear: false,
+      canResume: false,
+    });
+    expect(
+      presentProviderGoal(pausedGoal, false, undefined, ProviderDriverKind.make("claudeAgent")),
+    ).toMatchObject({
+      canClear: true,
+      canResume: false,
+    });
+    expect(
+      presentProviderGoal(pausedGoal, false, undefined, ProviderDriverKind.make("codex")),
+    ).toMatchObject({
+      canClear: true,
+      canResume: true,
+    });
+    expect(presentProviderGoal(pausedGoal, false)).toMatchObject({
+      canClear: true,
+      canResume: true,
+    });
+  });
 });
 
 describe("presentPendingBackgroundWork", () => {

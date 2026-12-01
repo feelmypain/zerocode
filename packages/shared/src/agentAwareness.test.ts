@@ -65,27 +65,32 @@ describe("projectThreadAwarenessV2", () => {
   });
 
   it.each([
-    ["holds a wake run", true, [{ taskId: "watch", kind: "monitor" as const }], "running"],
+    [
+      "holds a wake run",
+      true,
+      [{ taskId: "watch", kind: "monitor" as const, awaited: false as const }],
+      "running",
+    ],
     ["completes a wake run once its monitor ends", true, [], "completed"],
     [
-      "holds a wake run while a monitor remains beside other work",
+      "holds a wake run while a detached monitor remains beside other work",
       true,
       [
-        { taskId: "build", kind: "command" as const },
-        { taskId: "watch", kind: "monitor" as const },
+        { taskId: "build", kind: "command" as const, awaited: false as const },
+        { taskId: "watch", kind: "monitor" as const, awaited: false as const },
       ],
       "running",
     ],
     [
-      "completes a wake run with only a command pending",
+      "completes a wake run with only a detached command pending",
       true,
-      [{ taskId: "build", kind: "command" as const }],
+      [{ taskId: "build", kind: "command" as const, awaited: false as const }],
       "completed",
     ],
     [
-      "completes a run the user started",
+      "completes a run the user started with a detached monitor",
       false,
-      [{ taskId: "watch", kind: "monitor" as const }],
+      [{ taskId: "watch", kind: "monitor" as const, awaited: false as const }],
       "completed",
     ],
   ] as const)("%s while a monitor wakes the thread", (_, latestRunBackgroundWake, tasks, phase) => {
@@ -149,7 +154,7 @@ describe("projectThreadAwarenessV2", () => {
           status,
           settledOverride: "settled",
           latestRunBackgroundWake,
-          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor" }],
+          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: false }],
         }),
       }),
     ).toBeNull();
@@ -206,18 +211,28 @@ describe("projectThreadAwarenessV2", () => {
   });
 
   it.each([
-    ["only a dev server", "completed", [{ taskId: "dev", kind: "command" }]],
-    ["a dev server's watchdog monitor", "completed", [{ taskId: "watch", kind: "monitor" }]],
+    [
+      "only a detached dev server",
+      "completed",
+      [{ taskId: "dev", kind: "command", awaited: false }],
+    ],
+    [
+      "a detached watchdog monitor",
+      "completed",
+      [{ taskId: "watch", kind: "monitor", awaited: false }],
+    ],
+    ["an active background command", "running", [{ taskId: "build", kind: "command" }]],
+    ["an active background monitor", "running", [{ taskId: "watch", kind: "monitor" }]],
     [
       "a command the agent waits on",
       "running",
       [{ taskId: "tests", kind: "command", awaited: true }],
     ],
     [
-      "a dev server and a subagent",
+      "a detached dev server and a subagent",
       "running",
       [
-        { taskId: "dev", kind: "command" },
+        { taskId: "dev", kind: "command", awaited: false },
         { taskId: "review", kind: "subagent" },
       ],
     ],

@@ -322,7 +322,7 @@ interface Wake {
   readonly after: string | undefined;
   readonly first: string | undefined;
   readonly children: Set<string>;
-  readonly awaited: Set<string>;
+  readonly awaited: Map<string, boolean>;
   /** Held shell launches whose end report arrived first; the report already cleared their status. */
   readonly ended: Map<
     string,
@@ -1956,7 +1956,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             taskId,
             kind: "command",
             description: shell.command,
-            ...(shell.awaited === true ? { awaited: true } : {}),
+            ...(shell.awaited === undefined ? {} : { awaited: shell.awaited }),
             ...(shell.state.subagent === undefined
               ? {}
               : { parentTaskId: shell.state.subagent.call.nativeId }),
@@ -2157,6 +2157,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               delete state.publishedBackgroundWork;
             }
             const target = requestTurn(owner.sessionId);
+            const awaited =
+              wakeLaunchingShell(state, info.id)?.awaited.get(info.id) ??
+              state.providerThread.pendingBackgroundTasks?.find((task) => task.taskId === info.id)
+                ?.awaited;
             shells.set(info.id, {
               state: owner,
               ...(target === undefined
@@ -2175,10 +2179,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     tool: { name: "shell", input: { command: info.command } },
                   }),
               command: info.command,
-              awaited:
-                state.providerThread.pendingBackgroundTasks?.some(
-                  (task) => task.taskId === info.id && task.awaited === true,
-                ) === true || wakeLaunchingShell(state, info.id)?.awaited.has(info.id) === true,
+              ...(awaited === undefined ? {} : { awaited }),
               running: true,
               output: "",
               cursor: 0,
@@ -3071,13 +3072,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             event.data.metadata?.["signal"] === undefined &&
             event.data.metadata?.["timeout"] !== true
           ) {
+            const wakeAwaited = replaying?.awaited.get(shellId);
             shells.set(shellId, {
               state,
               turn,
               toolId: event.data.id,
               tool,
               command: stringField(tool.input, "command") ?? "Shell command",
-              ...(replaying?.awaited.has(shellId) === true ? { awaited: true } : {}),
+              ...(wakeAwaited === undefined ? {} : { awaited: wakeAwaited }),
               running: true,
               output: "",
               cursor: 0,
@@ -3231,7 +3233,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         after: delivered.at(-1)?.inboxId,
         first: leading ?? delivered[0]?.inboxId,
         children: new Set(),
-        awaited: new Set(),
+        awaited: new Map(),
         ended: new Map(),
       };
       state.wakes.push(wake);
@@ -5459,9 +5461,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           for (const taskId of matched) {
             const shell = shells.get(taskId);
             if (shell === undefined) {
-              const held = wakeLaunchingShell(state, taskId)!.awaited;
-              if (awaited) held.add(taskId);
-              else held.delete(taskId);
+              wakeLaunchingShell(state, taskId)!.awaited.set(taskId, awaited);
               continue;
             }
             shell.awaited = awaited;
