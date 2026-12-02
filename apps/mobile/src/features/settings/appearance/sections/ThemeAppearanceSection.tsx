@@ -4,10 +4,12 @@ import { Pressable, View } from "react-native";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { ScopedTheme, ScopedVariables } from "uniwind";
 
+import type { UiStyle } from "@zerocode/contracts/settings";
 import { mixThemePreviewBase, THEME_PREVIEW_RENDER_SPECS } from "@zerocode/shared/themePreview";
 
 import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
+import { resolveMobileUiStyleTokens, type MobileUiStyleTokens } from "../../../../lib/designTokens";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
@@ -43,6 +45,41 @@ const APPEARANCE_MODES: ReadonlyArray<{
   { id: "system", label: msg("System", { $context: "appearance follows the system" }) },
   { id: "light", label: msg("Light", { $context: "light appearance" }) },
   { id: "dark", label: msg("Dark", { $context: "dark appearance" }) },
+];
+
+const UI_STYLE_OPTIONS: ReadonlyArray<{
+  readonly id: UiStyle;
+  readonly label: string;
+  readonly description: string;
+}> = [
+  {
+    id: "default",
+    label: msg("Default", { $context: "interface style preset" }),
+    description: msg("Rounded cards and layered surfaces", {
+      $context: "interface style description",
+    }),
+  },
+  {
+    id: "cli",
+    label: msg("CLI", { $context: "command-line interface style preset" }),
+    description: msg("Sharp corners and monospace text", {
+      $context: "interface style description",
+    }),
+  },
+  {
+    id: "square",
+    label: msg("Square", { $context: "sharp-cornered interface style preset" }),
+    description: msg("Crisp right angles and flat surfaces", {
+      $context: "interface style description",
+    }),
+  },
+  {
+    id: "minimalist",
+    label: msg("Minimalist", { $context: "minimalist interface style preset" }),
+    description: msg("Hairline borders and calm surfaces", {
+      $context: "interface style description",
+    }),
+  },
 ];
 
 const previewPercentage = (value: number) => `${value * 100}%`;
@@ -138,6 +175,7 @@ function ThemeCard(props: {
   readonly onSelectBoth: () => void;
   readonly onSelect: (appearance: MobileThemeAppearance) => void;
   readonly themeId: MobileThemeId;
+  readonly uiStyleTokens: MobileUiStyleTokens;
 }) {
   const gt = useGT();
   const choice = (appearance: MobileThemeAppearance, selected: boolean) => (
@@ -177,7 +215,13 @@ function ThemeCard(props: {
   );
 
   return (
-    <View className="min-w-36 flex-1 basis-[47%] gap-3 rounded-[24px] border border-border bg-grouped-card px-2 py-4">
+    <View
+      className="min-w-36 flex-1 basis-[47%] gap-3 border border-border bg-grouped-card px-2 py-4"
+      style={{
+        borderRadius: props.uiStyleTokens.cardRadius,
+        borderWidth: props.uiStyleTokens.borderWidth,
+      }}
+    >
       <Pressable
         accessibilityHint={gt("Sets both light and dark appearances")}
         accessibilityLabel={gt("{theme} theme", { theme: props.label })}
@@ -186,16 +230,20 @@ function ThemeCard(props: {
           disabled: props.disabled,
           selected: props.lightSelected && props.darkSelected,
         }}
-        className="absolute inset-0 rounded-[24px] active:bg-subtle"
+        className="absolute inset-0 active:bg-subtle"
         disabled={props.disabled}
         onPress={props.onSelectBoth}
+        style={{ borderRadius: props.uiStyleTokens.cardRadius }}
       />
       <View className="flex-row items-center justify-center gap-2 py-1" pointerEvents="box-none">
         {choice("light", props.lightSelected)}
         {choice("dark", props.darkSelected)}
       </View>
       <Text
-        className="min-w-0 flex-1 px-1 text-lg font-zerocode-medium"
+        className={cn(
+          "min-w-0 flex-1 px-1 text-lg",
+          props.uiStyleTokens.preferMonospace ? "font-mono font-medium" : "font-zerocode-medium",
+        )}
         numberOfLines={1}
         pointerEvents="none"
       >
@@ -277,6 +325,7 @@ function ModeCard(props: {
   readonly onPress: () => void;
   readonly selected: boolean;
   readonly themeIds: MobileThemeIds;
+  readonly uiStyleTokens: MobileUiStyleTokens;
 }) {
   const gt = useGT();
   return (
@@ -285,21 +334,28 @@ function ModeCard(props: {
       accessibilityRole="radio"
       accessibilityState={{ checked: props.selected, disabled: props.disabled }}
       className={cn(
-        "min-w-0 flex-1 gap-2 rounded-[24px] p-2 active:scale-[0.97]",
-        props.selected
-          ? "border-2 border-primary bg-subtle"
-          : "border border-border bg-grouped-card",
+        "min-w-0 flex-1 gap-2 border p-2 active:scale-[0.97]",
+        props.selected ? "border-primary bg-subtle" : "border-border bg-grouped-card",
       )}
       disabled={props.disabled}
       onPress={props.onPress}
+      style={{
+        borderRadius: props.uiStyleTokens.cardRadius,
+        borderWidth: props.selected ? 2 : props.uiStyleTokens.borderWidth,
+      }}
     >
       <ModePreview mode={props.mode} themeIds={props.themeIds} />
       <Text
-        className={
-          props.selected
-            ? "text-center text-base font-zerocode-bold text-foreground"
-            : "text-center text-base text-foreground-muted"
-        }
+        className={cn(
+          "text-center text-base",
+          props.uiStyleTokens.preferMonospace
+            ? props.selected
+              ? "font-mono font-bold text-foreground"
+              : "font-mono text-foreground-muted"
+            : props.selected
+              ? "font-zerocode-bold text-foreground"
+              : "text-foreground-muted",
+        )}
       >
         {props.label}
       </Text>
@@ -307,8 +363,140 @@ function ModeCard(props: {
   );
 }
 
-function SectionLabel({ children }: { readonly children: string }) {
-  return <Text className="px-2 text-sm font-zerocode-medium text-foreground-muted">{children}</Text>;
+function UiStylePreview(props: { readonly styleId: UiStyle }) {
+  const tokens = resolveMobileUiStyleTokens(props.styleId);
+  const outerRadius = Math.min(tokens.controlRadius, 12);
+  const innerRadius = tokens.controlRadius === 0 ? 0 : Math.max(4, tokens.controlRadius - 4);
+  const barRadius = tokens.controlRadius === 0 ? 0 : 999;
+
+  return (
+    <View
+      accessibilityElementsHidden
+      className="h-14 w-full justify-between border border-border bg-screen p-2"
+      style={{ borderRadius: outerRadius, borderWidth: tokens.borderWidth }}
+    >
+      <View className="flex-row items-center gap-1.5">
+        {tokens.preferMonospace ? (
+          <Text className="font-mono text-2xs font-bold leading-3 text-primary">{">"}</Text>
+        ) : (
+          <View className="size-1.5 bg-primary" style={{ borderRadius: barRadius }} />
+        )}
+        <View className="h-1.5 w-[56%] bg-foreground-muted" style={{ borderRadius: barRadius }} />
+      </View>
+      <View
+        className={cn(
+          "flex-row items-center justify-between gap-2 bg-grouped-card px-2 py-1.5",
+          tokens.borderWidth > 0 && "border border-border",
+        )}
+        style={{ borderRadius: innerRadius, borderWidth: tokens.borderWidth }}
+      >
+        <View className="h-1.5 w-[52%] bg-subtle-strong" style={{ borderRadius: barRadius }} />
+        <View
+          className={cn(
+            "h-1.5 w-[24%]",
+            props.styleId === "minimalist" ? "bg-foreground-muted" : "bg-primary",
+          )}
+          style={{ borderRadius: barRadius }}
+        />
+      </View>
+    </View>
+  );
+}
+
+function UiStyleCard(props: {
+  readonly description: string;
+  readonly disabled: boolean;
+  readonly label: string;
+  readonly onPress: () => void;
+  readonly selected: boolean;
+  readonly styleId: UiStyle;
+  readonly uiStyleTokens: MobileUiStyleTokens;
+}) {
+  const gt = useGT();
+  const badgeRadius = props.uiStyleTokens.controlRadius === 0 ? 0 : 999;
+  const monospaceTitle = props.styleId === "cli" || props.uiStyleTokens.preferMonospace;
+
+  return (
+    <Pressable
+      accessibilityHint={props.description}
+      accessibilityLabel={gt("{style} interface style", { style: props.label })}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: props.selected, disabled: props.disabled }}
+      className={cn(
+        "min-w-32 flex-1 basis-[47%] gap-2.5 border p-3 active:scale-[0.98]",
+        props.selected ? "border-primary bg-subtle" : "border-border bg-grouped-card",
+      )}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      style={{
+        borderRadius: props.uiStyleTokens.cardRadius,
+        borderWidth: props.selected ? 2 : props.uiStyleTokens.borderWidth,
+      }}
+    >
+      <UiStylePreview styleId={props.styleId} />
+      <View className="gap-0.5">
+        <View className="flex-row items-center justify-between gap-2">
+          <Text
+            className={cn(
+              "min-w-0 flex-1 text-base text-foreground",
+              monospaceTitle
+                ? props.selected
+                  ? "font-mono font-bold"
+                  : "font-mono font-medium"
+                : props.selected
+                  ? "font-zerocode-bold"
+                  : "font-zerocode-medium",
+            )}
+            numberOfLines={1}
+          >
+            {props.label}
+          </Text>
+          {props.selected ? (
+            <View
+              className="size-5 items-center justify-center bg-primary"
+              style={{ borderRadius: badgeRadius }}
+            >
+              <SymbolView
+                name="checkmark"
+                size={11}
+                tintColorClassName="accent-primary-foreground"
+                type="monochrome"
+                weight="bold"
+              />
+            </View>
+          ) : null}
+        </View>
+        <Text
+          className={cn(
+            "text-xs text-foreground-muted",
+            props.uiStyleTokens.preferMonospace && "font-mono",
+          )}
+          numberOfLines={2}
+        >
+          {props.description}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function SectionLabel({
+  children,
+  preferMonospace = false,
+}: {
+  readonly children: string;
+  readonly preferMonospace?: boolean;
+}) {
+  return (
+    <Text
+      className={cn(
+        "px-2 text-sm text-foreground-muted",
+        preferMonospace ? "font-mono font-medium" : "font-zerocode-medium",
+      )}
+    >
+      {children}
+    </Text>
+  );
 }
 
 export function ThemeAppearanceSection() {
@@ -319,15 +507,20 @@ export function ThemeAppearanceSection() {
     setThemeIdForAppearance,
     setThemeIdForBothAppearances,
     setThemeMode,
+    setUiStyle,
     themeIds,
     themeMode,
+    uiStyle,
+    uiStyleTokens,
     systemColorsAvailable,
   } = useAppearancePreferences();
 
   return (
     <View className="gap-6">
       <View className="gap-2">
-        <SectionLabel>{gt("Color scheme")}</SectionLabel>
+        <SectionLabel preferMonospace={uiStyleTokens.preferMonospace}>
+          {gt("Color scheme")}
+        </SectionLabel>
         <View accessibilityRole="radiogroup" className="flex-row gap-2">
           {APPEARANCE_MODES.map((mode) => (
             <ModeCard
@@ -338,13 +531,34 @@ export function ThemeAppearanceSection() {
               onPress={() => setThemeMode(mode.id)}
               selected={mode.id === themeMode}
               themeIds={themeIds}
+              uiStyleTokens={uiStyleTokens}
+            />
+          ))}
+        </View>
+      </View>
+
+      <View className="gap-2">
+        <SectionLabel preferMonospace={uiStyleTokens.preferMonospace}>
+          {gt("Interface style")}
+        </SectionLabel>
+        <View accessibilityRole="radiogroup" className="flex-row flex-wrap gap-3">
+          {UI_STYLE_OPTIONS.map((option) => (
+            <UiStyleCard
+              description={m(option.description)}
+              disabled={!isReady}
+              key={option.id}
+              label={m(option.label)}
+              onPress={() => setUiStyle(option.id)}
+              selected={option.id === uiStyle}
+              styleId={option.id}
+              uiStyleTokens={uiStyleTokens}
             />
           ))}
         </View>
       </View>
 
       <View className="gap-3">
-        <SectionLabel>{gt("Themes")}</SectionLabel>
+        <SectionLabel preferMonospace={uiStyleTokens.preferMonospace}>{gt("Themes")}</SectionLabel>
         <View className="flex-row flex-wrap gap-3">
           {MOBILE_THEME_OPTIONS.filter(
             (theme) => theme.id !== "material-you" || systemColorsAvailable,
@@ -358,6 +572,7 @@ export function ThemeAppearanceSection() {
               onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
               onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
               themeId={theme.id}
+              uiStyleTokens={uiStyleTokens}
             />
           ))}
         </View>

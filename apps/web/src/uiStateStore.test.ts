@@ -13,6 +13,9 @@ import {
   reorderProjects,
   resolveProjectExpanded,
   setProjectExpanded,
+  setSuperProjectCollapsed,
+  setSuperProjectsCollapsed,
+  toggleSuperProjectCollapsed,
   type UiState,
   unmarkSuperProjectKept,
 } from "./uiStateStore";
@@ -24,6 +27,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     sidebarProjectScopeKeys: [],
     threadLastVisitedAtById: {},
     keptSuperProjectThreadKeys: [],
+    collapsedSuperProjectThreadKeys: [],
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
     ...overrides,
@@ -142,6 +146,7 @@ describe("parsePersistedState", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
       keptSuperProjectThreadKeys: ["environment:thread-1"],
+      collapsedSuperProjectThreadKeys: [],
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       pullRequestMergeMethod: "merge",
@@ -229,6 +234,7 @@ describe("uiStateStore persistence", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
       keptSuperProjectThreadKeys: [],
+      collapsedSuperProjectThreadKeys: [],
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       sidebarProjectScopeKey: null,
@@ -249,6 +255,32 @@ describe("uiStateStore persistence", () => {
 
     expect(persisted.keptSuperProjectThreadKeys).toEqual(keys);
     expect(parsePersistedState(persisted).keptSuperProjectThreadKeys).toEqual(keys);
+  });
+
+  it("toggles, batches, cleans up, and persists collapsedSuperProjectThreadKeys", () => {
+    const first = "env-local:thread-1";
+    const second = "env-remote:thread-2";
+    const initial = makeUiState({ keptSuperProjectThreadKeys: [first] });
+
+    const collapsed = toggleSuperProjectCollapsed(initial, first);
+    expect(collapsed.collapsedSuperProjectThreadKeys).toEqual([first]);
+    expect(setSuperProjectCollapsed(collapsed, first, true)).toBe(collapsed);
+
+    const bothCollapsed = setSuperProjectsCollapsed(collapsed, [first, second], true);
+    expect(bothCollapsed.collapsedSuperProjectThreadKeys).toEqual([first, second]);
+
+    persistState(bothCollapsed);
+    const persisted = JSON.parse(
+      localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
+    ) as PersistedUiState;
+    expect(persisted.collapsedSuperProjectThreadKeys).toEqual([first, second]);
+    expect(parsePersistedState(persisted).collapsedSuperProjectThreadKeys).toEqual([first, second]);
+
+    const afterUnmark = unmarkSuperProjectKept(bothCollapsed, first);
+    expect(afterUnmark.collapsedSuperProjectThreadKeys).toEqual([second]);
+
+    const expanded = setSuperProjectsCollapsed(afterUnmark, [second], false);
+    expect(expanded.collapsedSuperProjectThreadKeys).toEqual([]);
   });
 
   it("restores the sidebar project scope across reloads", () => {

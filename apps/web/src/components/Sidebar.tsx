@@ -2537,6 +2537,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     },
                   ]
                 : []),
+              {
+                id: "hide-super-project-projects" as const,
+                label: gt("Hide projects"),
+                icon: "folder-tree",
+                ...(!canOperate ? { separatorBefore: true } : {}),
+              },
               ...(input.canRemove
                 ? [
                     {
@@ -2579,6 +2585,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "manage-projects":
             openManageProjectsDialog(input.threadRef);
+            return;
+          case "hide-super-project-projects":
+            useUiStateStore
+              .getState()
+              .setSuperProjectCollapsed(scopedThreadKey(input.threadRef), true);
             return;
           case "remove-from-super-project":
             attemptDetachManagedProject(input.threadRef, input.projectId);
@@ -3810,6 +3821,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
+        const isSuperProject = isSuperProjectThread(
+          thread,
+          new Set(useUiStateStore.getState().keptSuperProjectThreadKeys),
+        );
+        const superProjectProjectsCollapsed = isSuperProject
+          ? useUiStateStore.getState().collapsedSuperProjectThreadKeys.includes(threadKey)
+          : undefined;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
@@ -3842,6 +3860,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               moveToProjectTargets: getMoveToProjectTargets(threadRef, projects),
               canManageProjects: canManageThreadProjects(threadRef, projects),
+              ...(superProjectProjectsCollapsed !== undefined
+                ? { superProjectProjectsCollapsed }
+                : {}),
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -4024,6 +4045,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);
+            return;
+          case "toggle-super-project-projects":
+            useUiStateStore.getState().toggleSuperProjectCollapsed(threadKey);
             return;
           case "manage-projects":
             openManageProjectsDialog(threadRef);

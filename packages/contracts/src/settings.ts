@@ -186,6 +186,11 @@ export const ChatWallpaperOpacity = Schema.Int.check(
 export type ChatWallpaperOpacity = typeof ChatWallpaperOpacity.Type;
 const DEFAULT_CHAT_WALLPAPER_OPACITY: ChatWallpaperOpacity = 35;
 
+export const UI_STYLES = ["default", "cli", "square", "minimalist"] as const;
+export const UiStyle = Schema.Literals(UI_STYLES);
+export type UiStyle = typeof UiStyle.Type;
+export const DEFAULT_UI_STYLE: UiStyle = "default";
+
 export const MIN_APPEARANCE_CONTRAST = 50;
 export const MAX_APPEARANCE_CONTRAST = 200;
 export const AppearanceContrast = Schema.Int.check(
@@ -470,6 +475,7 @@ export const ClientSettingsSchema = Schema.Struct({
   appearanceContrast: AppearanceContrast.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_APPEARANCE_CONTRAST)),
   ),
+  uiStyle: UiStyle.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_UI_STYLE))),
   // Zero avoids per-frame layout work from width/height transitions.
   panelAnimationDurationMs: PanelAnimationDurationMs.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PANEL_ANIMATION_DURATION_MS)),
@@ -2174,6 +2180,7 @@ export const ClientSettingsPatch = Schema.Struct({
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
   loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),
   appearanceContrast: Schema.optionalKey(AppearanceContrast),
+  uiStyle: Schema.optionalKey(UiStyle),
   panelAnimationDurationMs: Schema.optionalKey(PanelAnimationDurationMs),
   browserDefaultViewport: Schema.optionalKey(PreviewViewportSetting),
   browserDefaultZoomFactor: Schema.optionalKey(PreviewZoomFactor),

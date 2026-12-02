@@ -1550,6 +1550,81 @@ function ThreadRenameInput(props: {
   );
 }
 
+function SidebarSuperProjectToggle(props: {
+  readonly compact: boolean;
+  readonly collapsed: boolean;
+  readonly count: number;
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          data-testid="sidebar-super-project-toggle"
+          aria-expanded={!props.collapsed}
+          aria-label={
+            props.collapsed
+              ? gt("Show projects in Super Project")
+              : gt("Hide projects in Super Project")
+          }
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onToggle();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.stopPropagation();
+            }
+          }}
+          className={
+            props.compact
+              ? "-mx-1 inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm px-1 py-0.5 text-primary/80 outline-none transition-colors hover:bg-foreground/[0.06] hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              : "-mx-0.5 inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm px-0.5 py-0.5 text-xs font-medium text-secondary-label outline-none transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          }
+        />
+      }
+      label={props.collapsed ? <T>Show projects</T> : <T>Hide projects</T>}
+    >
+      <ChevronRightIcon
+        aria-hidden
+        className={cn(
+          "size-3 shrink-0 text-muted-foreground/80 transition-transform",
+          !props.collapsed && "rotate-90",
+        )}
+      />
+      {props.compact ? (
+        <span
+          data-testid="sidebar-super-project-badge"
+          className="inline-flex shrink-0 items-center gap-1"
+        >
+          <LayersIcon aria-hidden className="size-3.5" />
+          {props.collapsed ? (
+            <span className="text-2xs font-medium tabular-nums text-muted-foreground">
+              {props.count}
+            </span>
+          ) : null}
+        </span>
+      ) : (
+        <span
+          data-testid="sidebar-super-project-badge"
+          className="inline-flex min-w-0 items-center gap-1"
+        >
+          <LayersIcon aria-hidden className="size-3 shrink-0 text-primary/80" />
+          <span className="truncate">
+            {gt(
+              "{count, plural, one {Super Project · {count} project} other {Super Project · {count} projects}}",
+              { count: props.count },
+            )}
+          </span>
+        </span>
+      )}
+    </SharedTooltipTrigger>
+  );
+}
+
 const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1587,6 +1662,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
+  const isSuperProjectsCollapsed = useUiStateStore((store) =>
+    store.collapsedSuperProjectThreadKeys.includes(threadKey),
+  );
+  const toggleSuperProjectCollapsed = useUiStateStore((store) => store.toggleSuperProjectCollapsed);
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
     thread.environmentId,
@@ -2348,14 +2427,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {inFolder ? null : isSuperProject ? (
-              <span
-                data-testid="sidebar-super-project-badge"
-                className="flex shrink-0 items-center text-primary/80"
-              >
-                <LayersIcon aria-hidden className="size-3.5" />
-              </span>
-            ) : canDragProjectChip && props.project ? (
+            {isSuperProject ? (
+              <SidebarSuperProjectToggle
+                compact
+                collapsed={isSuperProjectsCollapsed}
+                count={superProjectCount}
+                onToggle={() => toggleSuperProjectCollapsed(threadKey)}
+              />
+            ) : inFolder ? null : canDragProjectChip && props.project ? (
               <SharedTooltipTrigger
                 render={
                   <span
@@ -2549,7 +2628,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
-        {isSuperProject ? (
+        {isSuperProject && !isSuperProjectsCollapsed ? (
           <SidebarManagedProjectsList
             threadRef={threadRef}
             threadKey={threadKey}
@@ -2585,8 +2664,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
         "group/super-drop list-none py-0.5 [content-visibility:auto]",
-        !isSuperProject && "[contain-intrinsic-size:auto_78px]",
-        !isSuperProject && metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
+        (!isSuperProject || isSuperProjectsCollapsed) && "[contain-intrinsic-size:auto_78px]",
+        (!isSuperProject || isSuperProjectsCollapsed) &&
+          metaLineEmpty &&
+          "[contain-intrinsic-size:auto_60px]",
         sortable?.isDragging && "relative z-20",
       )}
     >
@@ -2626,20 +2707,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             {ephemeralIndicator}
             {isSuperProject ? (
               <>
-                <span
-                  data-testid="sidebar-super-project-badge"
-                  className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs font-medium text-secondary-label"
-                >
-                  <LayersIcon aria-hidden className="size-3.5 shrink-0 text-primary/80" />
-                  <span className="truncate">
-                    {gt(
-                      "{count, plural, one {Super Project · {count} project} other {Super Project · {count} projects}}",
-                      { count: superProjectCount },
-                    )}
-                  </span>
-                </span>
+                <SidebarSuperProjectToggle
+                  compact={false}
+                  collapsed={isSuperProjectsCollapsed}
+                  count={superProjectCount}
+                  onToggle={() => toggleSuperProjectCollapsed(threadKey)}
+                />
                 {pinIndicator}
-                <span className="flex-1" />
               </>
             ) : canDragProjectChip && props.project ? (
               <>
@@ -2860,7 +2934,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
-      {isSuperProject ? (
+      {isSuperProject && !isSuperProjectsCollapsed ? (
         <SidebarManagedProjectsList
           threadRef={threadRef}
           threadKey={threadKey}

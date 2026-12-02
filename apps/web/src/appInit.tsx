@@ -9,7 +9,11 @@ import { createBrowserHistory, createHashHistory } from "@tanstack/react-router"
 import * as Schema from "effect/Schema";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
-import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
+import {
+  applyAppearanceFontVariables,
+  TYPOGRAPHY_ADVANCED_STORAGE_KEY,
+  UI_STYLE_STORAGE_KEY,
+} from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
@@ -96,12 +100,30 @@ function startClientAppearance(): void {
     if (previous?.appearanceContrast !== settings.appearanceContrast) {
       applyAppearanceContrast(root, settings.appearanceContrast);
     }
-    if (previous?.glassOpacity !== settings.glassOpacity) {
-      root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
-      if (settings.glassOpacity === 100) {
+    if (previous?.uiStyle !== settings.uiStyle) {
+      root.dataset.uiStyle = settings.uiStyle;
+      try {
+        if (settings.uiStyle === "default") {
+          window.localStorage.removeItem(UI_STYLE_STORAGE_KEY);
+        } else {
+          window.localStorage.setItem(UI_STYLE_STORAGE_KEY, settings.uiStyle);
+        }
+      } catch {}
+    }
+    if (
+      previous?.uiStyle !== settings.uiStyle ||
+      previous?.glassOpacity !== settings.glassOpacity
+    ) {
+      if (settings.uiStyle !== "default") {
+        root.style.setProperty("--glass-opacity", "100%");
         root.style.setProperty("--glass-blur", "0px");
       } else {
-        root.style.removeProperty("--glass-blur");
+        root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
+        if (settings.glassOpacity === 100) {
+          root.style.setProperty("--glass-blur", "0px");
+        } else {
+          root.style.removeProperty("--glass-blur");
+        }
       }
     }
     if (
@@ -112,6 +134,7 @@ function startClientAppearance(): void {
       previous.fontSizePrompt !== settings.fontSizePrompt ||
       previous.fontSizeCode !== settings.fontSizeCode ||
       previous.fontSmoothing !== settings.fontSmoothing ||
+      previous.uiStyle !== settings.uiStyle ||
       previousSeparateFonts !== separateFonts
     ) {
       applyAppearanceFontVariables(root, {
@@ -123,6 +146,7 @@ function startClientAppearance(): void {
         sizeCode: settings.fontSizeCode,
         smoothing: settings.fontSmoothing,
         separate: separateFonts,
+        preferMonoInterface: settings.uiStyle === "cli",
       });
     }
   };

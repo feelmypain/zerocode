@@ -292,12 +292,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(zerocode
   --color-sidebar-row-active: var(--sidebar-row-active);
   --color-sidebar-row-selected: var(--sidebar-row-selected);
   --color-sidebar-border: var(--contrast-sidebar-border);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --radius-2xl: calc(var(--radius) + 8px);
-  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-sm: calc((var(--radius) - 4px) * var(--ui-radius-scale, 1));
+  --radius-md: calc((var(--radius) - 2px) * var(--ui-radius-scale, 1));
+  --radius-lg: calc(var(--radius) * var(--ui-radius-scale, 1));
+  --radius-xl: calc((var(--radius) + 4px) * var(--ui-radius-scale, 1));
+  --radius-2xl: calc((var(--radius) + 8px) * var(--ui-radius-scale, 1));
+  --radius-3xl: calc((var(--radius) + 12px) * var(--ui-radius-scale, 1));
   @keyframes skeleton {
     /* The single loading-bar breath used by every skeleton: one opacity pulse
        per container, stepped so however many bars sit under it, the compositor
@@ -1165,6 +1165,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(zerocode
 :root {
   color-scheme: light;
   --radius: 0.5rem;
+  --ui-radius-scale: 1;
   --background: var(--color-zinc-25);
   --app-chrome-background: var(--background);
   --toolbar-background: var(--app-chrome-background);
@@ -2737,4 +2738,633 @@ code {
 /* When ASCII wallpaper overlay is active, suppress raw theme background-image behind the canvas. */
 [data-workspace-area="conversation"]:has([data-chat-wallpaper-ascii-canvas="true"]) {
   background-image: none !important;
+}
+
+/* Shared flat, non-glass foundation for non-default UI styles. */
+:is(
+  html[data-ui-style="cli"],
+  html[data-ui-style="square"],
+  html[data-ui-style="minimalist"]
+):root {
+  --surface-grain: none;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"], html[data-ui-style="minimalist"])
+  [data-slot="sidebar-inner"] {
+  box-shadow: none;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"], html[data-ui-style="minimalist"])
+  [data-slot="composer-shell"] {
+  --chat-composer-highlight: transparent;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"], html[data-ui-style="minimalist"])
+  :is(
+    [data-slot="composer-host"],
+    [data-slot="composer-host"]::after,
+    [data-chat-composer-main-surface],
+    [data-chat-composer-main-surface]::after,
+    [data-chat-composer-form] button[type="submit"],
+    [data-slot="settings-group"],
+    [data-slot="card"],
+    [data-slot="button"]:not(:focus-visible),
+    [data-slot="button"]::before,
+    [data-slot="input-control"]:not(:has(:focus-visible)),
+    [data-slot="input-control"]::before,
+    [data-slot="textarea-control"]:not(:has(:focus-visible)),
+    [data-slot="textarea-control"]::before,
+    [data-slot="select-trigger"]:not(:focus-visible),
+    [data-slot="select-trigger"]::before,
+    [data-slot="popover-popup"]::before,
+    [data-slot="tooltip-popup"]::before
+  ) {
+  box-shadow: none;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"], html[data-ui-style="minimalist"])
+  :is(
+    [data-slot="button"]:focus-visible,
+    [data-slot="input-control"]:has(:focus-visible),
+    [data-slot="textarea-control"]:has(:focus-visible),
+    [data-slot="select-trigger"]:focus-visible
+  ) {
+  --tw-shadow: 0 0 #0000;
+  --tw-inset-shadow: 0 0 #0000;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"], html[data-ui-style="minimalist"])
+  :is(
+    [data-thread-details-card],
+    [data-slot="dialog-popup"].dialog-glass,
+    [data-slot="alert-dialog-popup"],
+    [data-slot="command-dialog-popup"],
+    [data-slot="popover-popup"].dropdown-glass,
+    [data-slot="menu-popup"],
+    [data-slot="select-popup"] > .dropdown-glass,
+    [data-slot="tooltip-popup"]
+  ) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"], html[data-ui-style="minimalist"])
+  :is(
+    [data-slot="dialog-popup"].dialog-glass,
+    [data-slot="alert-dialog-popup"],
+    [data-slot="command-dialog-popup"],
+    [data-slot="popover-popup"].dropdown-glass,
+    [data-slot="menu-popup"],
+    [data-slot="select-popup"] > .dropdown-glass,
+    [data-slot="tooltip-popup"]
+  ) {
+  background: var(--popover);
+}
+
+/* Shared 0px geometry and 1px framing for sharp-cornered UI styles (preserves circular color swatches). */
+:is(html[data-ui-style="cli"], html[data-ui-style="square"]):root {
+  --radius: 0px;
+  --control-radius: 0px;
+  --ui-radius-scale: 0;
+  --sidebar-border: var(--border);
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"])
+  :is(
+    [data-slot="button"],
+    [data-slot="button"]::before,
+    [data-slot="input"],
+    [data-slot="input-control"],
+    [data-slot="input-control"]::before,
+    [data-slot="textarea"],
+    [data-slot="textarea-control"],
+    [data-slot="textarea-control"]::before,
+    [data-slot="select-trigger"],
+    [data-slot="select-trigger"]::before,
+    [data-slot="select-popup"],
+    [data-slot="select-popup"] > .dropdown-glass,
+    [data-slot="select-item"],
+    [data-slot="switch"],
+    [data-slot="switch"] > *,
+    [data-slot="switch"]:active > *,
+    [data-slot="badge"],
+    [data-slot="toggle"],
+    [data-slot="toggle-group"],
+    [data-slot="card"],
+    [data-slot="dialog-popup"],
+    [data-slot="alert-dialog-popup"],
+    [data-slot="command-dialog-popup"],
+    [data-slot="dialog-footer"],
+    [data-slot="popover-popup"],
+    [data-slot="popover-popup"]::before,
+    [data-slot="menu-popup"],
+    [data-slot="menu-item"],
+    [data-slot="menu-radio-item"],
+    [data-slot="menu-checkbox-item"],
+    [data-slot="menu-sub-trigger"],
+    [data-slot="tooltip-popup"],
+    [data-slot="tooltip-popup"]::before,
+    [data-slot="project-monogram"] > svg,
+    [data-thread-item],
+    [data-sidebar-row],
+    [data-slot="sidebar-inner"],
+    [data-slot="sidebar-menu-button"],
+    [data-slot="sidebar-menu-sub-button"],
+    [data-user-message-bubble],
+    [data-slot="composer-shell"]::before,
+    [data-slot="composer-host"],
+    [data-slot="composer-host"]::before,
+    [data-slot="composer-host"]::after,
+    [data-chat-composer-form] button,
+    [data-chat-composer-main-surface],
+    [data-chat-composer-main-surface]::after,
+    [data-chat-header] button,
+    [data-slot="sidebar-inner"] button,
+    [data-thread-details-card],
+    [data-thread-details-card] button,
+    [data-thread-details-card] [role="combobox"],
+    [data-thread-terminal-drawer],
+    [data-slot="settings-group"],
+    [data-slot="settings-row"],
+    .chat-markdown-codeblock,
+    .chat-markdown pre,
+    .chat-markdown :not(pre) > code,
+    .composer-tiptap :not(pre) > code,
+    [data-slot="scroll-area-thumb"]
+  ) {
+  border-radius: 0;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"])
+  :where(:not(iframe))::-webkit-scrollbar-thumb {
+  border-radius: 0;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"])
+  .settings-slider::-webkit-slider-runnable-track,
+:is(html[data-ui-style="cli"], html[data-ui-style="square"])
+  .settings-slider::-webkit-slider-thumb {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"]) .settings-slider::-moz-range-track,
+:is(html[data-ui-style="cli"], html[data-ui-style="square"]) .settings-slider::-moz-range-progress,
+:is(html[data-ui-style="cli"], html[data-ui-style="square"]) .settings-slider::-moz-range-thumb {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"]) [data-chat-header] {
+  border-bottom: 1px solid var(--contrast-border);
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"]) [data-slot="composer-shell"] {
+  --chat-composer-outline: var(--contrast-border);
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"]) .chat-markdown-codeblock,
+:is(html[data-ui-style="cli"], html[data-ui-style="square"])
+  :is(.chat-markdown, .composer-tiptap)
+  .chat-markdown-codeblock {
+  border: 1px solid var(--contrast-border);
+  box-shadow: none;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"]) [data-thread-details-card] {
+  border: 1px solid var(--contrast-border);
+  background: var(--card);
+  box-shadow: none;
+}
+
+:is(html[data-ui-style="cli"], html[data-ui-style="square"])
+  :is([data-thread-terminal-drawer], [data-slot="settings-group"], [data-slot="card"]) {
+  border-color: var(--contrast-border);
+}
+
+/* UI Style: CLI — monospace terminal workspace with sharp 1px box frames. */
+html[data-ui-style="cli"]:root {
+  --font-sans: var(--font-mono);
+  --font-composer: var(--font-mono);
+  --border: color-mix(in srgb, var(--foreground) 20%, var(--background));
+  --input: color-mix(in srgb, var(--foreground) 26%, var(--background));
+  --sidebar: color-mix(in srgb, var(--background) 96%, var(--foreground));
+  --sidebar-border: var(--border);
+  --sidebar-stage-fade: var(--sidebar);
+  font-variant-numeric: tabular-nums;
+
+  @variant dark {
+    --border: color-mix(in srgb, var(--foreground) 18%, var(--background));
+    --input: color-mix(in srgb, var(--foreground) 24%, var(--background));
+    --sidebar: color-mix(in srgb, var(--background) 97%, var(--foreground));
+    --sidebar-border: var(--border);
+    --sidebar-stage-fade: var(--sidebar);
+  }
+}
+
+html[data-ui-style="cli"] [data-app-sidebar] {
+  --sidebar: color-mix(in srgb, var(--background) 96%, var(--foreground));
+  --border: color-mix(in srgb, var(--foreground) 20%, var(--background));
+  --sidebar-border: var(--border);
+  --sidebar-stage-fade: var(--sidebar);
+  border-color: var(--contrast-sidebar-border);
+
+  @variant dark {
+    --sidebar: color-mix(in srgb, var(--background) 97%, var(--foreground));
+    --border: color-mix(in srgb, var(--foreground) 18%, var(--background));
+    --sidebar-border: var(--border);
+    --sidebar-stage-fade: var(--sidebar);
+    border-color: var(--contrast-sidebar-border);
+  }
+}
+
+html[data-ui-style="cli"]
+  :is(
+    [data-slot="sidebar-inner"],
+    [data-chat-header],
+    [data-slot="button"],
+    [data-slot="select-trigger"],
+    [data-slot="menu-popup"],
+    [data-thread-details-card],
+    [data-slot="settings-row"]
+  ) {
+  letter-spacing: -0.01em;
+}
+
+html[data-ui-style="cli"]
+  :is(
+    [data-thread-item] [data-active="true"],
+    [data-thread-item][data-active="true"],
+    [data-sidebar-row][data-active="true"],
+    [data-sidebar-row][aria-current="page"],
+    [data-slot="sidebar-menu-button"][data-active="true"],
+    [data-slot="sidebar-menu-sub-button"][data-active="true"]
+  ) {
+  background-color: color-mix(in srgb, var(--primary) 12%, var(--sidebar));
+  color: var(--contrast-sidebar-foreground);
+
+  @variant dark {
+    background-color: color-mix(in srgb, var(--primary) 18%, var(--sidebar));
+  }
+}
+
+html[data-ui-style="cli"]
+  :is(
+    [data-thread-item] [data-active="true"],
+    [data-thread-item][data-active="true"],
+    [data-sidebar-row][data-active="true"],
+    [data-sidebar-row][aria-current="page"],
+    [data-slot="sidebar-menu-button"][data-active="true"],
+    [data-slot="sidebar-menu-sub-button"][data-active="true"]
+  ):not(:focus-visible) {
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+
+html[data-ui-style="cli"] [data-message-role="user"] > div {
+  align-items: flex-start;
+}
+
+html[data-ui-style="cli"] [data-user-message-bubble] {
+  max-width: 100%;
+  width: 100%;
+  border: 1px solid var(--contrast-border);
+  border-inline-start: 2px solid var(--primary);
+  background: color-mix(in srgb, var(--primary) 6%, var(--card));
+  box-shadow: none;
+
+  @variant dark {
+    background: color-mix(in srgb, var(--primary) 9%, var(--background));
+  }
+}
+
+html[data-ui-style="cli"] [data-user-message-bubble] [data-user-message-body="true"] {
+  position: relative;
+  padding-inline-start: 1.25rem;
+}
+
+html[data-ui-style="cli"] [data-user-message-bubble] [data-user-message-body="true"]::before {
+  content: "$";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  line-height: 1.625;
+  color: var(--primary);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  pointer-events: none;
+  user-select: none;
+}
+
+html[data-ui-style="cli"] [data-slot="composer-shell"] {
+  --chat-composer-glass-surface: var(--card);
+
+  @variant dark {
+    --chat-composer-glass-surface: var(--background);
+  }
+}
+
+html[data-ui-style="cli"] [data-slot="composer-shell"]:focus-within {
+  --chat-composer-outline: var(--primary);
+}
+
+/* Pad the grid wrapper so both .composer-tiptap and its sibling placeholder align past the prompt cue. */
+html[data-ui-style="cli"]
+  [data-chat-composer-main-surface]
+  div:has(> :first-child > .composer-tiptap) {
+  position: relative;
+  padding-inline-start: 1.15rem;
+}
+
+html[data-ui-style="cli"]
+  [data-chat-composer-main-surface]
+  div:has(> :first-child > .composer-tiptap)::before {
+  content: ">";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  line-height: 1.625;
+  color: var(--primary);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  pointer-events: none;
+  user-select: none;
+}
+
+html[data-ui-style="cli"] [data-thread-details-card] {
+  @variant dark {
+    background: var(--background);
+  }
+}
+
+html[data-ui-style="cli"]
+  :is(
+    [data-slot="dialog-popup"].dialog-glass,
+    [data-slot="alert-dialog-popup"],
+    [data-slot="command-dialog-popup"],
+    [data-slot="popover-popup"].dropdown-glass,
+    [data-slot="menu-popup"],
+    [data-slot="select-popup"] > .dropdown-glass
+  ) {
+  border: 1px solid var(--contrast-border);
+  box-shadow: 4px 4px 0 color-mix(in srgb, var(--foreground) 12%, transparent);
+
+  @variant dark {
+    box-shadow: 4px 4px 0 color-mix(in srgb, var(--foreground) 14%, transparent);
+  }
+}
+
+html[data-ui-style="cli"] [data-slot="tooltip-popup"] {
+  border: 1px solid var(--contrast-border);
+  box-shadow: 2px 2px 0 color-mix(in srgb, var(--foreground) 12%, transparent);
+
+  @variant dark {
+    box-shadow: 2px 2px 0 color-mix(in srgb, var(--foreground) 14%, transparent);
+  }
+}
+
+/* UI Style: Square — sharp architectural geometry with proportional typography. */
+html[data-ui-style="square"]:root {
+  --border: color-mix(in srgb, var(--foreground) 15%, var(--background));
+  --input: color-mix(in srgb, var(--foreground) 22%, var(--background));
+  --sidebar-border: var(--border);
+
+  @variant dark {
+    --border: color-mix(in srgb, var(--foreground) 18%, var(--background));
+    --input: color-mix(in srgb, var(--foreground) 24%, var(--background));
+    --sidebar-border: var(--border);
+  }
+}
+
+html[data-ui-style="square"] [data-app-sidebar] {
+  --border: color-mix(in srgb, var(--foreground) 15%, var(--background));
+  --sidebar-border: var(--border);
+  border-color: var(--contrast-sidebar-border);
+
+  @variant dark {
+    --border: color-mix(in srgb, var(--foreground) 18%, var(--background));
+    --sidebar-border: var(--border);
+    border-color: var(--contrast-sidebar-border);
+  }
+}
+
+html[data-ui-style="square"]
+  :is(
+    [data-thread-item] [data-active="true"],
+    [data-thread-item][data-active="true"],
+    [data-sidebar-row][data-active="true"],
+    [data-sidebar-row][aria-current="page"],
+    [data-slot="sidebar-menu-button"][data-active="true"],
+    [data-slot="sidebar-menu-sub-button"][data-active="true"]
+  ):not(:focus-visible) {
+  border: 1px solid var(--contrast-border);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+html[data-ui-style="square"] [data-user-message-bubble] {
+  border: 1px solid var(--contrast-border);
+  box-shadow: none;
+}
+
+html[data-ui-style="square"] [data-slot="composer-shell"]:focus-within {
+  --chat-composer-outline: color-mix(in srgb, var(--primary) 65%, var(--contrast-border));
+}
+
+html[data-ui-style="square"]
+  :is([data-slot="composer-host"]::after, [data-chat-composer-main-surface]::after) {
+  transition: border-color 140ms ease;
+}
+
+html[data-ui-style="square"]
+  :is(
+    [data-slot="dialog-popup"].dialog-glass,
+    [data-slot="alert-dialog-popup"],
+    [data-slot="command-dialog-popup"],
+    [data-slot="popover-popup"].dropdown-glass,
+    [data-slot="menu-popup"],
+    [data-slot="select-popup"] > .dropdown-glass,
+    [data-slot="tooltip-popup"]
+  ) {
+  border: 1px solid var(--contrast-border);
+  box-shadow: 0 6px 18px -6px rgb(0 0 0 / 0.16);
+
+  @variant dark {
+    border-color: color-mix(in srgb, var(--contrast-foreground) 16%, var(--popover));
+    box-shadow: none;
+  }
+}
+
+/* UI Style: Minimalist — unified quiet canvas with whisper-faint framing. */
+html[data-ui-style="minimalist"]:root {
+  --sidebar: var(--background);
+  --sidebar-border: transparent;
+  --sidebar-stage-fade: var(--background);
+  --sidebar-row-hover: color-mix(in srgb, var(--foreground) 2.5%, transparent);
+  --sidebar-row-active: color-mix(in srgb, var(--foreground) 4%, transparent);
+  --sidebar-row-selected: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  --radius: 0.375rem;
+  --control-radius: 0.375rem;
+
+  @variant dark {
+    --sidebar-row-hover: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+    --sidebar-row-active: color-mix(in srgb, var(--foreground) 5.5%, transparent);
+    --sidebar-row-selected: color-mix(in srgb, var(--foreground) 4.5%, transparent);
+  }
+}
+
+html[data-ui-style="minimalist"]:not([data-chat-width]),
+html[data-ui-style="minimalist"][data-chat-width="comfortable"] {
+  --chat-content-max-width: 44rem;
+}
+
+html[data-ui-style="minimalist"] [data-app-sidebar] {
+  --sidebar: var(--background);
+  --sidebar-border: transparent;
+  --sidebar-stage-fade: var(--background);
+  --sidebar-row-hover: color-mix(in srgb, var(--foreground) 2.5%, transparent);
+  --sidebar-row-active: color-mix(in srgb, var(--foreground) 4%, transparent);
+  --sidebar-row-selected: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  border-color: transparent !important;
+
+  @variant dark {
+    --sidebar-row-hover: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+    --sidebar-row-active: color-mix(in srgb, var(--foreground) 5.5%, transparent);
+    --sidebar-row-selected: color-mix(in srgb, var(--foreground) 4.5%, transparent);
+    border-color: transparent !important;
+  }
+}
+
+html[data-ui-style="minimalist"] [data-slot="sidebar-inner"] {
+  background: var(--background);
+  opacity: 0.78;
+  transition: opacity 160ms ease;
+}
+
+html[data-ui-style="minimalist"] [data-slot="sidebar-inner"]:hover,
+html[data-ui-style="minimalist"] [data-slot="sidebar-inner"]:focus-within {
+  opacity: 1;
+}
+
+html[data-ui-style="minimalist"] [data-chat-header] {
+  border-bottom-color: transparent;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+html[data-ui-style="minimalist"]
+  :is(
+    [data-thread-item],
+    [data-sidebar-row],
+    [data-slot="sidebar-menu-button"],
+    [data-slot="sidebar-menu-sub-button"]
+  ):not(:focus-visible) {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-ui-style="minimalist"]
+  :is(
+    [data-thread-item] [data-active="true"],
+    [data-thread-item][data-active="true"],
+    [data-sidebar-row][data-active="true"],
+    [data-sidebar-row][aria-current="page"],
+    [data-slot="sidebar-menu-button"][data-active="true"],
+    [data-slot="sidebar-menu-sub-button"][data-active="true"]
+  ) {
+  background-color: color-mix(in srgb, var(--foreground) 4%, transparent);
+  color: var(--contrast-foreground);
+
+  @variant dark {
+    background-color: color-mix(in srgb, var(--foreground) 5.5%, transparent);
+  }
+}
+
+html[data-ui-style="minimalist"] [data-user-message-bubble] {
+  border: none;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--foreground) 3.5%, var(--background));
+  box-shadow: none;
+
+  @variant dark {
+    background: color-mix(in srgb, var(--foreground) 5%, var(--background));
+  }
+}
+
+html[data-ui-style="minimalist"]
+  [data-user-message-bubble]:not(:has(> button)):has(.user-message-markdown) {
+  padding: 0.75rem 1rem;
+}
+
+html[data-ui-style="minimalist"] [data-slot="composer-shell"] {
+  --chat-composer-glass-surface: var(--background);
+  --chat-composer-outline: color-mix(in srgb, var(--foreground) 10%, transparent);
+
+  @variant dark {
+    --chat-composer-outline: color-mix(in srgb, var(--foreground) 12%, transparent);
+  }
+}
+
+html[data-ui-style="minimalist"] [data-slot="composer-shell"]:focus-within {
+  --chat-composer-outline: color-mix(in srgb, var(--foreground) 22%, transparent);
+}
+
+html[data-ui-style="minimalist"] [data-chat-composer-form] button[type="submit"] {
+  background-color: var(--foreground);
+  color: var(--background);
+}
+
+html[data-ui-style="minimalist"] [data-thread-details-card] {
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  opacity: 0.72;
+  transition: opacity 160ms ease;
+}
+
+html[data-ui-style="minimalist"] [data-thread-details-card]:hover,
+html[data-ui-style="minimalist"] [data-thread-details-card]:focus-within {
+  opacity: 1;
+}
+
+html[data-ui-style="minimalist"] [data-thread-details-card] [data-slot="separator"],
+html[data-ui-style="minimalist"] [data-thread-details-card] > div > * {
+  border-color: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+html[data-ui-style="minimalist"] [data-thread-terminal-drawer] {
+  border-color: color-mix(in srgb, var(--contrast-border) 35%, transparent);
+}
+
+html[data-ui-style="minimalist"] .chat-markdown-codeblock,
+html[data-ui-style="minimalist"] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--foreground) 3%, var(--background));
+  box-shadow: none;
+
+  @variant dark {
+    background: color-mix(in srgb, var(--foreground) 4.5%, var(--background));
+  }
+}
+
+html[data-ui-style="minimalist"] [data-slot="settings-group"],
+html[data-ui-style="minimalist"] [data-slot="card"] {
+  border-color: color-mix(in srgb, var(--contrast-border) 45%, transparent);
+  background: transparent;
+}
+
+html[data-ui-style="minimalist"]
+  :is(
+    [data-slot="dialog-popup"].dialog-glass,
+    [data-slot="alert-dialog-popup"],
+    [data-slot="command-dialog-popup"],
+    [data-slot="popover-popup"].dropdown-glass,
+    [data-slot="menu-popup"],
+    [data-slot="select-popup"] > .dropdown-glass,
+    [data-slot="tooltip-popup"]
+  ) {
+  border: 1px solid color-mix(in srgb, var(--contrast-border) 60%, transparent);
+  box-shadow: 0 8px 24px -12px rgb(0 0 0 / 0.14);
+
+  @variant dark {
+    box-shadow: 0 10px 28px -12px rgb(0 0 0 / 0.45);
+  }
 }

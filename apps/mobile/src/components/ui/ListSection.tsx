@@ -1,3 +1,4 @@
+import { cn } from "../../lib/cn";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
@@ -10,7 +11,14 @@ export function ListSection(props: {
   readonly trailing?: ReactNode;
   readonly children: ReactNode;
   readonly footer?: string;
+  readonly cardRadius?: number;
+  readonly cardBorderWidth?: number;
 }) {
+  const borderRadius =
+    props.cardRadius ??
+    (Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios);
+  const borderWidth = props.cardBorderWidth ?? 0;
+
   return (
     <View className="gap-2">
       {props.title ? (
@@ -31,10 +39,13 @@ export function ListSection(props: {
         </View>
       ) : null}
       <View
-        className="overflow-hidden border-continuous bg-grouped-card"
+        className={cn(
+          "overflow-hidden border-continuous bg-grouped-card",
+          borderWidth > 0 && "border border-border",
+        )}
         style={{
-          borderRadius:
-            Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
+          borderRadius,
+          borderWidth,
         }}
       >
         {props.children}

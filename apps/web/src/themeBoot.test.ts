@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import indexHtml from "../index.html?raw";
+import { UI_STYLE_STORAGE_KEY } from "./appearanceFonts";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
   ENVIRONMENT_THEMES_STORAGE_KEY,
@@ -33,6 +34,7 @@ type BootResult = {
   isDark: boolean;
   themeId: string | undefined;
   themeSelected: string | undefined;
+  uiStyle: string | undefined;
   backgroundColor: string;
   bootVariables: Record<string, string>;
   metaContent: string | null;
@@ -95,6 +97,7 @@ function runBootScript(options: {
     isDark: classes.has("dark"),
     themeId: documentElement.dataset.themeId,
     themeSelected: documentElement.dataset.themeSelected,
+    uiStyle: documentElement.dataset.uiStyle,
     backgroundColor: documentElement.style.backgroundColor,
     bootVariables,
     metaContent: meta.content,
@@ -401,8 +404,34 @@ describe("index.html boot script", () => {
     const light = runBootScript({ storageThrows: true, prefersDark: false });
     expect(light.isDark).toBe(false);
     expect(light.themeId).toBeUndefined();
+    expect(light.uiStyle).toBe("default");
 
     const dark = runBootScript({ storageThrows: true, prefersDark: true });
     expect(dark.isDark).toBe(true);
+    expect(dark.uiStyle).toBe("default");
+  });
+
+  it.each(["cli", "square", "minimalist"] as const)(
+    "stamps data-ui-style for stored %s before React mounts",
+    (uiStyle) => {
+      const boot = runBootScript({
+        storage: { [UI_STYLE_STORAGE_KEY]: uiStyle },
+        prefersDark: true,
+      });
+      expect(boot.uiStyle).toBe(uiStyle);
+    },
+  );
+
+  it("defaults data-ui-style to default for missing or unknown stored values", () => {
+    expect(runBootScript({ storage: {}, prefersDark: false }).uiStyle).toBe("default");
+    expect(
+      runBootScript({ storage: { [UI_STYLE_STORAGE_KEY]: "default" }, prefersDark: false }).uiStyle,
+    ).toBe("default");
+    expect(
+      runBootScript({ storage: { [UI_STYLE_STORAGE_KEY]: "retro" }, prefersDark: true }).uiStyle,
+    ).toBe("default");
+    expect(
+      runBootScript({ storage: { [UI_STYLE_STORAGE_KEY]: "" }, prefersDark: true }).uiStyle,
+    ).toBe("default");
   });
 });

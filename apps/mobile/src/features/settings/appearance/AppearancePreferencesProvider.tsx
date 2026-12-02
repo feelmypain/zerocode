@@ -10,6 +10,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Atom, AsyncResult } from "effect/reactivity";
 
+import { DEFAULT_UI_STYLE, type UiStyle } from "@zerocode/contracts/settings";
 import { ScopedTheme, ScopedVariables, Uniwind } from "uniwind";
 
 import {
@@ -17,6 +18,7 @@ import {
   resolveAppearancePreferences,
   type ResolvedAppearance,
 } from "../../../lib/appearancePreferences";
+import { resolveMobileUiStyleTokens, type MobileUiStyleTokens } from "../../../lib/designTokens";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -50,6 +52,9 @@ interface AppearancePreferencesContextValue {
   readonly themeId: MobileThemeId;
   readonly themeIds: MobileThemeIds;
   readonly themeMode: MobileThemeMode;
+  readonly uiStyle: UiStyle;
+  readonly uiStyleTokens: MobileUiStyleTokens;
+  readonly setUiStyle: (value: UiStyle) => void;
   readonly androidNavigationStyle: AndroidNavigationStyle;
   readonly setAndroidNavigationStyle: (value: AndroidNavigationStyle) => void;
   readonly themeAppearance: MobileThemeAppearance;
@@ -203,6 +208,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     process.env.EXPO_PUBLIC_ZEROCODE_FLOATING_TABS === "1",
   );
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
+  const uiStyle: UiStyle = storedPreferences?.uiStyle ?? DEFAULT_UI_STYLE;
+  const uiStyleTokens = resolveMobileUiStyleTokens(uiStyle);
   const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
   const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
   const themeIds = useMemo<MobileThemeIds>(
@@ -272,6 +279,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     updateThemePreferences({ themeMode: value });
   };
 
+  const setUiStyle = (value: UiStyle) => {
+    updateThemePreferences({ uiStyle: value });
+  };
+
   const setAndroidNavigationStyle = (value: AndroidNavigationStyle) =>
     updatePreferences({ androidNavigationStyle: value });
 
@@ -302,6 +313,9 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeId,
       themeIds,
       themeMode,
+      uiStyle,
+      uiStyleTokens,
+      setUiStyle,
       androidNavigationStyle,
       setAndroidNavigationStyle,
       themeAppearance,
@@ -326,6 +340,9 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeId,
       themeIds,
       themeMode,
+      uiStyle,
+      uiStyleTokens,
+      setUiStyle,
       androidNavigationStyle,
       setAndroidNavigationStyle,
       themeAppearance,
@@ -353,6 +370,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       </ScopedTheme>
     </AppearancePreferencesContext.Provider>
   );
+}
+
+export function useOptionalAppearancePreferences(): AppearancePreferencesContextValue | null {
+  return use(AppearancePreferencesContext);
 }
 
 export function useAppearancePreferences(): AppearancePreferencesContextValue {

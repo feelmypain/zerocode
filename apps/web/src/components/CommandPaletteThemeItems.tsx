@@ -1,10 +1,21 @@
+import { UI_STYLES, type ClientSettings } from "@zerocode/contracts/settings";
 import { BUILT_IN_THEMES } from "@zerocode/shared/themePalettes";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { MonitorIcon, MoonIcon, PaletteIcon, SunIcon } from "lucide-react";
+import {
+  LayoutTemplateIcon,
+  MinusIcon,
+  MonitorIcon,
+  MoonIcon,
+  PaletteIcon,
+  SquareIcon,
+  SunIcon,
+  TerminalIcon,
+} from "lucide-react";
 
 import { m } from "../i18n/messages";
 import { useCustomThemes } from "../hooks/useCustomThemes";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
+import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useTheme } from "../hooks/useTheme";
 import { getThemeDefinition } from "../themePalette";
 import {
@@ -19,7 +30,17 @@ import {
   getThemeCardDefinition,
   ThemePreviewCircle,
 } from "./settings/ThemePreviewCircles";
+import { UI_STYLE_LABELS } from "./settings/UiStyleSettings";
 import { stackedThreadToast, toastManager } from "./ui/toast";
+
+const UI_STYLE_ICONS = {
+  default: LayoutTemplateIcon,
+  cli: TerminalIcon,
+  square: SquareIcon,
+  minimalist: MinusIcon,
+} as const;
+
+const selectUiStyle = (settings: ClientSettings) => ({ uiStyle: settings.uiStyle });
 
 export const APPEARANCE_OPTIONS = [
   { mode: "system", label: msg("System"), icon: MonitorIcon },
@@ -65,6 +86,7 @@ export function useCommandPaletteThemeItems() {
     setTheme,
     setThemeHalf,
   } = useTheme();
+  const { uiStyle } = useClientSettings(selectUiStyle);
   const themeCards = useThemeCards();
   const gt = useGT();
   const messages = useMessages();
@@ -124,6 +146,51 @@ export function useCommandPaletteThemeItems() {
     ],
   };
 
+  const changeUiStyleItem: CommandPaletteSubmenuItem = {
+    kind: "submenu",
+    value: "action:change-ui-style",
+    searchTerms: [
+      "interface style",
+      "ui style",
+      "ui theme",
+      "cli",
+      "terminal",
+      "square",
+      "rectangular",
+      "minimalist",
+      "minimal",
+    ],
+    title: gt("Change interface style"),
+    icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
+    addonIcon: <LayoutTemplateIcon className={ADDON_ICON_CLASS} />,
+    groups: [
+      {
+        value: "ui-styles",
+        label: gt("Change interface style"),
+        items: UI_STYLES.map((style) => {
+          const Icon = UI_STYLE_ICONS[style];
+          const label = UI_STYLE_LABELS[style];
+          return {
+            kind: "action",
+            value: `ui-style:${style}`,
+            title: messages(label),
+            searchTerms: [messages(label), label, style, "interface style", "ui style"],
+            icon: <Icon className={ITEM_ICON_CLASS} />,
+            titleTrailingContent:
+              uiStyle === style ? (
+                <span className="text-xs text-muted-foreground/70">
+                  <T context="the theme or mode in use now">Current</T>
+                </span>
+              ) : undefined,
+            run: async () => {
+              await updateClientSettings({ uiStyle: style });
+            },
+          };
+        }),
+      },
+    ],
+  };
+
   const changeAppearanceItem: CommandPaletteSubmenuItem = {
     kind: "submenu",
     value: "action:change-appearance",
@@ -172,5 +239,5 @@ export function useCommandPaletteThemeItems() {
     },
   };
 
-  return { changeThemeItem, changeAppearanceItem, themeEditorItem };
+  return { changeThemeItem, changeUiStyleItem, changeAppearanceItem, themeEditorItem };
 }

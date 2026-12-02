@@ -519,3 +519,49 @@ it("opens any managed or primary project in VS Code or another editor directly f
     input: { cwd: "/work/worktrees/primary-wt", editor: "vscode" },
   });
 });
+
+it("collapses overflow projects behind Show more in ThreadManagedProjectsSection when a Super Project has more than 4 projects", async () => {
+  const primary = makeProject("proj-primary", "Primary App");
+  const extras = [
+    makeProject("proj-1", "Web App"),
+    makeProject("proj-2", "API Service"),
+    makeProject("proj-3", "Billing Worker"),
+    makeProject("proj-4", "Mobile Client"),
+    makeProject("proj-5", "Docs Site"),
+  ];
+
+  setup({
+    projects: [primary, ...extras],
+    managedProjectIds: extras.map((project) => project.id),
+  });
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ThreadManagedProjectsSection
+        environmentId={ENV_ID}
+        threadId={THREAD_ID}
+        projectId={PRIMARY_PROJECT_ID}
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByText("Primary App")).toBeVisible();
+  await expect.element(screen.getByText("Web App")).toBeVisible();
+  await expect.element(screen.getByText("API Service")).toBeVisible();
+  await expect.element(screen.getByText("Billing Worker")).toBeVisible();
+  await expect.element(screen.getByText("Mobile Client")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Docs Site")).not.toBeInTheDocument();
+
+  const showMore = screen.getByRole("button", { name: "Show 2 more" });
+  await expect.element(showMore).toBeVisible();
+  await showMore.click();
+
+  await expect.element(screen.getByText("Mobile Client")).toBeVisible();
+  await expect.element(screen.getByText("Docs Site")).toBeVisible();
+
+  const showLess = screen.getByRole("button", { name: "Show less" });
+  await expect.element(showLess).toBeVisible();
+  await showLess.click();
+
+  await expect.element(screen.getByText("Mobile Client")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Docs Site")).not.toBeInTheDocument();
+});

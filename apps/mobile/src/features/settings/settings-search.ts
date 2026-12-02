@@ -30,6 +30,11 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsAppearance: [
     msg("theme", { $context: "settings search keyword" }),
+    msg("interface style", { $context: "settings search keyword" }),
+    msg("ui style", { $context: "settings search keyword" }),
+    "cli",
+    msg("square", { $context: "settings search keyword" }),
+    msg("minimalist", { $context: "settings search keyword" }),
     msg("dark mode", { $context: "settings search keyword" }),
     msg("light mode", { $context: "settings search keyword" }),
     msg("colors", { $context: "settings search keyword" }),

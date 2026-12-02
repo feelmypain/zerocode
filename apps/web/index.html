@@ -20,6 +20,7 @@
         const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "zerocode:theme-follow-system";
         const THEME_APPEARANCE_MODE_STORAGE_KEY = "zerocode:theme-appearance-mode";
         const THEME_HALVES_STORAGE_KEY = "zerocode:theme-halves:v1";
+        const UI_STYLE_STORAGE_KEY = "zerocode:ui-style";
         const SPLASH_COLORS = {
           light: {
             background: "#ffffff",
@@ -361,6 +362,11 @@
           } else {
             delete document.documentElement.dataset.themeSelected;
           }
+          const storedUiStyle = window.localStorage.getItem(UI_STYLE_STORAGE_KEY);
+          document.documentElement.dataset.uiStyle =
+            storedUiStyle === "cli" || storedUiStyle === "square" || storedUiStyle === "minimalist"
+              ? storedUiStyle
+              : "default";
           document.documentElement.classList.toggle("dark", isDark);
           const chromeColor = customColors
             ? isThemeColor(customColors.chrome)
@@ -386,6 +392,7 @@
           } catch {}
           delete document.documentElement.dataset.themeId;
           delete document.documentElement.dataset.themeSelected;
+          document.documentElement.dataset.uiStyle = "default";
           document.documentElement.classList.toggle("dark", prefersDark);
           const fallbackColor = prefersDark ? DARK_BACKGROUND : LIGHT_BACKGROUND;
           document.documentElement.style.backgroundColor = fallbackColor;

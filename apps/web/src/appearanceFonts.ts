@@ -18,6 +18,7 @@ export const DEFAULT_CODE_FONT_STACK =
   '"SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace';
 
 export const TYPOGRAPHY_ADVANCED_STORAGE_KEY = "zerocode:typography-advanced";
+export const UI_STYLE_STORAGE_KEY = "zerocode:ui-style";
 
 export function resolveTerminalFontPreference(input: {
   readonly advanced: boolean;
@@ -67,6 +68,7 @@ export interface AppearanceFontPreferences {
   readonly sizeCode: number;
   readonly smoothing: boolean;
   readonly separate: boolean;
+  readonly preferMonoInterface?: boolean;
 }
 
 /** Interface size sets the root; prompt and code use pixels to avoid double scaling. */
@@ -88,10 +90,11 @@ export function applyAppearanceFontVariables(
     }
   }
 
-  const markerWidth = probeWidth(
-    appearanceFontStack(preferences.sans, DEFAULT_SANS_FONT_STACK),
-    LIST_MARKER_PROBE_TEXT,
-  );
+  const markerFontStack =
+    cssFontFamilies(preferences.sans) === null && preferences.preferMonoInterface
+      ? appearanceFontStack(preferences.code, DEFAULT_CODE_FONT_STACK)
+      : appearanceFontStack(preferences.sans, DEFAULT_SANS_FONT_STACK);
+  const markerWidth = probeWidth(markerFontStack, LIST_MARKER_PROBE_TEXT);
   if (markerWidth === null) {
     root.style.removeProperty("--list-marker-sans");
   } else {

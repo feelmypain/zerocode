@@ -30,7 +30,7 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { OpenInPicker } from "./OpenInPicker";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -43,6 +43,7 @@ import {
 } from "./managedProjectsDialogState";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
+const THREAD_MANAGED_PROJECTS_VISIBLE = 4;
 
 interface ThreadManagedProjectsSectionProps {
   readonly environmentId: EnvironmentId;
@@ -72,6 +73,7 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
     reportFailure: false,
   });
   const [detachingId, setDetachingId] = useState<ProjectId | null>(null);
+  const [expandedThreadKey, setExpandedThreadKey] = useState<string | null>(null);
 
   if (thread === null || thread.lineage?.relationshipToParent === "subagent") {
     return null;
@@ -330,6 +332,11 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
     );
   }
 
+  const maxVisibleManaged = Math.max(0, THREAD_MANAGED_PROJECTS_VISIBLE - 1);
+  const visibleManagedIds = managedIds.slice(0, maxVisibleManaged);
+  const overflowManagedIds = managedIds.slice(maxVisibleManaged);
+  const showAllManaged = expandedThreadKey === threadKey;
+
   return (
     <ThreadDetailsSection
       headingId="thread-details-managed-projects-heading"
@@ -350,7 +357,21 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
     >
       <div className="flex flex-col gap-0.5" data-testid="thread-details-managed-projects-list">
         {renderProjectRow(props.projectId, true)}
-        {managedIds.map((managedId) => renderProjectRow(managedId, false))}
+        {visibleManagedIds.map((managedId) => renderProjectRow(managedId, false))}
+        {overflowManagedIds.length > 0 ? (
+          <>
+            {showAllManaged ? (
+              <div data-thread-details-managed-projects-overflow className="flex flex-col gap-0.5">
+                {overflowManagedIds.map((managedId) => renderProjectRow(managedId, false))}
+              </div>
+            ) : null}
+            <ThreadDetailsMoreButton
+              expanded={showAllManaged}
+              remaining={overflowManagedIds.length}
+              onToggle={() => setExpandedThreadKey(showAllManaged ? null : threadKey)}
+            />
+          </>
+        ) : null}
       </div>
     </ThreadDetailsSection>
   );

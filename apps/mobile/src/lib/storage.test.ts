@@ -1,3 +1,4 @@
+import { UI_STYLES } from "@zerocode/contracts/settings";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => {
@@ -230,4 +231,17 @@ describe("mobile connection storage", () => {
     await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 21 });
     expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 21 });
   });
+
+  it.each(UI_STYLES)("persists and sanitizes valid uiStyle '%s'", async (uiStyle) => {
+    await savePreferencesPatch({ uiStyle });
+    await expect(loadPreferences()).resolves.toEqual({ uiStyle });
+  });
+
+  it.each(["neon", "", 42, null, { style: "cli" }])(
+    "drops invalid uiStyle %j without discarding other preferences",
+    async (invalidUiStyle) => {
+      mocks.setPreferencesJson(JSON.stringify({ uiStyle: invalidUiStyle, baseFontSize: 17 }), 1);
+      await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 17 });
+    },
+  );
 });

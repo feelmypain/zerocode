@@ -293,6 +293,7 @@ export function useChatViewPanels(input: ChatViewPanelsInput) {
         threadRef: activeThreadRef,
         preview: canvasPreview,
         detailsCardInlineOpen: threadPanelInlineOpen,
+        centerInOpenLane: settings.uiStyle === "minimalist",
       }).detailsCardMode,
   );
   const threadPanelOpen = useRightPanelStore((state) =>

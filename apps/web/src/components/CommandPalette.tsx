@@ -71,6 +71,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  LayersIcon,
   MessageCircleDashedIcon,
   MessageSquareDashedIcon,
   LinkIcon,
@@ -88,6 +89,8 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { isSuperProjectThread } from "./Sidebar.logic";
+import { useUiStateStore } from "../uiStateStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -481,7 +484,13 @@ function OpenCommandPaletteDialog(props: {
   );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providersByEnvironment = useEnvironmentProviders();
-  const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
+  const { changeThemeItem, changeUiStyleItem, changeAppearanceItem, themeEditorItem } =
+    useCommandPaletteThemeItems();
+  const keptSuperProjectThreadKeys = useUiStateStore((store) => store.keptSuperProjectThreadKeys);
+  const collapsedSuperProjectThreadKeys = useUiStateStore(
+    (store) => store.collapsedSuperProjectThreadKeys,
+  );
+  const setSuperProjectsCollapsed = useUiStateStore((store) => store.setSuperProjectsCollapsed);
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -1644,10 +1653,63 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  const keptSuperProjectThreadKeySet = new Set(keptSuperProjectThreadKeys);
+  const superProjectThreadKeys = threads
+    .filter((thread) => isSuperProjectThread(thread, keptSuperProjectThreadKeySet))
+    .map((thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
+  const collapsedSuperProjectKeySet = new Set(collapsedSuperProjectThreadKeys);
+  const hasExpandedSuperProject = superProjectThreadKeys.some(
+    (key) => !collapsedSuperProjectKeySet.has(key),
+  );
+  const hasCollapsedSuperProject = superProjectThreadKeys.some((key) =>
+    collapsedSuperProjectKeySet.has(key),
+  );
+
   actionItems.push(changeThemeItem);
+  actionItems.push(changeUiStyleItem);
   actionItems.push(changeAppearanceItem);
 
   actionItems.push(themeEditorItem);
+
+  if (hasExpandedSuperProject) {
+    actionItems.push({
+      kind: "action",
+      value: "action:super-projects:collapse-all",
+      searchTerms: [
+        "super project",
+        "hide projects",
+        "collapse",
+        "subprojects",
+        "sidebar",
+        "projects",
+      ],
+      title: gt("Hide projects in all Super Projects"),
+      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        setSuperProjectsCollapsed(superProjectThreadKeys, true);
+      },
+    });
+  }
+
+  if (hasCollapsedSuperProject) {
+    actionItems.push({
+      kind: "action",
+      value: "action:super-projects:expand-all",
+      searchTerms: [
+        "super project",
+        "show projects",
+        "expand",
+        "subprojects",
+        "sidebar",
+        "projects",
+      ],
+      title: gt("Show projects in all Super Projects"),
+      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        setSuperProjectsCollapsed(superProjectThreadKeys, false);
+      },
+    });
+  }
 
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({
@@ -1856,9 +1918,11 @@ function OpenCommandPaletteDialog(props: {
             ? portForwardItem.groups
             : currentView?.groups[0]?.value === "themes"
               ? changeThemeItem.groups
-              : currentView?.groups[0]?.value === "appearance"
-                ? changeAppearanceItem.groups
-                : (currentView?.groups ?? rootGroups);
+              : currentView?.groups[0]?.value === "ui-styles"
+                ? changeUiStyleItem.groups
+                : currentView?.groups[0]?.value === "appearance"
+                  ? changeAppearanceItem.groups
+                  : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;

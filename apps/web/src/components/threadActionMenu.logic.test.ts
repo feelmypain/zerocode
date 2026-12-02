@@ -170,6 +170,37 @@ describe("buildThreadActionMenuItems", () => {
     expect(readOnly.find((item) => item.id === "manage-projects")?.disabled).toBe(true);
   });
 
+  it("shows Hide projects or Show projects on Super Project threads even for read-only clients", () => {
+    const expandedItems = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      superProjectProjectsCollapsed: false,
+    });
+    expect(expandedItems.find((item) => item.id === "toggle-super-project-projects")).toMatchObject(
+      {
+        id: "toggle-super-project-projects",
+        label: "Hide projects",
+        icon: "folder-tree",
+      },
+    );
+    expect(
+      expandedItems.find((item) => item.id === "toggle-super-project-projects")?.disabled,
+    ).not.toBe(true);
+
+    const collapsedItems = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      superProjectProjectsCollapsed: true,
+    });
+    expect(
+      collapsedItems.find((item) => item.id === "toggle-super-project-projects"),
+    ).toMatchObject({
+      id: "toggle-super-project-projects",
+      label: "Show projects",
+      icon: "folder-tree",
+    });
+  });
+
   it("omits all project actions on ephemeral threads and restores them once kept", () => {
     const projectState: ThreadActionMenuState = {
       ...baseState,

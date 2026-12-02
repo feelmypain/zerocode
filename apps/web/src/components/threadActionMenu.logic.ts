@@ -12,6 +12,7 @@ export type ThreadActionMenuId =
   | "turn-into-project"
   | "move-to-project"
   | `move-to-project:${string}`
+  | "toggle-super-project-projects"
   | "manage-projects"
   | "project-settings"
   | "pin"
@@ -144,6 +145,8 @@ export interface ThreadActionMenuState {
   readonly moveToProjectTargets?: ReadonlyArray<ThreadMoveToProjectTarget>;
   /** Non-subagent threads that can attach or detach additional projects in the same environment. */
   readonly canManageProjects?: boolean;
+  /** Defined on Super Project threads so the sidebar can hide or reveal their nested project list. */
+  readonly superProjectProjectsCollapsed?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -152,6 +155,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "find",
     "new-thread-on-branch",
     "project-settings",
+    "toggle-super-project-projects",
     "mark-unread",
     "share-guest",
     "copy",
@@ -301,6 +305,17 @@ export function buildThreadActionMenuItems(
               ...(target.separatorBefore ? { separatorBefore: true } : {}),
               disabled: state.isRunning,
             })),
+          },
+        ]
+      : []),
+    ...(!state.isEphemeral && state.superProjectProjectsCollapsed !== undefined
+      ? [
+          {
+            id: "toggle-super-project-projects" as const,
+            label: state.superProjectProjectsCollapsed
+              ? resolve(msg("Show projects"))
+              : resolve(msg("Hide projects")),
+            icon: "folder-tree",
           },
         ]
       : []),

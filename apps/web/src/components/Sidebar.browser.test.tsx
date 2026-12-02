@@ -809,6 +809,28 @@ describe("sidebar thread menu", () => {
       label: "Manage projects…",
       icon: "layers",
     });
+    expect(items.find((item) => item.id === "toggle-super-project-projects")).toMatchObject({
+      id: "toggle-super-project-projects",
+      label: "Hide projects",
+      icon: "folder-tree",
+    });
+
+    // Clicking the Super Project toggle hides and re-expands the nested project list.
+    const toggle = screen.getByTestId("sidebar-super-project-toggle");
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    await toggle.click();
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.container.querySelector('[data-testid="sidebar-managed-projects"]')).toBeNull();
+    expect(useUiStateStore.getState().collapsedSuperProjectThreadKeys).toContain(
+      `${environmentId}:${thread.id}`,
+    );
+
+    await toggle.click();
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByTestId("sidebar-managed-projects")).toBeVisible();
+    expect(useUiStateStore.getState().collapsedSuperProjectThreadKeys).not.toContain(
+      `${environmentId}:${thread.id}`,
+    );
   });
 });
 
@@ -1648,6 +1670,7 @@ describe("sidebar super project drag and drop", () => {
       "new-thread",
       "filter-project",
       "manage-projects",
+      "hide-super-project-projects",
       "remove-from-super-project",
       "project-settings",
     ]);

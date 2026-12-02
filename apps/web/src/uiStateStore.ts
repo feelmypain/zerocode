@@ -30,6 +30,7 @@ export interface PersistedUiState {
   sidebarProjectScopeKeys?: string[];
   pullRequestMergeMethod?: string;
   keptSuperProjectThreadKeys?: string[];
+  collapsedSuperProjectThreadKeys?: string[];
 }
 
 export interface UiProjectState {
@@ -41,6 +42,7 @@ export interface UiProjectState {
 export interface UiThreadState {
   threadLastVisitedAtById: Record<string, string>;
   keptSuperProjectThreadKeys: string[];
+  collapsedSuperProjectThreadKeys: string[];
 }
 
 export interface UiEndpointState {
@@ -60,6 +62,7 @@ const initialState: UiState = {
   sidebarProjectScopeKeys: [],
   threadLastVisitedAtById: {},
   keptSuperProjectThreadKeys: [],
+  collapsedSuperProjectThreadKeys: [],
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
 };
@@ -144,6 +147,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     projectOrder,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     keptSuperProjectThreadKeys: sanitizeStringArray(parsed.keptSuperProjectThreadKeys),
+    collapsedSuperProjectThreadKeys: sanitizeStringArray(parsed.collapsedSuperProjectThreadKeys),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
@@ -188,6 +192,7 @@ export function persistState(state: UiState): void {
         projectOrder: state.projectOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         keptSuperProjectThreadKeys: state.keptSuperProjectThreadKeys,
+        collapsedSuperProjectThreadKeys: state.collapsedSuperProjectThreadKeys,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
         // Older clients read only this field.
@@ -376,12 +381,85 @@ export function markSuperProjectKept(state: UiState, threadKey: string): UiState
 }
 
 export function unmarkSuperProjectKept(state: UiState, threadKey: string): UiState {
-  if (!state.keptSuperProjectThreadKeys.includes(threadKey)) {
+  const isKept = state.keptSuperProjectThreadKeys.includes(threadKey);
+  const isCollapsed = state.collapsedSuperProjectThreadKeys.includes(threadKey);
+  if (!isKept && !isCollapsed) {
     return state;
   }
   return {
     ...state,
-    keptSuperProjectThreadKeys: state.keptSuperProjectThreadKeys.filter((key) => key !== threadKey),
+    ...(isKept
+      ? {
+          keptSuperProjectThreadKeys: state.keptSuperProjectThreadKeys.filter(
+            (key) => key !== threadKey,
+          ),
+        }
+      : {}),
+    ...(isCollapsed
+      ? {
+          collapsedSuperProjectThreadKeys: state.collapsedSuperProjectThreadKeys.filter(
+            (key) => key !== threadKey,
+          ),
+        }
+      : {}),
+  };
+}
+
+export function setSuperProjectCollapsed(
+  state: UiState,
+  threadKey: string,
+  collapsed: boolean,
+): UiState {
+  if (threadKey.length === 0) {
+    return state;
+  }
+  const currentlyCollapsed = state.collapsedSuperProjectThreadKeys.includes(threadKey);
+  if (currentlyCollapsed === collapsed) {
+    return state;
+  }
+  return {
+    ...state,
+    collapsedSuperProjectThreadKeys: collapsed
+      ? [...state.collapsedSuperProjectThreadKeys, threadKey]
+      : state.collapsedSuperProjectThreadKeys.filter((key) => key !== threadKey),
+  };
+}
+
+export function toggleSuperProjectCollapsed(state: UiState, threadKey: string): UiState {
+  return setSuperProjectCollapsed(
+    state,
+    threadKey,
+    !state.collapsedSuperProjectThreadKeys.includes(threadKey),
+  );
+}
+
+export function setSuperProjectsCollapsed(
+  state: UiState,
+  threadKeys: readonly string[],
+  collapsed: boolean,
+): UiState {
+  const validKeys = sanitizeStringArray(threadKeys);
+  if (validKeys.length === 0) {
+    return state;
+  }
+  if (collapsed) {
+    const missing = validKeys.filter((key) => !state.collapsedSuperProjectThreadKeys.includes(key));
+    if (missing.length === 0) {
+      return state;
+    }
+    return {
+      ...state,
+      collapsedSuperProjectThreadKeys: [...state.collapsedSuperProjectThreadKeys, ...missing],
+    };
+  }
+  const keySet = new Set(validKeys);
+  const nextKeys = state.collapsedSuperProjectThreadKeys.filter((key) => !keySet.has(key));
+  if (nextKeys.length === state.collapsedSuperProjectThreadKeys.length) {
+    return state;
+  }
+  return {
+    ...state,
+    collapsedSuperProjectThreadKeys: nextKeys,
   };
 }
 
@@ -390,6 +468,9 @@ interface UiStateStore extends UiState {
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   markSuperProjectKept: (threadKey: string) => void;
   unmarkSuperProjectKept: (threadKey: string) => void;
+  setSuperProjectCollapsed: (threadKey: string, collapsed: boolean) => void;
+  toggleSuperProjectCollapsed: (threadKey: string) => void;
+  setSuperProjectsCollapsed: (threadKeys: readonly string[], collapsed: boolean) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
@@ -409,6 +490,12 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => markThreadUnread(state, threadId, latestTurnCompletedAt)),
   markSuperProjectKept: (threadKey) => set((state) => markSuperProjectKept(state, threadKey)),
   unmarkSuperProjectKept: (threadKey) => set((state) => unmarkSuperProjectKept(state, threadKey)),
+  setSuperProjectCollapsed: (threadKey, collapsed) =>
+    set((state) => setSuperProjectCollapsed(state, threadKey, collapsed)),
+  toggleSuperProjectCollapsed: (threadKey) =>
+    set((state) => toggleSuperProjectCollapsed(state, threadKey)),
+  setSuperProjectsCollapsed: (threadKeys, collapsed) =>
+    set((state) => setSuperProjectsCollapsed(state, threadKeys, collapsed)),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setSidebarProjectScopeKeys: (projectKeys) =>

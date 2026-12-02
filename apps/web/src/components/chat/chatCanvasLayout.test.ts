@@ -163,6 +163,28 @@ describe("chat canvas layout", () => {
     });
     expect(result.chat.left).toBe((2200 - 736) / 2);
   });
+  it("centers the chat in the open lane beside the details card when centerInOpenLane is enabled", () => {
+    const withDetails = resolveChatCanvasLayout({
+      container: { width: 1184, height: 900 },
+      maxChatWidth: 704,
+      detailsCard: { left: 892, right: 1172, bottom: 295 },
+      preview: null,
+      centerInOpenLane: true,
+    });
+    expect(withDetails.chat.left).toBe((892 - 704) / 2);
+    expect(892 - (withDetails.chat.left + withDetails.chat.width)).toBe(withDetails.chat.left);
+    expect(withDetails.chat.insetEnd).toBe(1184 - 892);
+
+    const withoutDetails = resolveChatCanvasLayout({
+      container: { width: 1184, height: 900 },
+      maxChatWidth: 704,
+      detailsCard: null,
+      preview: null,
+      centerInOpenLane: true,
+    });
+    expect(withoutDetails.chat.left).toBe((1184 - 704) / 2);
+    expect(withoutDetails.chat.insetEnd).toBe(0);
+  });
   it("moves the chat smoothly as a window with a details card grows", () => {
     const leftAt = (width: number) =>
       resolveChatCanvasLayout({

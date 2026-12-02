@@ -351,6 +351,17 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "appearance",
   },
   {
+    id: "ui-style",
+    title: msg("Interface style"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg(
+        "ui theme gui style cli terminal square rectangular minimalist minimal layout appearance",
+      ),
+    ],
+    targetId: "appearance-ui-style",
+  },
+  {
     id: "chat-wallpaper",
     title: msg("Chat wallpaper"),
     to: "/settings/appearance",

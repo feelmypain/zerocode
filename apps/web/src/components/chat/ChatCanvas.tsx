@@ -4,8 +4,12 @@ import { ChatCanvasContext } from "./ChatCanvasContext";
 import type { ChatCanvasPreview } from "./chatCanvasLayout";
 import { resolveChatCanvasModel, type ChatCanvasStore } from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
+import { useClientSettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@zerocode/contracts";
+import type { ClientSettings } from "@zerocode/contracts/settings";
+
+const selectCenterInOpenLane = (settings: ClientSettings) => settings.uiStyle === "minimalist";
 
 function panelWidthTransitions(element: HTMLElement) {
   const panels = element
@@ -137,6 +141,7 @@ export function ChatCanvas({
       stopObserving();
     };
   }, [store, composerOverlayElement, timelineElement, detailsCardTopInset]);
+  const centerInOpenLane = useClientSettings(selectCenterInOpenLane);
   const detailsCardInlineOpen = useRightPanelStore((state) =>
     threadRef === null
       ? false
@@ -148,6 +153,7 @@ export function ChatCanvas({
     threadRef,
     preview,
     detailsCardInlineOpen,
+    centerInOpenLane,
   });
   const context = {
     container: model.container,
