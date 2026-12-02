@@ -107,6 +107,10 @@
       "types": "./src/secretRequest.ts",
       "default": "./src/secretRequest.ts"
     },
+    "./project-action-request": {
+      "types": "./src/projectActionRequest.ts",
+      "default": "./src/projectActionRequest.ts"
+    },
     "./link-batch": {
       "types": "./src/linkBatch.ts",
       "default": "./src/linkBatch.ts"

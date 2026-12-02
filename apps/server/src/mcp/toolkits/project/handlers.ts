@@ -26,6 +26,7 @@ import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as ProjectActionRequests from "../../../project/ProjectActionRequests.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -581,9 +582,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     }),
   ),
   zerocode_project_create: McpToolAccess.writesEnvironment(
-    ({ workspaceRoot, ...input }) =>
+    ({ workspaceRoot, attachToThread, reason, ...input }) =>
       Effect.gen(function* () {
-        const projects = yield* Project.ProjectService;
         if (workspaceRoot === undefined) {
           // Only updates record model defaults; reject defaults that creation would silently drop.
           if (
@@ -597,6 +597,37 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               message:
                 "A project started from its title takes only a title; set scripts or defaultModelSelection afterwards with zerocode_project_update.",
             });
+        } else if (
+          input.defaultModelSelection !== undefined &&
+          input.defaultModelSelection !== null
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Creating a project does not set its default model; set defaultModelSelection afterwards with zerocode_project_update.",
+          });
+        }
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (scope.thread !== undefined) {
+          const requests = yield* ProjectActionRequests.ProjectActionRequests;
+          const result = yield* requests.requestCreate(scope, {
+            title: input.title,
+            ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+            ...(input.createWorkspaceRootIfMissing === undefined
+              ? {}
+              : { createWorkspaceRootIfMissing: input.createWorkspaceRootIfMissing }),
+            ...(attachToThread === undefined ? {} : { attachToThread }),
+            ...(reason === undefined ? {} : { reason }),
+          });
+          return {
+            ...(yield* withSavedProjectSettingsAfterCreate)(result.project),
+            ...(result.commitError === undefined ? {} : { commitError: result.commitError }),
+            attachedToThread: result.attachedToThread,
+            managedProjectIds: result.managedProjectIds,
+          };
+        }
+        const projects = yield* Project.ProjectService;
+        if (workspaceRoot === undefined) {
           const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
           const created = yield* folders.createNamedProject({ name: input.title }).pipe(
             Effect.mapError(
@@ -620,12 +651,6 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
           };
         }
-        if (input.defaultModelSelection !== undefined && input.defaultModelSelection !== null)
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message:
-              "Creating a project does not set its default model; set defaultModelSelection afterwards with zerocode_project_update.",
-          });
         const commandId = yield* newCommandId();
         const created = yield* projects
           .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })
@@ -634,7 +659,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       }),
     // Linked work may bring the repository it works in; an existing
     // registered workspace is still refused.
-    { linkedCallers: "allowed" },
+    { linkedCallers: "allowed", confirmedInThread: true },
   ),
   zerocode_project_update: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
@@ -645,22 +670,50 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       return (yield* withSavedProjectSettings)(updated);
     }),
   ),
-  zerocode_project_delete: McpToolAccess.writesEnvironment((input) =>
+  zerocode_project_delete: McpToolAccess.writesEnvironment(
+    ({ reason, ...input }) =>
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        if (yield* folders.isScratchProject(input.projectId))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
+          });
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (scope.thread !== undefined) {
+          const requests = yield* ProjectActionRequests.ProjectActionRequests;
+          const result = yield* requests.requestDelete(scope, {
+            projectId: input.projectId,
+            ...(reason === undefined ? {} : { reason }),
+          });
+          return {
+            ...result.project,
+            detachedFromThread: result.detachedFromThread,
+            deletedFilesOnDisk: result.deletedFilesOnDisk,
+          };
+        }
+        const projects = yield* Project.ProjectService;
+        const clones = yield* ProjectCloneTracker.ProjectCloneTracker;
+        return yield* mutateProjectWithClone(projects, clones, {
+          ...input,
+          type: "project.delete",
+          commandId: yield* newCommandId(),
+        }).pipe(Effect.mapError(projectFailure));
+      }),
+    { confirmedInThread: true },
+  ),
+  zerocode_super_project_organize: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-      if (yield* folders.isScratchProject(input.projectId))
+      const { limits, scope } = yield* readCaller();
+      if (limits.interactionMode === "plan") {
         return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
+          code: "interaction_mode_escalation_denied",
+          message: "Organizing Super Projects is not available in Plan mode.",
         });
-      const projects = yield* Project.ProjectService;
-      const clones = yield* ProjectCloneTracker.ProjectCloneTracker;
-      return yield* mutateProjectWithClone(projects, clones, {
-        ...input,
-        type: "project.delete",
-        commandId: yield* newCommandId(),
-      }).pipe(Effect.mapError(projectFailure));
+      }
+      const requests = yield* ProjectActionRequests.ProjectActionRequests;
+      return yield* requests.requestOrganizeSuperProject(scope, input);
     }),
   ),
   zerocode_project_clone: McpToolAccess.writesEnvironment(

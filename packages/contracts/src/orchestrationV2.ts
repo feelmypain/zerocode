@@ -38,6 +38,7 @@ import {
   RunId,
   RuntimeRequestId,
   ScheduledTaskId,
+  THREAD_MANAGED_PROJECTS_MAX,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
@@ -45,6 +46,10 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
+import {
+  OrchestrationV2ProjectActionRequestFields,
+  OrchestrationV2ProjectActionRequestPayloadFields,
+} from "./projectActionRequest.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import {
@@ -99,7 +104,7 @@ type OrchestrationV2DateTimeSchema =
 export const OrchestrationV2Actor = Schema.Literals(["user", "agent", "system"]);
 export type OrchestrationV2Actor = typeof OrchestrationV2Actor.Type;
 
-export const THREAD_MANAGED_PROJECTS_MAX = 16;
+export { THREAD_MANAGED_PROJECTS_MAX } from "./baseSchemas.ts";
 
 export const ManagedProjectIds = Schema.Array(ProjectId).check(
   Schema.isMaxLength(THREAD_MANAGED_PROJECTS_MAX),
@@ -2308,6 +2313,10 @@ const makeOrchestrationV2TurnItem = <DateTimeField extends OrchestrationV2DateTi
     }),
     Schema.Struct({
       ...baseFields,
+      ...OrchestrationV2ProjectActionRequestFields,
+    }),
+    Schema.Struct({
+      ...baseFields,
       type: Schema.Literal("subagent"),
       subagentId: NodeId,
       origin: Schema.Literals(["provider_native", "app_owned"]),
@@ -3897,6 +3906,20 @@ const OrchestrationV2InternalCommand = Schema.Union([
         notification: OrchestrationV2Notification,
       }),
     ),
+  }),
+  /**
+   * Records or updates an interactive project create/delete/reorganize confirmation
+   * card asked by an agent inside a live thread. Internal so clients must answer
+   * through the dedicated RPC, which executes the mutation before marking approved.
+   */
+  Schema.Struct({
+    type: Schema.Literal("project_action_request.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    nodeId: NodeId,
+    turnItemId: TurnItemId,
+    ...OrchestrationV2ProjectActionRequestPayloadFields,
   }),
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;

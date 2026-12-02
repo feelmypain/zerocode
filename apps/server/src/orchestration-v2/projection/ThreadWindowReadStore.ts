@@ -2194,7 +2194,7 @@ export const makeThreadWindowReadStore = Effect.fn("ProjectionStore.makeThreadWi
         threadId: ThreadId,
         runId: RunId,
         nodeId: NodeId,
-        cardType: "secret_request" | "link_request",
+        cardType: "secret_request" | "link_request" | "project_action_request",
       ) {
         const records = yield* getRunProviderRecords(threadId, runId, nodeId);
         const { turnItems } = yield* getThreadRecords(threadId, ["turnItems"], {

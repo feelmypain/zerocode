@@ -1,6 +1,10 @@
 import type { EnvironmentServerConfig } from "@zerocode/client-runtime/connection";
 import { parseScopedThreadKey } from "@zerocode/client-runtime/environment";
 import {
+  pendingProjectActionRequestsForThread,
+  type ProjectActionRequestItem,
+} from "@zerocode/client-runtime/project-action-request";
+import {
   deriveLatestContextWindowSnapshot,
   latestProviderTurnTokenUsage,
 } from "@zerocode/client-runtime/state/context-window";
@@ -63,6 +67,7 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
   "waiting",
 ]);
 const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
+const EMPTY_PROJECT_ACTION_REQUESTS: ReadonlyArray<ProjectActionRequestItem> = [];
 
 interface ChatViewTimelineInput {
   readonly environmentId: EnvironmentId;
@@ -211,6 +216,17 @@ export function useChatViewTimeline(input: ChatViewTimelineInput) {
     composerRef,
     setThreadError,
   });
+  const rawPendingProjectActionRequests =
+    serverProjection !== null && serverProjection.thread.id === activeThreadId
+      ? pendingProjectActionRequestsForThread({
+          turnItems: serverVisibleTurnItems,
+          runs: serverProjection.runs,
+        })
+      : EMPTY_PROJECT_ACTION_REQUESTS;
+  const pendingProjectActionRequests =
+    rawPendingProjectActionRequests.length === 0
+      ? EMPTY_PROJECT_ACTION_REQUESTS
+      : rawPendingProjectActionRequests;
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -441,6 +457,7 @@ export function useChatViewTimeline(input: ChatViewTimelineInput) {
     setTimelineAnchor,
     pendingApprovals,
     pendingUserInputs,
+    pendingProjectActionRequests,
     activePendingApproval,
     activePendingUserInput,
     activePendingIsResponding,

@@ -358,6 +358,13 @@ export const writesEnvironment = <P, A, E, R>(
      * everything already here as it was.
      */
     readonly linkedCallers?: "allowed";
+    /**
+     * When called inside a live thread, the handler opens an interactive
+     * confirmation popup that the user must approve before anything mutates.
+     * Non-plan threads of any runtime mode can present that popup; external
+     * clients and remote forwards still require full access.
+     */
+    readonly confirmedInThread?: true;
   },
 ) => {
   const check = orchestratingCaller.pipe(
@@ -366,9 +373,19 @@ export const writesEnvironment = <P, A, E, R>(
         ? Effect.void
         : assertNotLinked(caller, changesEnvironment),
     ),
-    Effect.tap((caller) =>
-      assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment),
-    ),
+    Effect.tap((caller) => {
+      if (options?.confirmedInThread === true && caller.scope.thread !== undefined) {
+        return caller.limits.interactionMode === "plan"
+          ? Effect.fail(
+              new OrchestratorMcpFailure({
+                code: "interaction_mode_escalation_denied",
+                message: "Changing projects is not available in Plan mode.",
+              }),
+            )
+          : Effect.void;
+      }
+      return assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment);
+    }),
   );
   return declare(
     (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),

@@ -208,7 +208,7 @@ export function makeShellProjectionReadStore(
           WHERE r.thread_id = t.thread_id
             AND r.status IN ('preparing', 'starting', 'running', 'waiting')
             AND secret.thread_id = t.thread_id AND secret.run_id = r.run_id
-            AND secret.type = 'secret_request' AND secret.status = 'waiting'
+            AND secret.type IN ('secret_request', 'project_action_request') AND secret.status = 'waiting'
           ORDER BY secret.updated_at DESC, secret.turn_item_id DESC
           LIMIT 1
         ) AS pending_secret_request_payload_json,

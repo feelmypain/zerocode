@@ -207,6 +207,123 @@ export function makeApprovalAndInputCommands(
     },
   );
 
+  const dispatchProjectActionRequestRecord = Effect.fn(
+    "orchestrationV2.dispatch.projectActionRequestRecord",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "project_action_request.record" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const projection = yield* projectionStore
+      .getRunCardRecords(command.threadId, command.runId, command.nodeId, "project_action_request")
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const run = projection.runs.find((candidate) => candidate.id === command.runId);
+    if (run === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${command.runId} was not found.`,
+      });
+    }
+    const existing = projection.turnItems.find((item) => item.id === command.turnItemId);
+    if (existing === undefined && run.rootNodeId !== command.nodeId) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Node ${command.nodeId} is not the root of run ${command.runId}.`,
+      });
+    }
+    if (existing !== undefined && existing.type !== "project_action_request") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Turn item ${command.turnItemId} is not a project action request.`,
+      });
+    }
+    if (existing !== undefined && existing.runId !== command.runId) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Project action request ${command.turnItemId} belongs to another run.`,
+      });
+    }
+    const nodeId = existing?.nodeId ?? command.nodeId;
+    const now = yield* DateTime.now;
+    const unchanged =
+      existing !== undefined &&
+      (existing.actionStatus !== "pending" || command.actionStatus === "pending");
+    const pending = command.actionStatus === "pending";
+    const cardTitle =
+      command.resultTitle ??
+      command.proposedTitle ??
+      command.targetProjectTitle ??
+      command.actionKind;
+    const { type: _type, commandId: _commandId, turnItemId: _turnItemId, ...fields } = command;
+    const turnItem: OrchestrationV2TurnItem = unchanged
+      ? existing
+      : {
+          ...fields,
+          id: command.turnItemId,
+          nodeId,
+          ...(existing === undefined
+            ? {
+                providerThreadId: run.providerThreadId,
+                providerTurnId: providerTurnForRun(projection, run)?.id ?? null,
+              }
+            : {
+                providerThreadId: existing.providerThreadId,
+                providerTurnId: existing.providerTurnId,
+              }),
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: existing?.ordinal ?? (yield* nextTurnItemOrdinal(projection)),
+          status: pending
+            ? "waiting"
+            : command.actionStatus === "approved"
+              ? "completed"
+              : "cancelled",
+          title: cardTitle,
+          startedAt: existing?.startedAt ?? now,
+          completedAt: pending ? null : now,
+          updatedAt: now,
+          type: "project_action_request",
+        };
+    if (
+      !unchanged &&
+      command.actionStatus === "approved" &&
+      projection.thread.snoozedUntil != null
+    ) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.unsnoozed",
+        threadId: command.threadId,
+        providerInstanceId: projection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+      });
+    }
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      runId: command.runId,
+      nodeId,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: turnItem,
+    });
+  });
+
   /**
    * Records or updates the card for a link an agent asked the user to make.
    * The pairing code goes straight to the link and never through orchestration.
@@ -947,6 +1064,7 @@ export function makeApprovalAndInputCommands(
 
   return {
     dispatchSecretRequestRecord,
+    dispatchProjectActionRequestRecord,
     dispatchLinkRequestRecord,
     closePendingLinkRequests,
     dispatchRuntimeRequestRespond,

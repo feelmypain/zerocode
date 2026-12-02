@@ -1074,6 +1074,8 @@ export default function ChatView(props: ChatViewProps) {
     pendingApprovals: timeline.pendingApprovals,
     onHeldRequestIdsChange: timeline.onHeldRequestIdsChange,
     pendingUserInputs: timeline.pendingUserInputs,
+    pendingProjectActionRequests: timeline.pendingProjectActionRequests,
+    isSubagentThread: route.isSubagentThread,
     activePendingIsResponding: timeline.activePendingIsResponding,
     respondingRequestIds: timeline.respondingRequestIds,
     runtimeMode: workspace.runtimeMode,
@@ -1270,7 +1272,8 @@ export default function ChatView(props: ChatViewProps) {
                       timeline.activePendingApproval !== null
                         ? "approval"
                         : timeline.activePendingUserInput !== null ||
-                            // A secret request has no runtime request; the shell carries it.
+                            timeline.pendingProjectActionRequests.length > 0 ||
+                            // A secret or project action request has no runtime request; the shell carries it.
                             route.activeThreadShell?.hasPendingUserInput === true
                           ? "input"
                           : null

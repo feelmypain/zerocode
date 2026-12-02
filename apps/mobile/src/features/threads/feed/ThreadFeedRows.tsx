@@ -22,6 +22,7 @@ import { ThreadHandoffRow } from "../thread-handoff-row";
 import { GuestBubbleTint, GuestMessageName } from "../guestMessageStyle";
 import { ThreadGuestPendingMessage } from "../ThreadGuestShareBar";
 import { LinkRequestCard } from "../LinkRequestCard";
+import { ProjectActionRequestCard } from "../ProjectActionRequestCard";
 import { SecretRequestCard } from "../SecretRequestCard";
 import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
 import {
@@ -81,6 +82,7 @@ import {
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
   isLinkRequestActivityGroup,
+  isProjectActionRequestActivityGroup,
   isSecretRequestActivityGroup,
   type ThreadFeedEntry,
 } from "../../../lib/threadActivity";
@@ -983,6 +985,16 @@ export function renderFeedEntry(
   if (entry.type === "activity-group" && isLinkRequestActivityGroup(entry)) {
     return (
       <LinkRequestCard
+        environmentId={props.environmentId}
+        projectedItem={entry.activities[0]!.projectedItem}
+        iconColor={iconSubtleColor}
+      />
+    );
+  }
+
+  if (entry.type === "activity-group" && isProjectActionRequestActivityGroup(entry)) {
+    return (
+      <ProjectActionRequestCard
         environmentId={props.environmentId}
         projectedItem={entry.activities[0]!.projectedItem}
         iconColor={iconSubtleColor}

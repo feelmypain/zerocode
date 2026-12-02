@@ -229,7 +229,10 @@ const ZEROCODE_MCP_TOOLS: Readonly<Record<string, ZeroCodeMcpToolDefinition>> = 
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
   create_threads: tool(["Create", "Creating", "Created", "ZeroCode threads"], "thread-create"),
-  zerocode_thread_start: tool(["Start", "Starting", "Started", "a ZeroCode thread"], "thread-create"),
+  zerocode_thread_start: tool(
+    ["Start", "Starting", "Started", "a ZeroCode thread"],
+    "thread-create",
+  ),
   zerocode_thread_list: tool(["List", "Listing", "Listed", "ZeroCode threads"], "thread-list"),
   zerocode_thread_read: tool(["Read", "Reading", "Read", "a ZeroCode thread"], "thread-read"),
   zerocode_thread_send: tool(["Send", "Sending", "Sent", "to a ZeroCode thread"], "thread-send"),
@@ -250,7 +253,10 @@ const ZEROCODE_MCP_TOOLS: Readonly<Record<string, ZeroCodeMcpToolDefinition>> = 
     ["Hand off", "Handing off", "Handed off", "thread to a git worktree"],
     "worktree-handoff",
   ),
-  zerocode_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
+  zerocode_worktree_status: tool(
+    ["Get", "Getting", "Got", "thread worktree status"],
+    "worktree-status",
+  ),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
   preview_open: tool(
     ["Open", "Opening", "Opened", "a page in the preview browser"],
@@ -370,7 +376,10 @@ const ZEROCODE_MCP_TOOLS: Readonly<Record<string, ZeroCodeMcpToolDefinition>> = 
     ["Cancel", "Canceling", "Requested cancellation of", "a queued run"],
     "queue-cancel",
   ),
-  zerocode_queue_reorder: tool(["Reorder", "Reordering", "Reordered", "a queued run"], "queue-reorder"),
+  zerocode_queue_reorder: tool(
+    ["Reorder", "Reordering", "Reordered", "a queued run"],
+    "queue-reorder",
+  ),
   zerocode_queue_promote_to_steer: tool(
     ["Steer with", "Steering with", "Requested steering with", "a queued message"],
     "queue-steer",
@@ -379,7 +388,10 @@ const ZEROCODE_MCP_TOOLS: Readonly<Record<string, ZeroCodeMcpToolDefinition>> = 
     ["List", "Listing", "Listed", "pending questions"],
     "question-list",
   ),
-  zerocode_pending_request_read: tool(["Read", "Reading", "Read", "pending questions"], "question-read"),
+  zerocode_pending_request_read: tool(
+    ["Read", "Reading", "Read", "pending questions"],
+    "question-read",
+  ),
   zerocode_pending_request_respond: tool(
     ["Answer", "Answering", "Answered", "pending questions"],
     "question-respond",
@@ -388,20 +400,45 @@ const ZEROCODE_MCP_TOOLS: Readonly<Record<string, ZeroCodeMcpToolDefinition>> = 
     ["Read", "Reading", "Read", "thread configuration"],
     "thread-configuration",
   ),
-  zerocode_thread_configure: tool(["Use", "Using", "Used", "thread model settings"], "thread-configure"),
+  zerocode_thread_configure: tool(
+    ["Use", "Using", "Used", "thread model settings"],
+    "thread-configure",
+  ),
   zerocode_thread_transfer: tool(["Use", "Using", "Used", "thread transfers"], "thread-fork"),
-  zerocode_thread_fork: tool(["Fork", "Forking", "Requested a fork of", "this thread"], "thread-fork"),
+  zerocode_thread_fork: tool(
+    ["Fork", "Forking", "Requested a fork of", "this thread"],
+    "thread-fork",
+  ),
   zerocode_thread_merge_back: tool(
     ["Merge", "Merging", "Requested a merge of", "thread context"],
     "thread-merge",
   ),
-  zerocode_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
-  zerocode_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
-  zerocode_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
-  zerocode_thread_update: tool(["Update", "Updating", "Updated", "ZeroCode thread metadata"], "thread-update"),
-  zerocode_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
+  zerocode_thread_search: tool(
+    ["Search", "Searching", "Searched", "thread content"],
+    "thread-search",
+  ),
+  zerocode_thread_transfers: tool(
+    ["Read", "Reading", "Read", "thread transfers"],
+    "thread-transfers",
+  ),
+  zerocode_thread_organize: tool(
+    ["Organize", "Organizing", "Organized", "a thread"],
+    "thread-organize",
+  ),
+  zerocode_thread_update: tool(
+    ["Update", "Updating", "Updated", "ZeroCode thread metadata"],
+    "thread-update",
+  ),
+  zerocode_worktree_list: tool(
+    ["List", "Listing", "Listed", "workspace branches"],
+    "worktree-list",
+  ),
   zerocode_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
-  zerocode_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
+  zerocode_preview_close: tool(
+    ["Close", "Closing", "Closed", "a preview tab"],
+    "browser",
+    "browser",
+  ),
   zerocode_environment_read: tool(
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
@@ -424,12 +461,22 @@ const ZEROCODE_MCP_TOOLS: Readonly<Record<string, ZeroCodeMcpToolDefinition>> = 
   ),
   zerocode_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   zerocode_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
-  zerocode_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
+  zerocode_thread_launch: tool(
+    ["Launch", "Launching", "Launched", "a project thread"],
+    "thread-create",
+  ),
   zerocode_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   zerocode_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
-  zerocode_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
+  zerocode_project_create: tool(
+    ["Register", "Registering", "Registered", "a project"],
+    "project-create",
+  ),
   zerocode_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   zerocode_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
+  zerocode_super_project_organize: tool(
+    ["Organize", "Organizing", "Organized", "a Super Project"],
+    "project-update",
+  ),
   zerocode_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
   zerocode_attachment_prepare_upload: tool(
     ["Prepare", "Preparing", "Prepared", "an attachment upload"],
@@ -439,13 +486,18 @@ const ZEROCODE_MCP_TOOLS: Readonly<Record<string, ZeroCodeMcpToolDefinition>> = 
     ["Discard", "Discarding", "Discarded", "a pending attachment"],
     "attachment-discard",
   ),
-  zerocode_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
+  zerocode_thread_send_attachments: tool(
+    ["Send", "Sending", "Sent", "attachments"],
+    "attachment-send",
+  ),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
 };
 
-export const ZEROCODE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(ZEROCODE_MCP_TOOLS));
+export const ZEROCODE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(
+  Object.keys(ZEROCODE_MCP_TOOLS),
+);
 
 function normalizeZeroCodeMcpToolLabel(value: string): string {
   return value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();

@@ -1,4 +1,5 @@
 import type { EnvironmentConnectionPresentation } from "@zerocode/client-runtime/connection";
+import type { ProjectActionRequestItem } from "@zerocode/client-runtime/project-action-request";
 import type { ComposerDispatchMode } from "@zerocode/client-runtime/state/composer-dispatch";
 import type {
   AssistantCitation,
@@ -151,6 +152,8 @@ export interface ChatComposerProps {
   pendingApprovals: PendingApproval[];
   onHeldRequestIdsChange: (requestIds: ReadonlySet<string>) => void;
   pendingUserInputs: PendingUserInput[];
+  pendingProjectActionRequests?: ReadonlyArray<ProjectActionRequestItem>;
+  isSubagentThread?: boolean;
   activePendingIsResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
 

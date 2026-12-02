@@ -14,6 +14,7 @@ import {
   RuntimeMode,
   ProviderInteractionMode,
   Project,
+  ProjectActionOrganizeMode,
   ProjectCreatePayload,
   ProjectUpdatePayload,
   ProjectId,
@@ -32,8 +33,9 @@ import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchServ
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProjectActionRequests from "../../../project/ProjectActionRequests.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -81,14 +83,30 @@ const ProjectReadTool = Tool.make("zerocode_project_read", {
 const ProjectCreateTool = Tool.make("zerocode_project_create", {
   ...shared,
   description:
-    "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. No `workspaceRoot`: makes a git repo from `title` with README, icon, first commit (`commitError` on failure; project still exists). Clone first with `zerocode_project_clone` if needed.",
+    "Create or register a project (or Super Project subproject). Omit `workspaceRoot` so ZeroCode creates a managed git repo from `title`; pass `workspaceRoot` for a predefined path. In a thread, opens an inline confirmation popup so the user can review/edit name, path, and `attachToThread` (defaults true in a Super Project).",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...ProjectCreatePayload.fields,
     workspaceRoot: Schema.optional(ProjectCreatePayload.fields.workspaceRoot),
+    attachToThread: Schema.optional(Schema.Boolean).annotate({
+      description:
+        "Attach the created project under this thread's Super Project (defaults true in a Super Project).",
+    }),
+    reason: Schema.optional(Schema.String).annotate({
+      description: "Short note shown in the confirmation popup.",
+    }),
   }),
-  success: Schema.Struct({ ...Project.fields, commitError: Schema.optional(Schema.String) }),
-  dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
+  success: Schema.Struct({
+    ...Project.fields,
+    commitError: Schema.optional(Schema.String),
+    attachedToThread: Schema.optional(Schema.Boolean),
+    managedProjectIds: Schema.optional(Schema.Array(ProjectId)),
+  }),
+  dependencies: [
+    ...shared.dependencies,
+    ManagedProjectFolders.ManagedProjectFolders,
+    ProjectActionRequests.ProjectActionRequests,
+  ],
 }).annotate(Tool.Destructive, true);
 const ProjectUpdateTool = Tool.make("zerocode_project_update", {
   ...shared,
@@ -101,18 +119,62 @@ const ProjectUpdateTool = Tool.make("zerocode_project_update", {
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("zerocode_project_delete", {
   ...shared,
-  description: "Delete one project. Nonempty needs `force: true`. Folder on disk stays.",
+  description:
+    "Delete a project. In a thread, opens a confirmation popup (keeps files on disk unless the user opts in; detaches from Super Projects). Outside a thread, nonempty needs `force: true`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
     force: Schema.optionalKey(Schema.Boolean),
+    reason: Schema.optional(Schema.String).annotate({
+      description: "Short note shown in the confirmation popup.",
+    }),
+  }),
+  success: Schema.Struct({
+    ...Project.fields,
+    detachedFromThread: Schema.optional(Schema.Boolean),
+    deletedFilesOnDisk: Schema.optional(Schema.Boolean),
   }),
   dependencies: [
     ...shared.dependencies,
     ProjectCloneTracker.ProjectCloneTracker,
     ManagedProjectFolders.ManagedProjectFolders,
+    ProjectActionRequests.ProjectActionRequests,
   ],
 }).annotate(Tool.Destructive, true);
+const SuperProjectOrganizeTool = Tool.make("zerocode_super_project_organize", {
+  ...shared,
+  description:
+    "Create a new Super Project (`mode:'new_thread'`) or reorganize projects under this thread (`mode:'current_thread'`). Opens an inline confirmation popup so the user can review/edit title, primary project, and subprojects.",
+  parameters: Schema.Struct({
+    mode: Schema.optional(ProjectActionOrganizeMode).annotate({
+      description:
+        "'current_thread' (default) updates this thread; 'new_thread' creates a new Super Project.",
+    }),
+    title: Schema.optional(TrimmedNonEmptyString),
+    primaryProjectId: Schema.optional(ProjectId).annotate({
+      description: "Primary project for mode:'new_thread' (defaults to current thread's project).",
+    }),
+    addProjectIds: Schema.optional(ManagedProjectIds),
+    removeProjectIds: Schema.optional(ManagedProjectIds),
+    managedProjectIds: Schema.optional(ManagedProjectIds).annotate({
+      description: "Full list of additional subprojects (replaces existing list).",
+    }),
+    reason: Schema.optional(Schema.String),
+  }),
+  success: Schema.Struct({
+    status: Schema.Literals(["completed", "declined", "cancelled", "timed_out"]),
+    mode: ProjectActionOrganizeMode,
+    threadId: Schema.optional(ThreadId),
+    link: Schema.optional(Schema.String),
+    title: Schema.optional(Schema.String),
+    primaryProjectId: Schema.optional(ProjectId),
+    managedProjectIds: Schema.optional(Schema.Array(ProjectId)),
+    note: Schema.optional(Schema.String),
+  }),
+  dependencies: [...shared.dependencies, ProjectActionRequests.ProjectActionRequests],
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const ProjectCloneTool = Tool.make("zerocode_project_clone", {
   ...shared,
   description:
@@ -206,5 +268,6 @@ export const ProjectToolkit = Toolkit.make(
   ProjectCreateTool,
   ProjectUpdateTool,
   ProjectDeleteTool,
+  SuperProjectOrganizeTool,
   ProjectCloneTool,
 );

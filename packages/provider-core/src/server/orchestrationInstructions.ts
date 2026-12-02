@@ -16,6 +16,7 @@ Ordinary coding tasks need no ZeroCode tools.
 - Another machine: \`zerocode_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to ZeroCode tools.
 - Unlinked ("delegate this to my vps"): \`zerocode_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
+- Projects & Super Projects: to create a project or subproject call \`zerocode_project_create\` (\`attachToThread:true\` adds it to this Super Project; omit \`workspaceRoot\` for a ZeroCode-managed folder), to delete one call \`zerocode_project_delete\`, and to create or reorganize a Super Project (\`mode:"new_thread"\` or \`"current_thread"\`) call \`zerocode_super_project_organize\` (list IDs first with \`zerocode_project_list\`). Each shows the user an inline confirmation popup.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
 - ZeroCode tools may load late. Try the name once before you call it absent.`,
   `### Visuals and preview

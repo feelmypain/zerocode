@@ -3,6 +3,7 @@ import type {
   ThreadPendingUserInput,
 } from "@zerocode/client-runtime/state/thread-requests";
 import { linkRequestTargetName } from "@zerocode/client-runtime/link-request";
+import { projectActionRequestHeadline } from "@zerocode/client-runtime/project-action-request";
 import { turnItemIsWorkspacePreparation } from "@zerocode/client-runtime/state/turn-item-presentation";
 import { formatSubagentDisplayTitle } from "@zerocode/client-runtime/state/subagent-display";
 import {
@@ -458,6 +459,13 @@ export function isLinkRequestActivityGroup(entry: ThreadFeedActivityGroup): bool
   );
 }
 
+export function isProjectActionRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+  return (
+    entry.activities.length === 1 &&
+    entry.activities[0]?.projectedItem.item.type === "project_action_request"
+  );
+}
+
 function isUserInputActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return entry.activities.some((activity) => activity.workEntry.questionAnswer !== undefined);
 }
@@ -500,7 +508,8 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "system_notice" ||
     item.type === "proposed_plan" ||
     item.type === "secret_request" ||
-    item.type === "link_request"
+    item.type === "link_request" ||
+    item.type === "project_action_request"
   );
 }
 
@@ -624,6 +633,8 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       return "lock";
     case "link_request":
       return "globe";
+    case "project_action_request":
+      return item.actionKind === "delete_project" ? "warning" : "wrench";
   }
 }
 
@@ -713,6 +724,8 @@ function itemSummary(
       return item.label;
     case "link_request":
       return resolve(msg("Link {target}", { target: linkRequestTargetName(item, resolve) }));
+    case "project_action_request":
+      return projectActionRequestHeadline(item, resolve);
     case "dynamic_tool": {
       const classified = classifyToolActivity({
         itemType: "dynamic_tool_call",
@@ -779,6 +792,8 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
     case "secret_request":
     case "link_request":
       return item.reason || null;
+    case "project_action_request":
+      return item.reason ?? item.targetWorkspaceRoot ?? item.proposedWorkspaceRoot ?? null;
     case "subagent":
       return item.result ?? item.progress ?? item.prompt;
     case "dynamic_tool":

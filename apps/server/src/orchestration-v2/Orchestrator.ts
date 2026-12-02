@@ -996,6 +996,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "link_request.record":
         yield* approvalAndInputCommands.dispatchLinkRequestRecord(command, events, effects);
         break;
+      case "project_action_request.record":
+        yield* approvalAndInputCommands.dispatchProjectActionRequestRecord(command, events);
+        break;
       default:
         return yield* dispatchUnsupported(command);
     }

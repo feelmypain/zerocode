@@ -59,6 +59,7 @@ import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectActionRequests from "../project/ProjectActionRequests.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import { mutateProjectWithClone } from "../project/ProjectMutation.ts";
@@ -313,6 +314,7 @@ export const makePreviewDeviceTerminalHandlers = Effect.fn("ws.handlers.previewD
     const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+    const projectActionRequests = yield* ProjectActionRequests.ProjectActionRequests;
     const taskFolders = yield* TaskFolders.TaskFolders;
     const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
 
@@ -374,6 +376,10 @@ export const makePreviewDeviceTerminalHandlers = Effect.fn("ws.handlers.previewD
               (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
             ),
           ),
+      [WS_METHODS.projectsAnswerActionRequest]: (input) =>
+        Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+          Effect.andThen(projectActionRequests.answer(input)),
+        ),
       [WS_METHODS.projectsCreateFromThread]: (input) =>
         scratchThreadPromotion
           .promote(input)

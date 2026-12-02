@@ -41,6 +41,7 @@ import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementSer
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as ProjectActionRequests from "../../../project/ProjectActionRequests.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -191,6 +192,7 @@ const clientLaunchHarness = (input: {
       workspaceScanDirectory: Effect.succeed,
     }),
     Layer.mock(PeerForwarding.PeerForwarding)({}),
+    Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
       isScratchProject: () => Effect.succeed(false),
@@ -1544,4 +1546,190 @@ it.effect("zerocode_thread_launch forwards managedProjectIds and surfaces valida
       message: "Managed project project:missing was not found.",
     });
   }),
+);
+
+it.effect(
+  "live threads route create, delete, and organize through confirmation popups even under auto mode, while plan mode is refused",
+  () =>
+    Effect.gen(function* () {
+      const createCalls: Array<unknown> = [];
+      const deleteCalls: Array<unknown> = [];
+      const organizeCalls: Array<unknown> = [];
+      const threadId = ThreadId.make("thread:live-caller");
+      const primaryProjectId = ProjectId.make("project:live-primary");
+      const extraProjectId = ProjectId.make("project:live-extra");
+      const createdProject: ProjectRecord = {
+        id: ProjectId.make("project:confirmed-sub"),
+        title: "billing-api",
+        workspaceRoot: "/repos/billing-api",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-06-01T12:00:00.000Z" as never,
+        updatedAt: "2026-06-01T12:00:00.000Z" as never,
+        deletedAt: null,
+      };
+
+      const makeThreadDeps = (interactionMode: "default" | "plan", runtimeMode: RuntimeMode) => {
+        const threadRecord = {
+          id: threadId,
+          projectId: primaryProjectId,
+          managedProjectIds: [extraProjectId],
+          title: "Super thread",
+          runtimeMode,
+          interactionMode,
+          archivedAt: null,
+          deletedAt: null,
+          activeRunId: "run:live" as never,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          pendingBackgroundTasks: [],
+          latestRun: {
+            runId: "run:live" as never,
+            status: "running" as const,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+        };
+        return Layer.mergeAll(
+          ServerConfig.layerTest(process.cwd(), { prefix: "zerocode-thread-action-" }).pipe(
+            Layer.provide(NodeServices.layer),
+          ),
+          Layer.succeed(McpInvocationContext.McpInvocationContext, {
+            environmentId: EnvironmentId.make("environment"),
+            requestNamespace: "provider-session:live",
+            thread: {
+              threadId,
+              providerSessionId: "provider-session:live",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration" as const]),
+            issuedAt: 1,
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(threadRecord as never),
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: threadRecord,
+                runs: [
+                  {
+                    id: "run:live",
+                    threadId,
+                    status: "running",
+                    rootNodeId: "node:live",
+                    providerInstanceId: ProviderInstanceId.make("codex"),
+                  },
+                ],
+              } as never),
+          }),
+          Layer.mock(ProjectActionRequests.ProjectActionRequests)({
+            requestCreate: (_scope, input) =>
+              Effect.sync(() => {
+                createCalls.push(input);
+                return {
+                  project: createdProject,
+                  attachedToThread: true,
+                  managedProjectIds: [extraProjectId, createdProject.id],
+                };
+              }),
+            requestDelete: (_scope, input) =>
+              Effect.sync(() => {
+                deleteCalls.push(input);
+                return {
+                  project: { ...createdProject, id: input.projectId },
+                  detachedFromThread: true,
+                  deletedFilesOnDisk: false,
+                };
+              }),
+            requestOrganizeSuperProject: (_scope, input) =>
+              Effect.sync(() => {
+                organizeCalls.push(input);
+                return {
+                  status: "completed" as const,
+                  mode: input.mode ?? "current_thread",
+                  threadId,
+                  title: input.title ?? "Platform",
+                  primaryProjectId,
+                  managedProjectIds: [extraProjectId],
+                };
+              }),
+          }),
+          Layer.mock(Project.ProjectService)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/tmp/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+          Layer.mock(Repositories.SourceControlRepositoryService)({}),
+          Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+            resolveLink: () => undefined,
+          }),
+          Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+          Layer.mock(VcsProcess.VcsProcess)({}),
+          Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+          Layer.mock(PeerForwarding.PeerForwarding)({}),
+          DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
+          ServerSettings.layerTest({}),
+          NodeServices.layer,
+          NodeCrypto.layer,
+        );
+      };
+
+      const autoDeps = makeThreadDeps("default", "auto");
+      const autoToolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(autoDeps)),
+        ),
+      );
+
+      const created = yield* autoToolkit
+        .handle("zerocode_project_create", {
+          title: "billing-api",
+          attachToThread: true,
+          reason: "Add subproject",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(autoDeps));
+      expect(createCalls).toHaveLength(1);
+      expect(created.at(-1)?.result).toMatchObject({
+        id: createdProject.id,
+        attachedToThread: true,
+      });
+
+      const deleted = yield* autoToolkit
+        .handle("zerocode_project_delete", { projectId: extraProjectId, reason: "Remove unused" })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(autoDeps));
+      expect(deleteCalls).toHaveLength(1);
+      expect(deleted.at(-1)?.result).toMatchObject({
+        id: extraProjectId,
+        detachedFromThread: true,
+        deletedFilesOnDisk: false,
+      });
+
+      const organized = yield* autoToolkit
+        .handle("zerocode_super_project_organize", {
+          mode: "new_thread",
+          title: "Platform",
+          primaryProjectId,
+          managedProjectIds: [extraProjectId],
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(autoDeps));
+      expect(organizeCalls).toHaveLength(1);
+      expect(organized.at(-1)?.result).toMatchObject({
+        status: "completed",
+        mode: "new_thread",
+      });
+
+      const planDeps = makeThreadDeps("plan", "full-access");
+      const planToolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(planDeps)),
+        ),
+      );
+      const blockedInPlan = yield* planToolkit
+        .handle("zerocode_project_create", { title: "blocked" })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(planDeps));
+      expect(blockedInPlan.at(-1)?.result).toMatchObject({
+        code: "interaction_mode_escalation_denied",
+      });
+      expect(createCalls).toHaveLength(1);
+    }),
 );

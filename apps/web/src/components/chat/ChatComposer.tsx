@@ -87,6 +87,8 @@ export type { ChatComposerHandle, ChatComposerProps } from "./chatComposerTypes"
 
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
+const NO_PROJECT_ACTION_REQUESTS: NonNullable<ChatComposerProps["pendingProjectActionRequests"]> =
+  [];
 
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
@@ -133,6 +135,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingApprovals,
     onHeldRequestIdsChange,
     pendingUserInputs: incomingPendingUserInputs,
+    pendingProjectActionRequests = NO_PROJECT_ACTION_REQUESTS,
+    isSubagentThread = false,
     activePendingIsResponding: incomingPendingIsResponding,
     respondingRequestIds,
     runtimeMode,
@@ -1247,6 +1251,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         runtimeModeCeilingFallback={runtimeModeCeilingFallback}
         handleRuntimeModeChange={handleRuntimeModeChange}
         pendingUserInputs={pendingUserInputs}
+        pendingProjectActionRequests={pendingProjectActionRequests}
+        isSubagentThread={isSubagentThread}
+        activeProjectId={activeProjectId}
         activePendingUserInput={activePendingUserInput}
         activePendingIsResponding={activePendingIsResponding}
         respondingRequestIds={respondingRequestIds}

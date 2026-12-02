@@ -1,6 +1,8 @@
 import { useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@zerocode/client-runtime/environment";
+import type { ProjectActionRequestItem } from "@zerocode/client-runtime/project-action-request";
 import type {
+  ProjectId,
   ResponseContextRecord,
   RuntimeMode,
   RuntimeRequestId,
@@ -18,6 +20,7 @@ import { Button } from "../ui/button";
 import { ComposerBanner } from "./ComposerBanner";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
+import { ComposerPendingProjectActionPanel } from "./ComposerPendingProjectActionPanel";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { runtimeModeConfig } from "./runtimeModeConfig";
@@ -34,6 +37,9 @@ interface ChatComposerBannerDockProps {
   readonly runtimeModeCeilingFallback: RuntimeMode | undefined;
   readonly handleRuntimeModeChange: (mode: RuntimeMode) => void;
   readonly pendingUserInputs: PendingUserInput[];
+  readonly pendingProjectActionRequests?: ReadonlyArray<ProjectActionRequestItem>;
+  readonly isSubagentThread?: boolean;
+  readonly activeProjectId?: ProjectId | null;
   readonly activePendingUserInput: PendingUserInput | null;
   readonly activePendingIsResponding: boolean;
   readonly respondingRequestIds: RuntimeRequestId[];
@@ -63,6 +69,9 @@ export function ChatComposerBannerDock(props: ChatComposerBannerDockProps) {
     runtimeModeCeilingFallback,
     handleRuntimeModeChange,
     pendingUserInputs,
+    pendingProjectActionRequests = [],
+    isSubagentThread = false,
+    activeProjectId = null,
     activePendingUserInput,
     activePendingIsResponding,
     respondingRequestIds,
@@ -81,8 +90,14 @@ export function ChatComposerBannerDock(props: ChatComposerBannerDockProps) {
   const navigate = useNavigate();
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
 
-  const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0;
-  const showComposerTopDrawer = pendingUserInputs.length > 0;
+  const activeProjectAction =
+    pendingUserInputs.length === 0 ? (pendingProjectActionRequests[0] ?? null) : null;
+  const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0 || activeProjectAction !== null;
+  const showComposerTopDrawer = hasBlockingComposerTopDrawer;
+  const topDrawerVariant =
+    pendingUserInputs.length === 0 && activeProjectAction?.actionKind === "delete_project"
+      ? "warning"
+      : "info";
 
   const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
     ? [
@@ -165,7 +180,7 @@ export function ChatComposerBannerDock(props: ChatComposerBannerDockProps) {
         <ComposerBannerStack items={shelfItems} />
         {showComposerTopDrawer ? (
           <ComposerBanner.Attachment>
-            <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
+            <ComposerBanner.Root data-chat-composer-top-drawer="true" variant={topDrawerVariant}>
               {pendingUserInputs.length > 0 ? (
                 <ComposerPendingUserInputPanel
                   pendingUserInputs={pendingUserInputs}
@@ -182,6 +197,14 @@ export function ChatComposerBannerDock(props: ChatComposerBannerDockProps) {
                   onToggleOption={onSelectActivePendingUserInputOption}
                   onAdvance={onAdvanceActivePendingUserInput}
                   onDismiss={onDismissActivePendingUserInput}
+                />
+              ) : activeProjectAction !== null ? (
+                <ComposerPendingProjectActionPanel
+                  environmentId={routeThreadRef.environmentId}
+                  requests={pendingProjectActionRequests}
+                  disabled={!canOperateThread}
+                  isSubagentThread={isSubagentThread}
+                  threadPrimaryProjectId={activeProjectId}
                 />
               ) : null}
             </ComposerBanner.Root>

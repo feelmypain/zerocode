@@ -42,6 +42,7 @@ import * as ServerHttp from "../http.ts";
 import { rpcInstrumentationLayer } from "../observability/RpcInstrumentation.ts";
 import * as PeerClientPairing from "../peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
+import * as ProjectActionRequests from "../project/ProjectActionRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -345,6 +346,7 @@ describe("ephemeral threads", () => {
           Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
           Layer.mock(PeerLinks.PeerLinks)({}),
           Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+          Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
           Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
           Layer.mock(PeerClientPairing.PeerClientPairing)({}),
           Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
