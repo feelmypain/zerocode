@@ -37,7 +37,22 @@ import {
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
 } from "@zerocode/client-runtime/state/thread-sort";
-import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@zerocode/contracts";
+import {
+  collectActiveSuperProjectMemberKeys,
+  filterTopLevelInboxActiveThreads,
+  isSuperProjectThread,
+  resolveSuperProjectChildThreadStatus,
+  resolveSuperProjectChildThreads,
+  resolveSuperProjectMemberStatusDot,
+  type SuperProjectChildThreadStatus,
+  type SuperProjectMemberStatusDot,
+} from "@zerocode/client-runtime/state/super-projects";
+import {
+  isListedThreadLineage,
+  normalizeManagedProjectIds,
+  type EnvironmentId,
+  type ProjectId,
+} from "@zerocode/contracts";
 import type { SnoozePresetSetting } from "@zerocode/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -426,6 +441,17 @@ export function getThreadListV2OrderedSection(input: {
   return applyPendingThreadOrder(ordered, input.section, pending);
 }
 
+export interface ThreadListV2SuperProjectChildItem {
+  readonly thread: EnvironmentThreadShell;
+  readonly status: SuperProjectChildThreadStatus | null;
+}
+
+export interface ThreadListV2SuperProjectSummary {
+  readonly memberStatusDots: Readonly<Record<string, SuperProjectMemberStatusDot>>;
+  readonly overallStatusDot: SuperProjectMemberStatusDot | null;
+  readonly childThreads: ReadonlyArray<ThreadListV2SuperProjectChildItem>;
+}
+
 export interface ThreadListV2Item {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
@@ -433,6 +459,7 @@ export interface ThreadListV2Item {
   readonly pinned: boolean;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
+  readonly superProjectSummary?: ThreadListV2SuperProjectSummary;
 }
 
 export interface ThreadListV2Layout {
@@ -464,6 +491,8 @@ export interface ThreadListV2ThreadListItem {
   readonly hasQueuedMessages: boolean;
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
+  /** Include collapse state in item equality so toggling one Super Project only updates that row. */
+  readonly superProjectCollapsed?: boolean;
 }
 
 export interface ThreadListV2PendingListItem {
@@ -518,6 +547,30 @@ export function isThreadListV2ListItem(value: {
   );
 }
 
+function superProjectSummariesAreEqual(
+  left: ThreadListV2SuperProjectSummary | undefined,
+  right: ThreadListV2SuperProjectSummary | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  if (left.overallStatusDot !== right.overallStatusDot) return false;
+  if (left.childThreads.length !== right.childThreads.length) return false;
+  const leftKeys = Object.keys(left.memberStatusDots);
+  const rightKeys = Object.keys(right.memberStatusDots);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (left.memberStatusDots[key] !== right.memberStatusDots[key]) return false;
+  }
+  for (let index = 0; index < left.childThreads.length; index += 1) {
+    const leftChild = left.childThreads[index]!;
+    const rightChild = right.childThreads[index]!;
+    if (leftChild.thread !== rightChild.thread || leftChild.status !== rightChild.status) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Compare rebuilt items by content so minute ticks and partition runs do not re-render every mounted row. */
 export function threadListV2ListItemsAreEqual(
   previous: ThreadListV2ListItem,
@@ -533,13 +586,18 @@ export function threadListV2ListItemsAreEqual(
         previous.item.snoozed === item.item.snoozed &&
         previous.item.pinned === item.item.pinned &&
         previous.item.wokeAt === item.item.wokeAt &&
+        superProjectSummariesAreEqual(
+          previous.item.superProjectSummary,
+          item.item.superProjectSummary,
+        ) &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
         previous.snoozePresetMinute === item.snoozePresetMinute &&
         previous.showTrailingDivider === item.showTrailingDivider &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
         previous.canMoveUp === item.canMoveUp &&
-        previous.canMoveDown === item.canMoveDown
+        previous.canMoveDown === item.canMoveDown &&
+        previous.superProjectCollapsed === item.superProjectCollapsed
       );
     case "v2-pending":
       return (
@@ -612,11 +670,15 @@ export function buildThreadListV2ListItems(input: {
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
+  readonly collapsedSuperProjectKeys?: ReadonlySet<string>;
   readonly shelfPreferencesLoading?: boolean;
   readonly resolve?: MessageResolver;
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
+  const collapsedSuperProjectKeys = input.collapsedSuperProjectKeys?.size
+    ? input.collapsedSuperProjectKeys
+    : undefined;
   const threadItems = input.items.map((item): ThreadListV2ListItem => {
     const snoozeWakeLabelText =
       item.snoozed && item.thread.snoozedUntil != null && input.snoozeLabelNow !== undefined
@@ -630,22 +692,24 @@ export function buildThreadListV2ListItems(input: {
       canSnooze(item.thread, { now: input.snoozeLabelNow })
         ? input.snoozeLabelNow
         : undefined;
-    const move =
-      item.variant === "card"
-        ? input.moveAvailability?.get(`${item.thread.environmentId}:${item.thread.id}`)
-        : undefined;
+    const threadKey = `${item.thread.environmentId}:${item.thread.id}`;
+    const move = item.variant === "card" ? input.moveAvailability?.get(threadKey) : undefined;
+    const superProjectCollapsed =
+      item.variant === "card" &&
+      item.thread.managedProjectIds.length > 0 &&
+      collapsedSuperProjectKeys?.has(threadKey) === true;
     return {
       type: "v2-thread",
-      key: `v2-thread:${item.thread.environmentId}:${item.thread.id}`,
+      key: `v2-thread:${threadKey}`,
       item,
       snoozeWakeLabelText,
       timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
       snoozePresetMinute,
       showTrailingDivider: false,
-      hasQueuedMessages:
-        queuedThreadKeys?.has(`${item.thread.environmentId}:${item.thread.id}`) === true,
+      hasQueuedMessages: queuedThreadKeys?.has(threadKey) === true,
       canMoveUp: move?.canMoveUp === true,
       canMoveDown: move?.canMoveDown === true,
+      ...(superProjectCollapsed ? { superProjectCollapsed: true } : {}),
     };
   });
   const pendingItems = input.pendingTasks.map((pendingTask, index): ThreadListV2ListItem => ({
@@ -884,9 +948,89 @@ export function buildThreadListV2Items(input: {
     };
   }
 
+  const activeSuperProjectThreads = [...pinned, ...active, ...working].filter((thread) =>
+    isSuperProjectThread(thread),
+  );
+  const superProjectMemberKeys =
+    activeSuperProjectThreads.length > 0
+      ? collectActiveSuperProjectMemberKeys(activeSuperProjectThreads)
+      : null;
+  const visibleActive =
+    superProjectMemberKeys !== null && superProjectMemberKeys.size > 0
+      ? filterTopLevelInboxActiveThreads({
+          threads: active,
+          superProjectMemberKeys,
+          isScopedToProjects: projectKeys !== null,
+        })
+      : active;
+
+  let superProjectSummaryByKey: Map<string, ThreadListV2SuperProjectSummary> | null = null;
+  if (activeSuperProjectThreads.length > 0 && superProjectMemberKeys !== null) {
+    const threadsByMemberProject = new Map<string, EnvironmentThreadShell[]>();
+    for (const thread of listedThreads) {
+      const memberKey = `${thread.environmentId}:${thread.projectId}`;
+      if (!superProjectMemberKeys.has(memberKey)) continue;
+      const bucket = threadsByMemberProject.get(memberKey);
+      if (bucket) bucket.push(thread);
+      else threadsByMemberProject.set(memberKey, [thread]);
+    }
+    const snoozedSet = new Set(snoozed);
+    const settledSet = new Set(settled);
+    superProjectSummaryByKey = new Map();
+    for (const superThread of activeSuperProjectThreads) {
+      const managedIds = normalizeManagedProjectIds(
+        superThread.managedProjectIds,
+        superThread.projectId,
+      );
+      if (managedIds.length === 0) continue;
+      const memberProjectIds = [superThread.projectId, ...managedIds];
+      const memberStatusDots: Record<string, SuperProjectMemberStatusDot> = {};
+      const allMemberChildren: EnvironmentThreadShell[] = [];
+      const activeChildThreads: EnvironmentThreadShell[] = [];
+      for (const memberProjectId of memberProjectIds) {
+        const candidates =
+          threadsByMemberProject.get(`${superThread.environmentId}:${memberProjectId}`) ?? [];
+        const memberChildren = resolveSuperProjectChildThreads({
+          threads: candidates,
+          environmentId: superThread.environmentId,
+          memberProjectId,
+          superThreadId: superThread.id,
+        });
+        if (memberChildren.length === 0) continue;
+        const nonSnoozedChildren = memberChildren.filter((child) => !snoozedSet.has(child));
+        allMemberChildren.push(...nonSnoozedChildren);
+        const dot = resolveSuperProjectMemberStatusDot(nonSnoozedChildren, now);
+        if (dot !== null) {
+          memberStatusDots[memberProjectId] = dot;
+        }
+        if (projectKeys === null) {
+          for (const child of nonSnoozedChildren) {
+            if (!settledSet.has(child)) {
+              activeChildThreads.push(child);
+            }
+          }
+        }
+      }
+      activeChildThreads.sort((left, right) => {
+        const byTime =
+          parseTimestampMs(resolveThreadActivityTimestamp(right) ?? right.createdAt) -
+          parseTimestampMs(resolveThreadActivityTimestamp(left) ?? left.createdAt);
+        return byTime !== 0 ? byTime : left.id.localeCompare(right.id);
+      });
+      superProjectSummaryByKey.set(`${superThread.environmentId}:${superThread.id}`, {
+        memberStatusDots,
+        overallStatusDot: resolveSuperProjectMemberStatusDot(allMemberChildren, now),
+        childThreads: activeChildThreads.map((child) => ({
+          thread: child,
+          status: resolveSuperProjectChildThreadStatus(child, now),
+        })),
+      });
+    }
+  }
+
   const orderedActive = workingShelfEnabled
-    ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
-    : applyPendingThreadOrder(sortThreadsForListV2(active), "active", pending);
+    ? sortInboxThreadsByReturn(visibleActive, input.inboxReturnAt)
+    : applyPendingThreadOrder(sortThreadsForListV2(visibleActive), "active", pending);
   const orderedWorking = sortWorkingThreadsBySend(working);
   const orderedSnoozed = [...snoozed].sort(
     (left, right) =>
@@ -931,40 +1075,33 @@ export function buildThreadListV2Items(input: {
         );
 
   const items: ThreadListV2Item[] = [];
+  const pushCardItem = (thread: EnvironmentThreadShell, pinnedRow: boolean) => {
+    const superProjectSummary = superProjectSummaryByKey?.get(
+      `${thread.environmentId}:${thread.id}`,
+    );
+    items.push({
+      thread,
+      variant: "card",
+      snoozed: false,
+      pinned: pinnedRow,
+      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+      isLast: false,
+      ...(superProjectSummary !== undefined ? { superProjectSummary } : {}),
+    });
+  };
   for (const thread of applyPendingThreadOrder(
     sortPinnedThreadsByOrderKey(pinned),
     "pinned",
     pending,
   )) {
-    items.push({
-      thread,
-      variant: "card",
-      snoozed: false,
-      pinned: true,
-      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
-      isLast: false,
-    });
+    pushCardItem(thread, true);
   }
   for (const thread of orderedActive) {
-    items.push({
-      thread,
-      variant: "card",
-      snoozed: false,
-      pinned: false,
-      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
-      isLast: false,
-    });
+    pushCardItem(thread, false);
   }
   const workingShelfHeaderIndex = orderedWorking.length > 0 ? items.length : null;
   for (const thread of visibleWorking) {
-    items.push({
-      thread,
-      variant: "card",
-      snoozed: false,
-      pinned: false,
-      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
-      isLast: false,
-    });
+    pushCardItem(thread, false);
   }
   const snoozedShelfHeaderIndex = orderedSnoozed.length > 0 ? items.length : null;
   for (const thread of visibleSnoozed) {

@@ -26,6 +26,10 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
 } from "@zerocode/client-runtime/state/models";
+import type {
+  SuperProjectChildThreadStatus,
+  SuperProjectMemberStatusDot,
+} from "@zerocode/client-runtime/state/super-projects";
 import {
   AuthOrchestrationOperateScope,
   normalizeManagedProjectIds,
@@ -57,7 +61,7 @@ import {
 } from "../../components/ProviderIcon";
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
-import { scopedProjectKey } from "../../lib/scopedEntities";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -77,7 +81,7 @@ import { useThreadPr } from "../../state/use-thread-pr";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
-import { canThreadManageProjects } from "./ThreadManagedProjectsSheet";
+import { canThreadManageProjects } from "./thread-managed-projects-eligibility";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { threadCanArchive } from "../home/threadArchive";
 import { useCanShareWithGuest } from "./useCanShareWithGuest";
@@ -94,10 +98,12 @@ import {
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
   type ThreadListV2Status,
+  type ThreadListV2SuperProjectSummary,
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldRecedeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
+import { useUiStyle } from "../../components/ui/uiStyleContext";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
@@ -167,10 +173,17 @@ const TABULAR_DURATION_STYLE = {
   fontVariant: ["tabular-nums"],
 } as const;
 
+const MONO_TABULAR_DURATION_STYLE = {
+  fontFamily: MONO_FONT,
+  fontWeight: "700",
+  fontVariant: ["tabular-nums"],
+} as const;
+
 function ThreadListV2Duration(props: {
   readonly environmentId: EnvironmentId;
   readonly startedAt: string | null;
   readonly leadingSpace: boolean;
+  readonly preferMonospace?: boolean;
 }) {
   const messages = useMessages();
   const startedAtMs = Date.parse(props.startedAt ?? "");
@@ -179,7 +192,7 @@ function ThreadListV2Duration(props: {
   return (
     <>
       {props.leadingSpace ? " " : null}
-      <RNText style={TABULAR_DURATION_STYLE}>
+      <RNText style={props.preferMonospace ? MONO_TABULAR_DURATION_STYLE : TABULAR_DURATION_STYLE}>
         {formatWorkingDurationLabel(
           toServerClock(props.environmentId, nowMs) - startedAtMs,
           messages,
@@ -490,9 +503,13 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     Platform.OS === "android" ? androidTitleLineHeight : titleTypography.lineHeight * fontScale;
   const dormant = useSwipeRowDormant(props.activationKey);
   const theme = useUniwindTheme();
+  const { uiStyle, uiStyleTokens } = useUiStyle();
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected ?? false;
-  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
+  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected, {
+    uiStyle,
+    uiStyleTokens,
+  });
   const gt = useGT();
   const m = useMessages();
   const isDraft = pendingTask.kind === "draft";
@@ -750,7 +767,61 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
 });
 
 const MAX_VISIBLE_MANAGED_PROJECT_CHIPS = 2;
+const MAX_VISIBLE_SUPER_PROJECT_CHILD_THREADS = 4;
 const EMPTY_MANAGED_PROJECT_IDS: ReadonlyArray<ProjectId> = [];
+
+const SUPER_PROJECT_MEMBER_DOT_CLASS: Record<SuperProjectMemberStatusDot, string> = {
+  attention: "bg-warning-foreground",
+  failed: "bg-danger-foreground",
+  unread: "bg-adaptive-emerald-700-300",
+  working: "bg-adaptive-sky-600-400",
+};
+
+const SUPER_PROJECT_CHILD_STATUS_STYLE: Record<
+  SuperProjectChildThreadStatus,
+  { readonly dotClassName: string; readonly textClassName: string; readonly label: string }
+> = {
+  approval: {
+    dotClassName: "bg-warning-foreground",
+    textClassName: "text-warning-foreground",
+    label: msg("Approval", { $context: "thread status, waiting for approval" }),
+  },
+  input: {
+    dotClassName: "bg-adaptive-indigo-600-300",
+    textClassName: "text-adaptive-indigo-600-300",
+    label: msg("Input", { $context: "thread status, waiting for user input" }),
+  },
+  request: {
+    dotClassName: "bg-adaptive-fuchsia-600-300",
+    textClassName: "text-adaptive-fuchsia-600-300",
+    label: msg("Request", { $context: "thread status, a guest request is waiting" }),
+  },
+  limited: {
+    dotClassName: "bg-warning-foreground",
+    textClassName: "text-warning-foreground",
+    label: msg("Limited", { $context: "thread status, usage limit reached" }),
+  },
+  failed: {
+    dotClassName: "bg-danger-foreground",
+    textClassName: "text-danger-foreground",
+    label: msg("Failed", { $context: "thread status" }),
+  },
+  working: {
+    dotClassName: "bg-adaptive-sky-600-400",
+    textClassName: "text-adaptive-sky-600-400",
+    label: msg("Working", { $context: "thread status" }),
+  },
+  woke: {
+    dotClassName: "bg-warning-foreground",
+    textClassName: "text-warning-foreground",
+    label: msg("Woke", { $context: "thread came back from snooze" }),
+  },
+  done: {
+    dotClassName: "bg-adaptive-emerald-700-300",
+    textClassName: "text-adaptive-emerald-700-300",
+    label: msg("Done", { $context: "thread status, turn finished" }),
+  },
+};
 
 function ThreadListV2ManagedProjects(props: {
   readonly environmentId: EnvironmentId;
@@ -761,93 +832,286 @@ function ThreadListV2ManagedProjects(props: {
   readonly textClassName: string;
   readonly iconTintClassName: string;
   readonly paddingLeft: number;
+  readonly collapsed?: boolean;
+  readonly onToggleCollapsed?: () => void;
+  readonly superProjectSummary?: ThreadListV2SuperProjectSummary;
+  readonly selectedThreadKey?: string | null;
   readonly onSelectManagedProject?: (project: EnvironmentProject) => void;
+  readonly onSelectChildThread?: (thread: EnvironmentThreadShell) => void;
 }) {
   const gt = useGT();
-  const visibleIds = props.managedProjectIds.slice(0, MAX_VISIBLE_MANAGED_PROJECT_CHIPS);
-  const resolved = visibleIds.flatMap((projectId) => {
-    const project = props.projectByKey?.get(scopedProjectKey(props.environmentId, projectId));
-    return project ? [project] : [];
-  });
-  const overflowCount = props.managedProjectIds.length - resolved.length;
+  const m = useMessages();
   const chipBgClassName = props.selected
     ? "bg-thread-selected-foreground/15"
     : props.sidebarPane
       ? "border border-drawer-border"
       : "bg-subtle";
 
+  if (props.collapsed === true) {
+    const overallDot = props.superProjectSummary?.overallStatusDot ?? null;
+    const summaryContent = (
+      <>
+        <SymbolView
+          name="chevron.right"
+          size={10}
+          tintColorClassName={props.iconTintClassName}
+          type="monochrome"
+        />
+        <Text className={cn("text-2xs font-zerocode-medium", props.textClassName)}>
+          {gt("{count, plural, one {{count} project} other {{count} projects}}", {
+            count: props.managedProjectIds.length,
+          })}
+        </Text>
+        {overallDot !== null ? (
+          <View
+            accessibilityLabel={overallDot}
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              SUPER_PROJECT_MEMBER_DOT_CLASS[overallDot],
+            )}
+          />
+        ) : null}
+      </>
+    );
+
+    return (
+      <View className="mt-1 flex-row items-center gap-1" style={{ paddingLeft: props.paddingLeft }}>
+        {props.onToggleCollapsed ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Show projects")}
+            accessibilityState={{ expanded: false }}
+            className={cn("flex-row items-center gap-1 rounded-md px-1.5 py-0.5", chipBgClassName)}
+            hitSlop={4}
+            onPress={(event) => {
+              event?.stopPropagation?.();
+              props.onToggleCollapsed?.();
+            }}
+            // Handle long-press so opening the iOS row menu cannot also toggle on release.
+            onLongPress={() => undefined}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          >
+            {summaryContent}
+          </Pressable>
+        ) : (
+          <View
+            className={cn("flex-row items-center gap-1 rounded-md px-1.5 py-0.5", chipBgClassName)}
+          >
+            {summaryContent}
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  const visibleIds = props.managedProjectIds.slice(0, MAX_VISIBLE_MANAGED_PROJECT_CHIPS);
+  const resolved = visibleIds.flatMap((projectId) => {
+    const project = props.projectByKey?.get(scopedProjectKey(props.environmentId, projectId));
+    return project ? [project] : [];
+  });
+  const overflowCount = props.managedProjectIds.length - resolved.length;
+  const memberStatusDots = props.superProjectSummary?.memberStatusDots;
+  const childThreads = props.superProjectSummary?.childThreads ?? [];
+  const visibleChildThreads = childThreads.slice(0, MAX_VISIBLE_SUPER_PROJECT_CHILD_THREADS);
+  const overflowChildCount = childThreads.length - visibleChildThreads.length;
+
   return (
-    <View className="mt-1 flex-row items-center gap-1" style={{ paddingLeft: props.paddingLeft }}>
-      {resolved.map((project) => {
-        const chipContent = (
-          <>
-            <ProjectFavicon
-              environmentId={props.environmentId}
-              faviconPath={project.faviconPath}
-              projectIcon={project.projectIcon}
-              size={12}
-              projectTitle={project.title}
-              workspaceRoot={project.workspaceRoot}
+    <View className="mt-1" style={{ paddingLeft: props.paddingLeft }}>
+      <View className="flex-row items-center gap-1">
+        {props.onToggleCollapsed ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Hide projects")}
+            accessibilityState={{ expanded: true }}
+            className={cn("items-center justify-center rounded-md px-1 py-0.5", chipBgClassName)}
+            hitSlop={4}
+            onPress={(event) => {
+              event?.stopPropagation?.();
+              props.onToggleCollapsed?.();
+            }}
+            // Handle long-press so opening the iOS row menu cannot also toggle on release.
+            onLongPress={() => undefined}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          >
+            <SymbolView
+              name="chevron.down"
+              size={10}
+              tintColorClassName={props.iconTintClassName}
+              type="monochrome"
             />
-            <Text className={cn("shrink text-2xs", props.textClassName)} numberOfLines={1}>
-              {project.title}
-            </Text>
-          </>
-        );
-        if (props.onSelectManagedProject) {
+          </Pressable>
+        ) : null}
+        {resolved.map((project) => {
+          const memberDot = memberStatusDots?.[project.id] ?? null;
+          const chipContent = (
+            <>
+              <ProjectFavicon
+                environmentId={props.environmentId}
+                faviconPath={project.faviconPath}
+                projectIcon={project.projectIcon}
+                size={12}
+                projectTitle={project.title}
+                workspaceRoot={project.workspaceRoot}
+              />
+              <Text className={cn("shrink text-2xs", props.textClassName)} numberOfLines={1}>
+                {project.title}
+              </Text>
+              {memberDot !== null ? (
+                <View
+                  accessibilityLabel={memberDot}
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    SUPER_PROJECT_MEMBER_DOT_CLASS[memberDot],
+                  )}
+                />
+              ) : null}
+            </>
+          );
+          if (props.onSelectManagedProject) {
+            return (
+              <Pressable
+                key={project.id}
+                accessibilityRole="button"
+                accessibilityLabel={gt("Filter threads by {project}", { project: project.title })}
+                className={cn(
+                  "max-w-[116px] flex-row items-center gap-1 rounded-md px-1.5 py-0.5",
+                  chipBgClassName,
+                )}
+                hitSlop={4}
+                onPress={(event) => {
+                  event?.stopPropagation?.();
+                  props.onSelectManagedProject?.(project);
+                }}
+                // Handle long-press so opening the iOS row menu cannot also trigger the chip on release.
+                onLongPress={() => undefined}
+                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+              >
+                {chipContent}
+              </Pressable>
+            );
+          }
           return (
-            <Pressable
+            <View
               key={project.id}
-              accessibilityRole="button"
-              accessibilityLabel={gt("Filter threads by {project}", { project: project.title })}
               className={cn(
                 "max-w-[116px] flex-row items-center gap-1 rounded-md px-1.5 py-0.5",
                 chipBgClassName,
               )}
-              hitSlop={4}
-              onPress={(event) => {
-                event?.stopPropagation?.();
-                props.onSelectManagedProject?.(project);
-              }}
-              // Handle long-press so opening the iOS row menu cannot also trigger the chip on release.
-              onLongPress={() => undefined}
-              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
             >
               {chipContent}
-            </Pressable>
+            </View>
           );
-        }
-        return (
+        })}
+        {overflowCount > 0 ? (
           <View
-            key={project.id}
-            className={cn(
-              "max-w-[116px] flex-row items-center gap-1 rounded-md px-1.5 py-0.5",
-              chipBgClassName,
-            )}
+            className={cn("flex-row items-center gap-1 rounded-md px-1.5 py-0.5", chipBgClassName)}
           >
-            {chipContent}
+            {resolved.length === 0 ? (
+              <SymbolView
+                name="folder"
+                size={11}
+                tintColorClassName={props.iconTintClassName}
+                type="monochrome"
+              />
+            ) : null}
+            <Text className={cn("text-2xs font-zerocode-medium", props.textClassName)}>
+              {resolved.length === 0
+                ? gt("{count, plural, one {+{count} project} other {+{count} projects}}", {
+                    count: overflowCount,
+                  })
+                : gt("+{count}", { count: overflowCount })}
+            </Text>
           </View>
-        );
-      })}
-      {overflowCount > 0 ? (
+        ) : null}
+      </View>
+      {visibleChildThreads.length > 0 && props.onSelectChildThread ? (
         <View
-          className={cn("flex-row items-center gap-1 rounded-md px-1.5 py-0.5", chipBgClassName)}
+          className={cn(
+            "mt-1.5 gap-0.5 border-l pl-2",
+            props.selected
+              ? "border-thread-selected-foreground/25"
+              : props.sidebarPane
+                ? "border-drawer-border"
+                : "border-border",
+          )}
         >
-          {resolved.length === 0 ? (
-            <SymbolView
-              name="folder"
-              size={11}
-              tintColorClassName={props.iconTintClassName}
-              type="monochrome"
-            />
+          {visibleChildThreads.map(({ thread: childThread, status }) => {
+            const childKey = scopedThreadKey(childThread.environmentId, childThread.id);
+            const childSelected = props.selectedThreadKey === childKey;
+            const childProject = props.projectByKey?.get(
+              scopedProjectKey(childThread.environmentId, childThread.projectId),
+            );
+            const statusStyle = status !== null ? SUPER_PROJECT_CHILD_STATUS_STYLE[status] : null;
+            const statusLabel = statusStyle !== null ? m(statusStyle.label) : null;
+            return (
+              <Pressable
+                key={childKey}
+                accessibilityRole="button"
+                accessibilityLabel={[childThread.title, statusLabel].filter(Boolean).join(", ")}
+                accessibilityState={{ selected: childSelected }}
+                className={cn(
+                  "flex-row items-center gap-1.5 rounded-md px-1.5 py-1",
+                  childSelected &&
+                    (props.selected
+                      ? "bg-thread-selected-foreground/15"
+                      : props.sidebarPane
+                        ? "bg-thread-hover"
+                        : "bg-subtle"),
+                )}
+                hitSlop={2}
+                onPress={(event) => {
+                  event?.stopPropagation?.();
+                  props.onSelectChildThread?.(childThread);
+                }}
+                onLongPress={() => undefined}
+                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+              >
+                {childProject ? (
+                  <ProjectFavicon
+                    environmentId={childThread.environmentId}
+                    faviconPath={childProject.faviconPath}
+                    projectIcon={childProject.projectIcon}
+                    size={12}
+                    projectTitle={childProject.title}
+                    workspaceRoot={childProject.workspaceRoot}
+                  />
+                ) : null}
+                {statusStyle !== null ? (
+                  <View
+                    className={cn("size-1.5 shrink-0 rounded-full", statusStyle.dotClassName)}
+                  />
+                ) : null}
+                <Text
+                  className={cn(
+                    "min-w-0 flex-1 text-xs",
+                    childSelected ? "font-zerocode-medium" : undefined,
+                    props.textClassName,
+                  )}
+                  numberOfLines={1}
+                >
+                  {childThread.title}
+                </Text>
+                {statusLabel !== null && statusStyle !== null ? (
+                  <Text
+                    className={cn(
+                      "shrink-0 text-2xs font-zerocode-medium",
+                      props.selected
+                        ? selectedThreadRowColors.foregroundClassName
+                        : statusStyle.textClassName,
+                    )}
+                    numberOfLines={1}
+                  >
+                    {statusLabel}
+                  </Text>
+                ) : null}
+              </Pressable>
+            );
+          })}
+          {overflowChildCount > 0 ? (
+            <Text className={cn("px-1.5 py-0.5 text-2xs", props.textClassName)}>
+              {gt("+{count} more", { count: overflowChildCount })}
+            </Text>
           ) : null}
-          <Text className={cn("text-2xs font-zerocode-medium", props.textClassName)}>
-            {resolved.length === 0
-              ? gt("{count, plural, one {+{count} project} other {+{count} projects}}", {
-                  count: overflowCount,
-                })
-              : gt("+{count}", { count: overflowCount })}
-          </Text>
         </View>
       ) : null}
     </View>
@@ -873,9 +1137,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly pane?: "screen" | "sidebar";
   readonly showTrailingDivider?: boolean;
   readonly selected?: boolean;
+  readonly selectedThreadKey?: string | null;
+  readonly superProjectCollapsed?: boolean;
+  readonly superProjectSummary?: ThreadListV2SuperProjectSummary;
   readonly fullSwipeWidth?: number;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onSelectManagedProject?: (project: EnvironmentProject) => void;
+  readonly onToggleSuperProjectCollapsed?: (thread: EnvironmentThreadShell) => void;
   readonly onOpenThreadPullRequests: (
     thread: EnvironmentThreadShell,
     pr: ThreadPrPresentation,
@@ -943,6 +1211,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     onUnpinThread,
     onSetThreadAutoSettle,
     onMoveThread,
+    onToggleSuperProjectCollapsed,
   } = props;
   const snoozedRow = props.snoozed === true;
   const pinnedRow = props.pinned === true;
@@ -977,9 +1246,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   }, [onOpenThreadPullRequests, pr, thread]);
 
   const theme = useUniwindTheme();
+  const { uiStyle, uiStyleTokens } = useUiStyle();
+  const preferMonospace = uiStyleTokens.preferMonospace;
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
-  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
+  const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected, {
+    uiStyle,
+    uiStyleTokens,
+  });
 
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
@@ -1188,6 +1462,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const canManageProjects = canOperateThread && canThreadManageProjects(thread);
+  const hasManagedProjects = managedProjectIds.length > 0;
+  const superProjectCollapsed = props.superProjectCollapsed === true;
   const titleMenuItems = useMemo<MenuAction[]>(
     () => [
       {
@@ -1214,6 +1490,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             } satisfies MenuAction,
           ]
         : []),
+      ...(hasManagedProjects && onToggleSuperProjectCollapsed !== undefined
+        ? [
+            {
+              id: "toggle-super-project-collapse",
+              title: superProjectCollapsed ? gt("Show projects") : gt("Hide projects"),
+              image: superProjectCollapsed ? "chevron.down" : "chevron.right",
+            } satisfies MenuAction,
+          ]
+        : []),
       ...(canTurnIntoProject
         ? [
             {
@@ -1229,7 +1514,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       canManageProjects,
       canTurnIntoProject,
       gt,
+      hasManagedProjects,
       m,
+      onToggleSuperProjectCollapsed,
+      superProjectCollapsed,
       props.titleRegenerationSupported,
       thread.latestRun,
       thread.runtime,
@@ -1368,6 +1656,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           threadId: thread.id,
         });
       }
+      if (nativeEvent.event === "toggle-super-project-collapse") {
+        onToggleSuperProjectCollapsed?.(thread);
+      }
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
       if (nativeEvent.event === "mark-unread") {
         void markThreadUnread({
@@ -1419,6 +1710,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       gt,
       m,
       onNewThreadOnBranch,
+      onToggleSuperProjectCollapsed,
       thread,
       navigation,
       handleArchive,
@@ -1615,12 +1907,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                     environmentId={thread.environmentId}
                     startedAt={resolveThreadWorkingStartedAt(thread)}
                     leadingSpace={statusLabel.label !== null}
+                    preferMonospace={preferMonospace}
                   />
                 ) : status === "waiting" ? (
                   <ThreadListV2Duration
                     environmentId={thread.environmentId}
                     startedAt={thread.latestRun?.completedAt ?? null}
                     leadingSpace={statusLabel.label !== null}
+                    preferMonospace={preferMonospace}
                   />
                 ) : null}
               </Text>
@@ -1657,7 +1951,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               : rowAppearance.tertiaryIconTintClassName
           }
           paddingLeft={titleTextInset}
+          collapsed={props.superProjectCollapsed}
+          onToggleCollapsed={
+            onToggleSuperProjectCollapsed ? () => onToggleSuperProjectCollapsed(thread) : undefined
+          }
+          superProjectSummary={props.superProjectSummary}
+          selectedThreadKey={props.selectedThreadKey}
           onSelectManagedProject={props.onSelectManagedProject}
+          onSelectChildThread={onSelectThread}
         />
       ) : null}
       {props.searchMatch ? (

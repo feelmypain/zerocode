@@ -66,6 +66,7 @@ export function useThreadListV2(input: {
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
+  readonly collapsedSuperProjectKeys?: ReadonlySet<string>;
 }) {
   const { threads, workingShelfEnabled } = input;
   const layoutTime = useMemo(
@@ -231,6 +232,7 @@ export function useThreadListV2(input: {
         snoozeEnvironmentIds: input.snoozeEnvironmentIds,
         queuedThreadKeys: input.queuedThreadKeys,
         moveAvailability,
+        collapsedSuperProjectKeys: input.collapsedSuperProjectKeys,
         shelfPreferencesLoading: !input.shelfPreferencesLoaded,
         resolve: keepMarked,
       }),
@@ -244,6 +246,7 @@ export function useThreadListV2(input: {
       input.snoozeEnvironmentIds,
       input.queuedThreadKeys,
       moveAvailability,
+      input.collapsedSuperProjectKeys,
       input.shelfPreferencesLoaded,
     ],
   );

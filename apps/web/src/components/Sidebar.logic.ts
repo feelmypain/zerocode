@@ -34,7 +34,6 @@ import type { AsyncResult } from "effect/reactivity";
 import {
   effectiveSnoozed,
   hasUnseenRunFailure,
-  threadWokeAt,
   type ThreadSnoozeShell,
 } from "@zerocode/client-runtime/state/thread-settled";
 import {
@@ -1082,181 +1081,16 @@ export function sidebarFolderExpansionKeys(group: {
   ];
 }
 
-export function isSuperProjectThread(
-  thread: Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage" | "managedProjectIds">,
-  keptSuperProjectThreadKeys?: ReadonlySet<string>,
-): boolean {
-  if (thread.lineage?.relationshipToParent === "subagent") return false;
-  if (thread.managedProjectIds.length > 0) return true;
-  if (keptSuperProjectThreadKeys && keptSuperProjectThreadKeys.size > 0) {
-    return keptSuperProjectThreadKeys.has(
-      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-    );
-  }
-  return false;
-}
-
-/**
- * Project keys (`${environmentId}:${projectId}`) belonging to any active Super Project
- * (primary project + managed projects). Used to avoid duplicating those projects as
- * standalone top-level folders or standalone dropdown entries.
- */
-export function collectActiveSuperProjectMemberKeys(
-  threads: ReadonlyArray<
-    Pick<
-      SidebarThreadSummary,
-      "environmentId" | "id" | "projectId" | "lineage" | "managedProjectIds"
-    >
-  >,
-  keptSuperProjectThreadKeys?: ReadonlySet<string>,
-): Set<string> {
-  const memberKeys = new Set<string>();
-  for (const thread of threads) {
-    if (!isSuperProjectThread(thread, keptSuperProjectThreadKeys)) continue;
-    memberKeys.add(`${thread.environmentId}:${thread.projectId}`);
-    for (const managedProjectId of thread.managedProjectIds) {
-      memberKeys.add(`${thread.environmentId}:${managedProjectId}`);
-    }
-  }
-  return memberKeys;
-}
-
-/**
- * Filters out non-Super-Project active threads belonging to active Super Project member projects
- * so they live inside their Super Project card instead of duplicating in the top-level Inbox list.
- * Explicit project filtering still shows matching threads directly.
- */
-export function filterTopLevelInboxActiveThreads<
-  T extends Pick<
-    SidebarThreadSummary,
-    "environmentId" | "id" | "projectId" | "lineage" | "managedProjectIds"
-  >,
->(input: {
-  readonly threads: readonly T[];
-  readonly superProjectMemberKeys: ReadonlySet<string>;
-  readonly isScopedToProjects: boolean;
-  readonly keptSuperProjectThreadKeys?: ReadonlySet<string>;
-}): T[] {
-  if (input.isScopedToProjects || input.superProjectMemberKeys.size === 0) {
-    return [...input.threads];
-  }
-  return input.threads.filter((thread) => {
-    if (isSuperProjectThread(thread, input.keptSuperProjectThreadKeys)) return true;
-    return !input.superProjectMemberKeys.has(`${thread.environmentId}:${thread.projectId}`);
-  });
-}
-
-export type SuperProjectMemberStatusDot = "attention" | "failed" | "unread" | "working";
-
-/**
- * Highest-urgency rolled-up status dot for a Super Project member row across its active
- * (non-settled) child threads so collapsed members still surface alerts, failures, completions,
- * and live work.
- */
-export function resolveSuperProjectMemberStatusDot(
-  threads: ReadonlyArray<
-    ThreadStatusInput &
-      SidebarThreadStatusInput &
-      ThreadSnoozeShell & {
-        readonly settledOverride?: SidebarThreadSummary["settledOverride"] | undefined;
-      }
-  >,
-  now?: string,
-): SuperProjectMemberStatusDot | null {
-  const liveThreads = threads.filter((thread) => thread.settledOverride !== "settled");
-  if (liveThreads.length === 0) return null;
-  const folderDot = resolveSidebarFolderDot(liveThreads);
-  if (folderDot === "attention" || folderDot === "failed") return folderDot;
-  if (now !== undefined && liveThreads.some((thread) => threadWokeAt(thread, { now }) !== null)) {
-    return "attention";
-  }
-  return folderDot;
-}
-
-export type SuperProjectChildThreadStatus =
-  | "approval"
-  | "input"
-  | "request"
-  | "limited"
-  | "failed"
-  | "working"
-  | "woke"
-  | "done";
-
-export function resolveSuperProjectChildThreadStatus(
-  thread: ThreadStatusInput &
-    SidebarThreadStatusInput &
-    ThreadSnoozeShell & {
-      readonly settledOverride?: SidebarThreadSummary["settledOverride"] | undefined;
-    },
-  now?: string,
-): SuperProjectChildThreadStatus | null {
-  if (thread.settledOverride === "settled") return null;
-  const status = resolveSidebarRowStatus(thread);
-  switch (status) {
-    case "approval":
-    case "input":
-    case "request":
-    case "limited":
-    case "failed":
-      return status;
-    case "preparing":
-    case "working":
-      return "working";
-    default:
-      break;
-  }
-  if (now !== undefined && threadWokeAt(thread, { now }) !== null) return "woke";
-  if (status === "ready" && hasUnseenCompletion(thread)) return "done";
-  return null;
-}
-
-/**
- * Chats belonging to a member project inside a Super Project (excluding the Super Project
- * itself, other Super Projects, subagents, ephemeral, and archived threads), active before
- * settled and newest first within each group.
- */
-export function resolveSuperProjectChildThreads<
-  T extends Pick<
-    SidebarThreadSummary,
-    | "environmentId"
-    | "id"
-    | "projectId"
-    | "archivedAt"
-    | "ephemeral"
-    | "lineage"
-    | "managedProjectIds"
-    | "createdAt"
-    | "updatedAt"
-    | "latestUserMessageAt"
-    | "latestRun"
-  > & { readonly settledOverride?: SidebarThreadSummary["settledOverride"] | undefined },
->(input: {
-  readonly threads: readonly T[];
-  readonly environmentId: EnvironmentId;
-  readonly memberProjectId: string;
-  readonly superThreadId: ThreadId;
-  readonly keptSuperProjectThreadKeys?: ReadonlySet<string>;
-}): T[] {
-  const matching = input.threads.filter(
-    (thread) =>
-      thread.environmentId === input.environmentId &&
-      thread.projectId === input.memberProjectId &&
-      thread.id !== input.superThreadId &&
-      thread.archivedAt === null &&
-      thread.ephemeral !== true &&
-      thread.lineage?.relationshipToParent !== "subagent" &&
-      !isSuperProjectThread(thread, input.keptSuperProjectThreadKeys),
-  );
-  return matching.toSorted((left, right) => {
-    const leftSettled = left.settledOverride === "settled" ? 1 : 0;
-    const rightSettled = right.settledOverride === "settled" ? 1 : 0;
-    if (leftSettled !== rightSettled) return leftSettled - rightSettled;
-    const byTime =
-      getThreadSortTimestamp(right, "updated_at") - getThreadSortTimestamp(left, "updated_at");
-    return byTime !== 0 ? byTime : left.id.localeCompare(right.id);
-  });
-}
+export {
+  collectActiveSuperProjectMemberKeys,
+  filterTopLevelInboxActiveThreads,
+  isSuperProjectThread,
+  resolveSuperProjectChildThreadStatus,
+  resolveSuperProjectChildThreads,
+  resolveSuperProjectMemberStatusDot,
+  type SuperProjectChildThreadStatus,
+  type SuperProjectMemberStatusDot,
+} from "@zerocode/client-runtime/state/super-projects";
 
 /**
  * Boring sidebar folders in `groups` order; empty folders stay only when `keepEmpty` says so.

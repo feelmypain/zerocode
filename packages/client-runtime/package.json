@@ -718,6 +718,10 @@
     "./state/usage-view": {
       "types": "./src/state/usageView.ts",
       "default": "./src/state/usageView.ts"
+    },
+    "./state/super-projects": {
+      "types": "./src/state/superProjects.ts",
+      "default": "./src/state/superProjects.ts"
     }
   },
   "scripts": {

@@ -8,7 +8,10 @@ import {
   ProjectId,
   THREAD_MANAGED_PROJECTS_MAX,
   ThreadId,
+  type EditorId,
+  type FileManagerRevealKind,
 } from "@zerocode/contracts";
+import * as Cause from "effect/Cause";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -34,7 +37,16 @@ const mockState = vi.hoisted(() => ({
   thread: null as EnvironmentThreadShell | null,
   projects: [] as ReadonlyArray<EnvironmentProject>,
   canOperate: true,
+  canOpenInEditor: true,
+  serverConfig: null as {
+    readonly availableEditors: ReadonlyArray<EditorId>;
+    readonly shellRevealInFileManagerKind?: FileManagerRevealKind;
+    readonly scratchWorkspaceRoot?: string;
+  } | null,
+  setManagedProjectsCommandToken: { kind: "setManagedProjects" },
+  openInEditorCommandToken: { kind: "openInEditor" },
   setManagedProjects: vi.fn(),
+  openInEditor: vi.fn(),
   alert: vi.fn(),
   goBack: vi.fn(),
   appBar: null as {
@@ -119,24 +131,76 @@ vi.mock("../../components/ui/SelectionRow", () => ({
     </button>
   ),
 }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: () => mockState.canOpenInEditor,
+}));
+vi.mock("../../components/ui/Menu", () => ({
+  Menu: (props: {
+    readonly title?: string;
+    readonly accessibilityLabel?: string;
+    readonly actions: ReadonlyArray<{ readonly id?: string; readonly title: string }>;
+    readonly onPressAction?: (event: { readonly nativeEvent: { readonly event: string } }) => void;
+    readonly children?: ReactNode;
+  }) => (
+    <div data-menu-title={props.title} aria-label={props.accessibilityLabel}>
+      {props.children}
+      {props.actions.map((action) => (
+        <button
+          key={action.id ?? action.title}
+          data-menu-action={action.id}
+          aria-label={`${props.accessibilityLabel ?? props.title ?? "Menu"}: ${action.title}`}
+          type="button"
+          onClick={() => props.onPressAction?.({ nativeEvent: { event: action.id ?? "" } })}
+        >
+          {action.title}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+vi.mock("../../components/ui/Toast", () => ({
+  Toast: (props: {
+    readonly tone?: string;
+    readonly message: string;
+    readonly description?: string;
+  }) => (
+    <div role="status" data-toast-tone={props.tone}>
+      {props.message}
+      {props.description ? ` — ${props.description}` : ""}
+    </div>
+  ),
+}));
 vi.mock("../../state/entities", () => ({
   useThreadShell: () => mockState.thread,
   useProjects: () => mockState.projects,
+  useEnvironmentServerConfig: () => mockState.serverConfig,
 }));
 vi.mock("../../state/session", () => ({
   useEnvironmentScope: () => mockState.canOperate,
 }));
+vi.mock("../../state/shell", () => ({
+  shellEnvironment: {
+    openInEditor: Object.assign(mockState.openInEditorCommandToken, {
+      permissionAtom: () => ({}),
+    }),
+  },
+}));
 vi.mock("../../state/threads", () => ({
-  threadEnvironment: { setManagedProjects: {} },
+  threadEnvironment: { setManagedProjects: mockState.setManagedProjectsCommandToken },
 }));
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => mockState.setManagedProjects,
+  useAtomCommand: (command: unknown) =>
+    command === mockState.openInEditorCommandToken
+      ? mockState.openInEditor
+      : mockState.setManagedProjects,
 }));
 
 import {
   buildManagedProjectCandidates,
   canThreadManageProjects,
   formatManagedProjectsSummary,
+  resolveHostEditorLabel,
+  THREAD_MANAGED_PROJECTS_VISIBLE,
   ThreadManagedProjectsSheet,
   toggleManagedProjectSelection,
 } from "./ThreadManagedProjectsSheet";
@@ -165,13 +229,23 @@ function setupSheet(input: {
   readonly thread: EnvironmentThreadShell | null;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly canOperate?: boolean;
+  readonly canOpenInEditor?: boolean;
+  readonly serverConfig?: {
+    readonly availableEditors: ReadonlyArray<EditorId>;
+    readonly shellRevealInFileManagerKind?: FileManagerRevealKind;
+    readonly scratchWorkspaceRoot?: string;
+  } | null;
 }) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mockState.thread = input.thread;
   mockState.projects = input.projects;
   mockState.canOperate = input.canOperate ?? true;
+  mockState.canOpenInEditor = input.canOpenInEditor ?? true;
+  mockState.serverConfig = input.serverConfig ?? null;
   mockState.setManagedProjects.mockReset();
   mockState.setManagedProjects.mockResolvedValue({ _tag: "Success", value: undefined });
+  mockState.openInEditor.mockReset();
+  mockState.openInEditor.mockResolvedValue({ _tag: "Success", value: undefined });
   mockState.alert.mockReset();
   mockState.goBack.mockReset();
   mockState.appBar = null;
@@ -524,6 +598,153 @@ describe("ThreadManagedProjectsSheet", () => {
       );
       expect(screen.checkboxByTitle("API").disabled).toBe(true);
       expect(screen.checkboxByTitle("Web").disabled).toBe(true);
+    }
+  });
+
+  it("caps attached projects to 4 until expanded and always shows all matches while searching", async () => {
+    const attachedProjects = Array.from({ length: 6 }, (_, index) =>
+      makeProject(`managed-${index + 1}`, { title: `Managed ${index + 1}` }),
+    );
+    using screen = setupSheet({
+      thread: makeThreadShellFixture({
+        environmentId: ENV_ID,
+        id: THREAD_ID,
+        projectId: PRIMARY_ID,
+        managedProjectIds: attachedProjects.map((project) => project.id),
+      }),
+      projects: [makeProject(String(PRIMARY_ID), { title: "Primary" }), ...attachedProjects],
+    });
+
+    expect(THREAD_MANAGED_PROJECTS_VISIBLE).toBe(4);
+    expect(screen.checkboxes()).toHaveLength(4);
+    expect(screen.container.textContent).toContain("Show 2 more");
+    expect(screen.container.textContent).not.toContain("Managed 5");
+
+    const showMoreButton = screen.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Show 2 more"]',
+    );
+    expect(showMoreButton).not.toBeNull();
+    act(() => {
+      showMoreButton!.click();
+    });
+    expect(screen.checkboxes()).toHaveLength(6);
+    expect(screen.container.textContent).toContain("Managed 6");
+    expect(screen.container.textContent).toContain("Show less");
+
+    // Collapsing again hides overflow, while searching reveals every matching project immediately.
+    const showLessButton = screen.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Show less"]',
+    );
+    act(() => {
+      showLessButton!.click();
+    });
+    expect(screen.checkboxes()).toHaveLength(4);
+
+    await act(async () => {
+      mockState.appBar?.search?.onChangeText("Managed");
+    });
+    expect(screen.checkboxes()).toHaveLength(6);
+    expect(screen.container.querySelector('button[aria-label="Show 2 more"]')).toBeNull();
+  });
+
+  it("offers Open on host in editor for primary and attached projects with toast feedback", async () => {
+    expect(resolveHostEditorLabel("cursor")).toBe("Cursor");
+    expect(resolveHostEditorLabel("vscode")).toBe("VS Code");
+    expect(resolveHostEditorLabel("file-manager", "finder")).toBe("Finder");
+    expect(resolveHostEditorLabel("file-manager", "file-explorer")).toBe("File Explorer");
+
+    const primary = makeProject(String(PRIMARY_ID), {
+      title: "Primary App",
+      workspaceRoot: "/code/primary",
+    });
+    const api = makeProject("api", {
+      title: "API Service",
+      workspaceRoot: "/code/api",
+    });
+
+    using screen = setupSheet({
+      thread: makeThreadShellFixture({
+        environmentId: ENV_ID,
+        id: THREAD_ID,
+        projectId: PRIMARY_ID,
+        worktreePath: "/code/primary-wt",
+        managedProjectIds: [api.id],
+      }),
+      projects: [primary, api],
+      canOpenInEditor: true,
+      serverConfig: {
+        availableEditors: ["cursor", "vscode", "file-manager"],
+        shellRevealInFileManagerKind: "finder",
+      },
+    });
+
+    // Primary project uses thread.worktreePath when set.
+    const openPrimaryInCursor = screen.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open Primary App on host in…: Cursor"]',
+    );
+    expect(openPrimaryInCursor).not.toBeNull();
+    await act(async () => {
+      openPrimaryInCursor!.click();
+    });
+    expect(mockState.openInEditor).toHaveBeenLastCalledWith({
+      environmentId: ENV_ID,
+      input: { cwd: "/code/primary-wt", editor: "cursor" },
+    });
+    expect(screen.container.querySelector('[role="status"]')?.textContent).toContain(
+      "Opened Primary App in Cursor",
+    );
+
+    // Attached managed project uses its workspaceRoot and surfaces error toasts on failure.
+    mockState.openInEditor.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new Error("Editor command not found")),
+    });
+    const openApiInFinder = screen.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open API Service on host in…: Finder"]',
+    );
+    expect(openApiInFinder).not.toBeNull();
+    await act(async () => {
+      openApiInFinder!.click();
+    });
+    expect(mockState.openInEditor).toHaveBeenLastCalledWith({
+      environmentId: ENV_ID,
+      input: { cwd: "/code/api", editor: "file-manager" },
+    });
+    const errorToast = screen.container.querySelector('[role="status"]');
+    expect(errorToast?.getAttribute("data-toast-tone")).toBe("danger");
+    expect(errorToast?.textContent).toContain("Could not open API Service in Finder");
+  });
+
+  it("hides Open on host menus when permission is missing or no editors are available", () => {
+    const primary = makeProject(String(PRIMARY_ID), { title: "Primary App" });
+    const api = makeProject("api", { title: "API Service" });
+    {
+      using screen = setupSheet({
+        thread: makeThreadShellFixture({
+          environmentId: ENV_ID,
+          id: THREAD_ID,
+          projectId: PRIMARY_ID,
+          managedProjectIds: [api.id],
+        }),
+        projects: [primary, api],
+        canOpenInEditor: false,
+        serverConfig: { availableEditors: ["cursor"] },
+      });
+      expect(screen.container.querySelector('[data-menu-title="Open on host in…"]')).toBeNull();
+    }
+    {
+      using screen = setupSheet({
+        thread: makeThreadShellFixture({
+          environmentId: ENV_ID,
+          id: THREAD_ID,
+          projectId: PRIMARY_ID,
+          managedProjectIds: [api.id],
+        }),
+        projects: [primary, api],
+        canOpenInEditor: true,
+        serverConfig: { availableEditors: [] },
+      });
+      expect(screen.container.querySelector('[data-menu-title="Open on host in…"]')).toBeNull();
     }
   });
 });

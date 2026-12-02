@@ -31,6 +31,13 @@ export interface HomeListFilterMenuProject {
   readonly label: string;
 }
 
+export interface HomeListFilterMenuSuperProjects {
+  readonly hasExpanded: boolean;
+  readonly hasCollapsed: boolean;
+  readonly onCollapseAll: () => void;
+  readonly onExpandAll: () => void;
+}
+
 export function buildHomeListFilterMenuItems(
   props: {
     readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
@@ -39,6 +46,7 @@ export function buildHomeListFilterMenuItems(
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
+    readonly superProjects?: HomeListFilterMenuSuperProjects;
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
@@ -83,6 +91,35 @@ export function buildHomeListFilterMenuItems(
           onPress: () => props.onProjectChange(project.key),
         })),
       ],
+    });
+  }
+
+  if (
+    props.superProjects &&
+    (props.superProjects.hasExpanded || props.superProjects.hasCollapsed)
+  ) {
+    const superProjectItems: AppBarMenuItem[] = [];
+    if (props.superProjects.hasExpanded) {
+      superProjectItems.push({
+        id: "super-projects:collapse-all",
+        title: resolve(msg("Hide projects in all Super Projects")),
+        icon: "chevron.right",
+        onPress: props.superProjects.onCollapseAll,
+      });
+    }
+    if (props.superProjects.hasCollapsed) {
+      superProjectItems.push({
+        id: "super-projects:expand-all",
+        title: resolve(msg("Show projects in all Super Projects")),
+        icon: "chevron.down",
+        onPress: props.superProjects.onExpandAll,
+      });
+    }
+    items.push({
+      id: "super-projects",
+      title: resolve(msg("Super Projects", { $context: "filter menu heading" })),
+      inline: true,
+      items: superProjectItems,
     });
   }
 

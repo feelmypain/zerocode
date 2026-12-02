@@ -13,6 +13,17 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { makeThreadShellFixture } from "../../test-fixtures";
 
+const menuSpy = vi.hoisted(() => ({
+  lastActions: [] as ReadonlyArray<{
+    readonly id?: string;
+    readonly title: string;
+    readonly subactions?: ReadonlyArray<{ readonly id?: string; readonly title: string }>;
+  }>,
+  lastOnPressAction: null as
+    | ((event: { readonly nativeEvent: { readonly event: string } }) => void)
+    | null,
+}));
+
 vi.mock("expo-crypto", () => ({
   randomUUID: () => "uuid-1",
   getRandomBytes: () => new Uint8Array(4),
@@ -24,7 +35,13 @@ vi.mock("expo-haptics", () => ({
 }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
-  View: ({ children }: { readonly children?: ReactNode }) => <div>{children}</div>,
+  View: ({
+    children,
+    accessibilityLabel,
+  }: {
+    readonly children?: ReactNode;
+    readonly accessibilityLabel?: string;
+  }) => <div aria-label={accessibilityLabel}>{children}</div>,
   Text: ({ children }: { readonly children?: ReactNode }) => <span>{children}</span>,
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
   Pressable: ({
@@ -68,7 +85,23 @@ vi.mock("../../components/ui/AppText", () => ({
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/Menu", () => ({
-  Menu: ({ children }: { readonly children?: ReactNode }) => <>{children}</>,
+  Menu: ({
+    children,
+    actions,
+    onPressAction,
+  }: {
+    readonly children?: ReactNode;
+    readonly actions?: ReadonlyArray<{
+      readonly id?: string;
+      readonly title: string;
+      readonly subactions?: ReadonlyArray<{ readonly id?: string; readonly title: string }>;
+    }>;
+    readonly onPressAction?: (event: { readonly nativeEvent: { readonly event: string } }) => void;
+  }) => {
+    menuSpy.lastActions = actions ?? [];
+    menuSpy.lastOnPressAction = onPressAction ?? null;
+    return <>{children}</>;
+  },
 }));
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
@@ -94,12 +127,6 @@ vi.mock("../../state/queries", () => ({
 }));
 vi.mock("../../state/thread-order", () => ({
   threadArrangementOpenAtom: {},
-}));
-vi.mock("./ThreadManagedProjectsSheet", () => ({
-  canThreadManageProjects: (thread: {
-    readonly lineage: { readonly relationshipToParent: string | null };
-    readonly ephemeral?: boolean;
-  }) => thread.lineage.relationshipToParent !== "subagent" && thread.ephemeral !== true,
 }));
 vi.mock("../../state/threads", () => ({
   threadEnvironment: {
@@ -254,5 +281,158 @@ describe("ThreadListV2Row managed project chips", () => {
     });
     expect(onSelectThread).toHaveBeenCalledTimes(1);
     expect(onSelectThread).toHaveBeenCalledWith(thread);
+  });
+
+  it("toggles collapse via chevron chip and context menu, shows rolled-up status dots, and opens nested child threads directly", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const primary = makeProject(PRIMARY_ID, "Platform");
+    const childApi = makeProject(CHILD_API_ID, "API");
+    const childWeb = makeProject(CHILD_WEB_ID, "Web");
+    const projectByKey = new Map<string, EnvironmentProject>([
+      [scopedProjectKey(ENV_ID, PRIMARY_ID), primary],
+      [scopedProjectKey(ENV_ID, CHILD_API_ID), childApi],
+      [scopedProjectKey(ENV_ID, CHILD_WEB_ID), childWeb],
+    ]);
+    const superThread = makeThreadShellFixture({
+      environmentId: ENV_ID,
+      projectId: PRIMARY_ID,
+      id: THREAD_ID,
+      title: "Coordinate release",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      managedProjectIds: [CHILD_API_ID, CHILD_WEB_ID],
+    });
+    const childThread = makeThreadShellFixture({
+      environmentId: ENV_ID,
+      projectId: CHILD_API_ID,
+      id: ThreadId.make("thread-api-child"),
+      title: "Fix API auth token",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+    });
+    const superProjectSummary = {
+      memberStatusDots: {
+        [CHILD_API_ID]: "attention" as const,
+        [CHILD_WEB_ID]: "working" as const,
+      },
+      overallStatusDot: "attention" as const,
+      childThreads: [{ thread: childThread, status: "input" as const }],
+    };
+
+    const onSelectThread = vi.fn();
+    const onSelectManagedProject = vi.fn();
+    const onToggleSuperProjectCollapsed = vi.fn();
+
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _cleanup = {
+      [Symbol.dispose]() {
+        act(() => root.unmount());
+      },
+    };
+
+    const renderRow = (superProjectCollapsed: boolean) => {
+      act(() => {
+        root.render(
+          <ThreadListV2Row
+            thread={superThread}
+            variant="card"
+            wokeAt={null}
+            timeLabel="1m"
+            snoozePresetMinute=""
+            project={primary}
+            projectByKey={projectByKey}
+            providers={[]}
+            providerInstance={null}
+            environmentLabel={null}
+            superProjectCollapsed={superProjectCollapsed}
+            superProjectSummary={superProjectSummary}
+            onSelectThread={onSelectThread}
+            onSelectManagedProject={onSelectManagedProject}
+            onToggleSuperProjectCollapsed={onToggleSuperProjectCollapsed}
+            onOpenThreadPullRequests={vi.fn()}
+            onDeleteThread={vi.fn()}
+            onNewThreadOnBranch={vi.fn()}
+            onRenameThread={vi.fn()}
+            onRegenerateThreadTitle={vi.fn()}
+            onSettleThread={vi.fn().mockResolvedValue(true)}
+            onSnoozeThread={vi.fn()}
+            onUnsnoozeThread={vi.fn()}
+            onUnsettleThread={vi.fn()}
+            onArchiveThread={vi.fn()}
+            onPinThread={vi.fn()}
+            onUnpinThread={vi.fn()}
+            onSetThreadAutoSettle={vi.fn()}
+            settlementSupported
+            snoozeSupported
+            snoozePresets={undefined}
+            pinningSupported
+            autoSettleOptOutSupported={false}
+            titleRegenerationSupported={false}
+            onSwipeableWillOpen={vi.fn()}
+            onSwipeableClose={vi.fn()}
+          />,
+        );
+      });
+    };
+
+    // Expanded state: chevron chip, member chips with status dots, and nested child thread row.
+    renderRow(false);
+    const hideButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Hide projects"]',
+    );
+    expect(hideButton).not.toBeNull();
+    expect(container.querySelector('[aria-label="attention"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="working"]')).not.toBeNull();
+
+    const childButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Fix API auth token, Input"]',
+    );
+    expect(childButton).not.toBeNull();
+    act(() => {
+      childButton!.click();
+    });
+    expect(onSelectThread).toHaveBeenCalledTimes(1);
+    expect(onSelectThread).toHaveBeenCalledWith(childThread);
+
+    // Tapping the chevron toggle chip collapses without opening the parent Super Project row.
+    act(() => {
+      hideButton!.click();
+    });
+    expect(onToggleSuperProjectCollapsed).toHaveBeenCalledTimes(1);
+    expect(onToggleSuperProjectCollapsed).toHaveBeenCalledWith(superThread);
+    expect(onSelectThread).toHaveBeenCalledTimes(1);
+
+    // Long-press context menu includes "Hide projects" while expanded.
+    const flatMenuActions = (
+      items: typeof menuSpy.lastActions,
+    ): ReadonlyArray<{ readonly id?: string; readonly title: string }> =>
+      items.flatMap((item) => (item.subactions ? flatMenuActions(item.subactions) : [item]));
+    expect(
+      flatMenuActions(menuSpy.lastActions).find((a) => a.id === "toggle-super-project-collapse"),
+    ).toMatchObject({ title: "Hide projects" });
+
+    // Collapsed state: hides member chips and child threads, shows summary pill + rolled-up dot.
+    renderRow(true);
+    expect(container.querySelector('button[aria-label="Filter threads by API"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="Fix API auth token, Input"]')).toBeNull();
+    const showButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Show projects"]',
+    );
+    expect(showButton).not.toBeNull();
+    expect(showButton!.textContent).toContain("2 projects");
+    expect(showButton!.querySelector('[aria-label="attention"]')).not.toBeNull();
+
+    act(() => {
+      showButton!.click();
+    });
+    expect(onToggleSuperProjectCollapsed).toHaveBeenCalledTimes(2);
+
+    // Context menu flips to "Show projects" and invokes onToggleSuperProjectCollapsed.
+    expect(
+      flatMenuActions(menuSpy.lastActions).find((a) => a.id === "toggle-super-project-collapse"),
+    ).toMatchObject({ title: "Show projects" });
+    act(() => {
+      menuSpy.lastOnPressAction?.({ nativeEvent: { event: "toggle-super-project-collapse" } });
+    });
+    expect(onToggleSuperProjectCollapsed).toHaveBeenCalledTimes(3);
   });
 });

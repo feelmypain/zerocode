@@ -244,4 +244,27 @@ describe("mobile connection storage", () => {
       await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 17 });
     },
   );
+
+  it("persists collapsedSuperProjectThreadKeys and drops non-string entries", async () => {
+    await savePreferencesPatch({
+      collapsedSuperProjectThreadKeys: ["env-1:thread-a", "env-2:thread-b"],
+    });
+    await savePreferencesPatch({ baseFontSize: 18 });
+    await expect(loadPreferences()).resolves.toEqual({
+      collapsedSuperProjectThreadKeys: ["env-1:thread-a", "env-2:thread-b"],
+      baseFontSize: 18,
+    });
+
+    mocks.setPreferencesJson(
+      JSON.stringify({
+        collapsedSuperProjectThreadKeys: ["env-1:thread-a", null, 42, "env-1:thread-c"],
+        baseFontSize: 16,
+      }),
+      5,
+    );
+    await expect(loadPreferences()).resolves.toEqual({
+      collapsedSuperProjectThreadKeys: ["env-1:thread-a", "env-1:thread-c"],
+      baseFontSize: 16,
+    });
+  });
 });

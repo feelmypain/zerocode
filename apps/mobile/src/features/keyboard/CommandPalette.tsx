@@ -9,11 +9,13 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@zerocode/client-runtime/state/thread-search";
+import { isSuperProjectThread } from "@zerocode/client-runtime/state/super-projects";
 import { isShownUnderParent } from "@zerocode/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@zerocode/contracts";
+import { UI_STYLES, type UiStyle } from "@zerocode/contracts/settings";
 import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
@@ -23,7 +25,7 @@ import {
   threadRecentUse,
 } from "@zerocode/shared/paletteSearch";
 import { searchMatchHintLabel } from "@zerocode/shared/paletteSearchCopy";
-import { T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -58,6 +60,7 @@ import {
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { canThreadManageProjects } from "../threads/ThreadManagedProjectsSheet";
+import { useCollapsedSuperProjects } from "../threads/use-collapsed-super-projects";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
@@ -101,6 +104,12 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   addProject: "folder.badge.plus",
   settings: "gearshape",
   appearance: "paintbrush",
+  "uiStyle:default": "square.grid.2x2",
+  "uiStyle:cli": "terminal",
+  "uiStyle:square": "cube",
+  "uiStyle:minimalist": "minus",
+  collapseAllSuperProjects: "chevron.right",
+  expandAllSuperProjects: "chevron.down",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
@@ -108,6 +117,27 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
   copyThreadReference: "link",
+};
+
+const UI_STYLE_COMMAND_OPTIONS: Readonly<
+  Record<UiStyle, { readonly label: string; readonly searchTerms: ReadonlyArray<string> }>
+> = {
+  default: {
+    label: msg("Default", { $context: "interface style preset" }),
+    searchTerms: ["default", "rounded", "standard"],
+  },
+  cli: {
+    label: msg("CLI", { $context: "command-line interface style preset" }),
+    searchTerms: ["cli", "terminal", "monospace", "command line"],
+  },
+  square: {
+    label: msg("Square", { $context: "sharp-cornered interface style preset" }),
+    searchTerms: ["square", "rectangular", "sharp", "flat"],
+  },
+  minimalist: {
+    label: msg("Minimalist", { $context: "minimalist interface style preset" }),
+    searchTerms: ["minimalist", "minimal", "clean", "calm"],
+  },
 };
 
 function itemIcon(item: CommandPaletteItem): AppSymbolName {
@@ -236,8 +266,10 @@ export function CommandPalette(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
-  const { themeVariables } = useAppearancePreferences();
+  const { themeVariables, uiStyle, setUiStyle } = useAppearancePreferences();
+  const { collapsedSuperProjectKeys, setSuperProjectsCollapsed } = useCollapsedSuperProjects();
   const selectDetail = useSelectWorkspaceDetail();
   const runCommand = props.onCommand;
   const projects = useProjects();
@@ -369,7 +401,67 @@ export function CommandPalette(props: {
         searchTerms: ["restore", "history"],
         run: () => openSettings(navigation, "SettingsArchive"),
       },
+      ...UI_STYLES.map((style): CommandPaletteItem => {
+        const option = UI_STYLE_COMMAND_OPTIONS[style];
+        const styleLabel = m(option.label);
+        return {
+          key: `uiStyle:${style}`,
+          kind: "action",
+          title: gt("Interface style: {style}", { style: styleLabel }),
+          detail:
+            uiStyle === style
+              ? gt("Current", { $context: "the theme or mode in use now" })
+              : gt("Change interface style"),
+          searchTerms: [
+            "change interface style",
+            "interface style",
+            "ui style",
+            "ui theme",
+            styleLabel,
+            ...option.searchTerms,
+          ],
+          run: () => setUiStyle(style),
+        };
+      }),
     ];
+    const superProjectThreadKeys = threads
+      .filter(
+        (thread) =>
+          thread.archivedAt === null && thread.ephemeral !== true && isSuperProjectThread(thread),
+      )
+      .map((thread) => scopedThreadKey(thread.environmentId, thread.id));
+    if (superProjectThreadKeys.some((key) => !collapsedSuperProjectKeys.has(key))) {
+      actions.push({
+        key: "collapseAllSuperProjects",
+        kind: "action",
+        title: gt("Hide projects in all Super Projects"),
+        searchTerms: [
+          "super project",
+          "hide projects",
+          "collapse",
+          "subprojects",
+          "sidebar",
+          "projects",
+        ],
+        run: () => setSuperProjectsCollapsed(superProjectThreadKeys, true),
+      });
+    }
+    if (superProjectThreadKeys.some((key) => collapsedSuperProjectKeys.has(key))) {
+      actions.push({
+        key: "expandAllSuperProjects",
+        kind: "action",
+        title: gt("Show projects in all Super Projects"),
+        searchTerms: [
+          "super project",
+          "show projects",
+          "expand",
+          "subprojects",
+          "sidebar",
+          "projects",
+        ],
+        run: () => setSuperProjectsCollapsed(superProjectThreadKeys, false),
+      });
+    }
     if (canTriage) {
       const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
       actions.push({
@@ -533,7 +625,12 @@ export function CommandPalette(props: {
     threads,
     delegatedUnderParent,
     triageEnvironmentId,
+    collapsedSuperProjectKeys,
+    setSuperProjectsCollapsed,
+    uiStyle,
+    setUiStyle,
     gt,
+    m,
   ]);
   const rankedMessageKeys = useMemo(() => {
     const subjectByKey = new Map(

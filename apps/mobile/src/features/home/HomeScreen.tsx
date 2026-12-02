@@ -15,6 +15,7 @@ import {
   type EnvironmentThreadShell,
 } from "@zerocode/client-runtime/state/shell";
 import { pickableProjectGroups } from "@zerocode/client-runtime/state/project-grouping";
+import { isSuperProjectThread } from "@zerocode/client-runtime/state/super-projects";
 import { threadSearchMatchKey } from "@zerocode/client-runtime/state/thread-search";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@zerocode/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -29,6 +30,7 @@ import {
 } from "react";
 import {
   Platform,
+  Pressable,
   ScrollView,
   useWindowDimensions,
   View,
@@ -48,6 +50,8 @@ import {
   deriveCenteredContentHorizontalPadding,
 } from "../../lib/layout";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
 import type { SavedRemoteConnection } from "../../lib/connection";
@@ -90,6 +94,7 @@ import {
   type ThreadListV2ListItem,
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
+import { useCollapsedSuperProjects } from "../threads/use-collapsed-super-projects";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
   buildHomeProjectScopes,
@@ -381,6 +386,24 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
+  const { collapsedSuperProjectKeys, toggleSuperProjectCollapsed, setSuperProjectsCollapsed } =
+    useCollapsedSuperProjects();
+  const superProjectThreadKeys = useMemo(
+    () =>
+      props.threads
+        .filter(
+          (thread) =>
+            thread.archivedAt === null && thread.ephemeral !== true && isSuperProjectThread(thread),
+        )
+        .map((thread) => scopedThreadKey(thread.environmentId, thread.id)),
+    [props.threads],
+  );
+  const hasExpandedSuperProject = superProjectThreadKeys.some(
+    (key) => !collapsedSuperProjectKeys.has(key),
+  );
+  const hasCollapsedSuperProject = superProjectThreadKeys.some((key) =>
+    collapsedSuperProjectKeys.has(key),
+  );
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
@@ -423,6 +446,7 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    collapsedSuperProjectKeys,
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
@@ -432,6 +456,10 @@ export function HomeScreen(props: HomeScreenProps) {
     const rawKey = scopedProjectKey(project.environmentId, project.id);
     const scope = findHomeProjectScope(pickableProjectGroups(projectScopes), rawKey);
     onProjectChange(scope?.key ?? rawKey);
+  };
+  const handleToggleSuperProjectCollapsed = (thread: EnvironmentThreadShell) => {
+    openSwipeableRef.current?.close();
+    toggleSuperProjectCollapsed(scopedThreadKey(thread.environmentId, thread.id));
   };
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
@@ -523,6 +551,9 @@ export function HomeScreen(props: HomeScreenProps) {
       <ThreadListV2Row
         pane={sidebarSurface ? "sidebar" : "screen"}
         selected={scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey}
+        selectedThreadKey={selectedThreadKey}
+        superProjectCollapsed={item.superProjectCollapsed}
+        superProjectSummary={item.item.superProjectSummary}
         fullSwipeWidth={fullSwipeWidth}
         onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
@@ -558,6 +589,7 @@ export function HomeScreen(props: HomeScreenProps) {
         searchQuery={threadSearch.query}
         onSelectThread={selectThread}
         onSelectManagedProject={handleSelectManagedProject}
+        onToggleSuperProjectCollapsed={handleToggleSuperProjectCollapsed}
         onOpenThreadPullRequests={handleOpenThreadPullRequests}
         onDeleteThread={handleDeleteThread}
         onArchiveThread={props.onArchiveThread}
@@ -695,6 +727,49 @@ export function HomeScreen(props: HomeScreenProps) {
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
         />
+      ) : null}
+      {superProjectThreadKeys.length > 0 &&
+      (hasExpandedSuperProject || hasCollapsedSuperProject) ? (
+        <View
+          className={cn("flex-row items-center gap-2 pb-1.5", sidebarSurface ? "px-3" : "px-5")}
+        >
+          {hasExpandedSuperProject ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Hide projects in all Super Projects")}
+              onPress={() => setSuperProjectsCollapsed(superProjectThreadKeys, true)}
+              className="flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-1 active:opacity-60"
+            >
+              <SymbolView
+                name="chevron.right"
+                size={10}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+              <Text className="text-2xs font-zerocode-medium text-foreground-muted">
+                {gt("Hide projects in all Super Projects")}
+              </Text>
+            </Pressable>
+          ) : null}
+          {hasCollapsedSuperProject ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Show projects in all Super Projects")}
+              onPress={() => setSuperProjectsCollapsed(superProjectThreadKeys, false)}
+              className="flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-1 active:opacity-60"
+            >
+              <SymbolView
+                name="chevron.down"
+                size={10}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+              <Text className="text-2xs font-zerocode-medium text-foreground-muted">
+                {gt("Show projects in all Super Projects")}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
     </>
   );

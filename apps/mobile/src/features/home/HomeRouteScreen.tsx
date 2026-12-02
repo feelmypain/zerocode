@@ -7,8 +7,10 @@ import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
+import { scopeThreadRef, scopedThreadKey } from "@zerocode/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@zerocode/client-runtime/state/shell";
 import { pickableProjectGroups } from "@zerocode/client-runtime/state/project-grouping";
+import { isSuperProjectThread } from "@zerocode/client-runtime/state/super-projects";
 
 import { useProjects } from "../../state/entities";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
@@ -41,6 +43,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import { useCollapsedSuperProjects } from "../threads/use-collapsed-super-projects";
 
 export function HomeRouteScreen() {
   const gt = useGT();
@@ -147,6 +150,20 @@ export function HomeRouteScreen() {
       })),
     [projectScopes, threads],
   );
+  const { collapsedSuperProjectKeys, setSuperProjectsCollapsed } = useCollapsedSuperProjects();
+  const superProjectThreadKeys = useMemo(
+    () =>
+      threads
+        .filter((thread) => isSuperProjectThread(thread))
+        .map((thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
+    [threads],
+  );
+  const hasExpandedSuperProject = superProjectThreadKeys.some(
+    (key) => !collapsedSuperProjectKeys.has(key),
+  );
+  const hasCollapsedSuperProject = superProjectThreadKeys.some((key) =>
+    collapsedSuperProjectKeys.has(key),
+  );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
 
@@ -182,6 +199,16 @@ export function HomeRouteScreen() {
                 selectedProjectKey,
                 onEnvironmentChange: setSelectedEnvironmentId,
                 onProjectChange: setSelectedProjectKey,
+                superProjects:
+                  superProjectThreadKeys.length > 0
+                    ? {
+                        hasExpanded: hasExpandedSuperProject,
+                        hasCollapsed: hasCollapsedSuperProject,
+                        onCollapseAll: () =>
+                          setSuperProjectsCollapsed(superProjectThreadKeys, true),
+                        onExpandAll: () => setSuperProjectsCollapsed(superProjectThreadKeys, false),
+                      }
+                    : undefined,
               },
               m,
             ),

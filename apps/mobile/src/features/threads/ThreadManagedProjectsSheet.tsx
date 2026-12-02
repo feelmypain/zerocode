@@ -1,19 +1,22 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { scopeThreadRef } from "@zerocode/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@zerocode/client-runtime/environment";
 import { errorDisplayMessage } from "@zerocode/client-runtime/errors";
+import { isScratchProject } from "@zerocode/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@zerocode/client-runtime/state/runtime";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@zerocode/client-runtime/state/shell";
+import type { EnvironmentProject } from "@zerocode/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
+  EDITORS,
   normalizeManagedProjectIds,
   THREAD_MANAGED_PROJECTS_MAX,
+  type EditorId,
   type EnvironmentId,
+  type FileManagerRevealKind,
   type OrchestrationProjectShell,
   type ProjectId,
   type ThreadId,
@@ -21,7 +24,7 @@ import {
 import { foldSearchQuery } from "@zerocode/shared/paletteSearch";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { ProjectFavicon } from "../../components/ProjectFavicon";
@@ -30,16 +33,47 @@ import type { AppBarSearch } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
+import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SelectionRow } from "../../components/ui/SelectionRow";
+import { Toast } from "../../components/ui/Toast";
 import { READABLE_WIDTH_STYLE } from "../../components/ui/listMetrics";
 import { useSearchToolbarInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { cn } from "../../lib/cn";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { useProjects, useThreadShell } from "../../state/entities";
+import { useEnvironmentServerConfig, useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
+import { shellEnvironment } from "../../state/shell";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+
+export const THREAD_MANAGED_PROJECTS_VISIBLE = 4;
+
+const EMPTY_EDITORS: ReadonlyArray<EditorId> = [];
+const EDITOR_LABELS = new Map<EditorId, string>(EDITORS.map((editor) => [editor.id, editor.label]));
+
+export function resolveHostEditorLabel(
+  editorId: EditorId,
+  fileManagerKind?: FileManagerRevealKind,
+  resolve: MessageResolver = m,
+): string {
+  if (editorId === "file-manager") {
+    switch (fileManagerKind) {
+      case "finder":
+        return resolve(msg("Finder"));
+      case "file-explorer":
+        return resolve(msg("File Explorer"));
+      case "files":
+        return resolve(msg("Files"));
+      default:
+        return resolve(msg("File Manager"));
+    }
+  }
+  return (
+    EDITOR_LABELS.get(editorId) ?? resolve(msg("Editor", { $context: "noun, a code editor app" }))
+  );
+}
 
 export type ThreadManagedProjectsRouteParams = {
   readonly environmentId: EnvironmentId;
@@ -63,11 +97,9 @@ export interface ManagedProjectCandidateGroups {
   readonly atLimit: boolean;
 }
 
-export function canThreadManageProjects(
-  thread: Pick<EnvironmentThreadShell, "lineage" | "ephemeral">,
-): boolean {
-  return thread.lineage.relationshipToParent !== "subagent" && thread.ephemeral !== true;
-}
+import { canThreadManageProjects } from "./thread-managed-projects-eligibility";
+
+export { canThreadManageProjects };
 
 export function toggleManagedProjectSelection(input: {
   readonly currentIds: ReadonlyArray<ProjectId>;
@@ -198,6 +230,51 @@ function candidateSubtitle(
   return candidate.workspaceRoot ?? undefined;
 }
 
+function OpenOnHostMenu(props: {
+  readonly targetTitle: string;
+  readonly availableEditors: ReadonlyArray<EditorId>;
+  readonly fileManagerKind?: FileManagerRevealKind;
+  readonly onSelectEditor: (editor: EditorId) => void;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const actions: MenuAction[] = props.availableEditors.map((editorId) => ({
+    id: editorId,
+    title: resolveHostEditorLabel(editorId, props.fileManagerKind, resolve),
+  }));
+  const accessibilityLabel = gt("Open {project} on host in…", { project: props.targetTitle });
+
+  return (
+    <Menu
+      title={gt("Open on host in…")}
+      accessibilityLabel={accessibilityLabel}
+      actions={actions}
+      onPressAction={({ nativeEvent }) => {
+        const editor = props.availableEditors.find((candidate) => candidate === nativeEvent.event);
+        if (editor) props.onSelectEditor(editor);
+      }}
+    >
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        className="mr-3 flex-row items-center gap-1 rounded-lg bg-subtle px-2.5 py-1.5"
+      >
+        <SymbolView
+          name="arrow.up.right"
+          size={13}
+          tintColorClassName="accent-icon"
+          type="monochrome"
+          weight="medium"
+        />
+        <Text className="text-xs font-zerocode-medium text-foreground-secondary">
+          <T>Open</T>
+        </Text>
+      </View>
+    </Menu>
+  );
+}
+
 function ProjectCandidateRow(props: {
   readonly environmentId: EnvironmentId;
   readonly candidate: ManagedProjectCandidate;
@@ -205,39 +282,72 @@ function ProjectCandidateRow(props: {
   readonly isFirst: boolean;
   readonly isLast: boolean;
   readonly onPress: () => void;
+  readonly openInHost?: {
+    readonly availableEditors: ReadonlyArray<EditorId>;
+    readonly fileManagerKind?: FileManagerRevealKind;
+    readonly onSelectEditor: (editor: EditorId) => void;
+  };
 }) {
   const resolve = useMessages();
-  const { candidate } = props;
-  return (
-    <SelectionRow
-      role="checkbox"
-      title={candidate.title}
-      subtitle={candidateSubtitle(candidate, resolve)}
-      selected={candidate.selected}
-      disabled={props.disabled}
-      isFirst={props.isFirst}
-      isLast={props.isLast}
-      leading={
-        candidate.project ? (
-          <ProjectFavicon
-            environmentId={props.environmentId}
-            projectTitle={candidate.project.title}
-            workspaceRoot={candidate.project.workspaceRoot}
-            faviconPath={candidate.project.faviconPath}
-            projectIcon={candidate.project.projectIcon}
-            size={22}
-          />
-        ) : (
-          <SymbolView
-            name="folder"
-            size={18}
-            tintColorClassName="accent-icon-muted"
-            type="monochrome"
-          />
-        )
-      }
-      onPress={props.onPress}
+  const { candidate, openInHost } = props;
+  const leading = candidate.project ? (
+    <ProjectFavicon
+      environmentId={props.environmentId}
+      projectTitle={candidate.project.title}
+      workspaceRoot={candidate.project.workspaceRoot}
+      faviconPath={candidate.project.faviconPath}
+      projectIcon={candidate.project.projectIcon}
+      size={22}
     />
+  ) : (
+    <SymbolView name="folder" size={18} tintColorClassName="accent-icon-muted" type="monochrome" />
+  );
+
+  if (!openInHost) {
+    return (
+      <SelectionRow
+        role="checkbox"
+        title={candidate.title}
+        subtitle={candidateSubtitle(candidate, resolve)}
+        selected={candidate.selected}
+        disabled={props.disabled}
+        isFirst={props.isFirst}
+        isLast={props.isLast}
+        leading={leading}
+        onPress={props.onPress}
+      />
+    );
+  }
+
+  return (
+    <View
+      className={cn(
+        "flex-row items-center overflow-hidden bg-grouped-card",
+        props.isFirst && (Platform.OS === "android" ? "rounded-t-[28px]" : "rounded-t-2xl"),
+        props.isLast && (Platform.OS === "android" ? "rounded-b-[28px]" : "rounded-b-2xl"),
+        !props.isLast && Platform.OS !== "android" && "border-b border-border-subtle",
+      )}
+    >
+      <View className="min-w-0 flex-1">
+        <SelectionRow
+          role="checkbox"
+          title={candidate.title}
+          subtitle={candidateSubtitle(candidate, resolve)}
+          selected={candidate.selected}
+          disabled={props.disabled}
+          isFirst={false}
+          isLast
+          leading={leading}
+          onPress={props.onPress}
+        />
+      </View>
+      <OpenOnHostMenu
+        targetTitle={candidate.title}
+        availableEditors={openInHost.availableEditors}
+        fileManagerKind={openInHost.fileManagerKind}
+        onSelectEditor={openInHost.onSelectEditor}
+      />
+    </View>
   );
 }
 
@@ -251,15 +361,65 @@ export function ThreadManagedProjectsView(props: {
   const gt = useGT();
   const resolve = useMessages();
   const [query, setQuery] = useState("");
-  const thread = useThreadShell(scopeThreadRef(props.environmentId, props.threadId));
+  const [expandedThreadKey, setExpandedThreadKey] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<{
+    readonly id: number;
+    readonly tone: "success" | "danger";
+    readonly message: string;
+    readonly description?: string;
+  } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nextToastIdRef = useRef(0);
+  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- clears the toast auto-dismiss timer on unmount
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+    },
+    [],
+  );
+  const threadRef = scopeThreadRef(props.environmentId, props.threadId);
+  const threadKey = scopedThreadKey(threadRef);
+  const thread = useThreadShell(threadRef);
+  const serverConfig = useEnvironmentServerConfig(props.environmentId);
   const allProjects = useProjects();
   const environmentProjects = allProjects.filter(
     (project) => project.environmentId === props.environmentId,
   );
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const canOpenInEditor = useAtomValue(
+    shellEnvironment.openInEditor.permissionAtom(props.environmentId),
+  );
   const setManagedProjects = useAtomCommand(threadEnvironment.setManagedProjects, {
     reportFailure: false,
   });
+  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
+    reportFailure: false,
+  });
+
+  const dismissToast = () => {
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToastState(null);
+  };
+
+  const showToast = (next: {
+    readonly tone: "success" | "danger";
+    readonly message: string;
+    readonly description?: string;
+  }) => {
+    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+    const id = ++nextToastIdRef.current;
+    setToastState({ id, ...next });
+    toastTimerRef.current = setTimeout(
+      () => {
+        toastTimerRef.current = null;
+        setToastState((current) => (current?.id === id ? null : current));
+      },
+      next.tone === "danger" ? 5_000 : 3_500,
+    );
+  };
 
   const search: AppBarSearch = {
     value: query,
@@ -299,6 +459,18 @@ export function ThreadManagedProjectsView(props: {
   const canEdit = canOperate && canManage;
   const primaryProject =
     environmentProjects.find((project) => project.id === thread.projectId) ?? null;
+  const availableEditors = serverConfig?.availableEditors ?? EMPTY_EDITORS;
+  const fileManagerKind = serverConfig?.shellRevealInFileManagerKind;
+  const scratchWorkspaceRoot = serverConfig?.scratchWorkspaceRoot;
+  const canShowOpenIn = canOpenInEditor && availableEditors.length > 0;
+  const primaryIsScratch =
+    primaryProject !== null &&
+    (primaryProject.isScratch === true || isScratchProject(primaryProject, scratchWorkspaceRoot));
+  const primaryOpenInCwd = primaryProject
+    ? thread.worktreePath?.trim() || primaryProject.workspaceRoot?.trim() || null
+    : null;
+  const canOpenPrimaryInEditor =
+    canShowOpenIn && primaryProject !== null && !primaryIsScratch && primaryOpenInCwd !== null;
   const { attached, available, selectedIds, atLimit } = buildManagedProjectCandidates({
     primaryProjectId: thread.projectId,
     managedProjectIds: thread.managedProjectIds,
@@ -306,6 +478,42 @@ export function ThreadManagedProjectsView(props: {
     query,
   });
   const hasSearch = query.trim().length > 0;
+  const showAllAttached = hasSearch || expandedThreadKey === threadKey;
+  const visibleAttached = showAllAttached
+    ? attached
+    : attached.slice(0, THREAD_MANAGED_PROJECTS_VISIBLE);
+  const overflowAttachedCount = Math.max(0, attached.length - THREAD_MANAGED_PROJECTS_VISIBLE);
+
+  const handleOpenInEditor = async (cwd: string, editor: EditorId, targetTitle: string) => {
+    if (!canShowOpenIn) return;
+    void Haptics.selectionAsync();
+    const editorLabel = resolveHostEditorLabel(editor, fileManagerKind, resolve);
+    const result = await openInEditor({
+      environmentId: props.environmentId,
+      input: { cwd, editor },
+    });
+    if (result._tag === "Success") {
+      showToast({
+        tone: "success",
+        message: gt("Opened {project} in {editor}", {
+          project: targetTitle,
+          editor: editorLabel,
+        }),
+      });
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      showToast({
+        tone: "danger",
+        message: gt("Could not open {project} in {editor}", {
+          project: targetTitle,
+          editor: editorLabel,
+        }),
+        description: errorDisplayMessage(error, resolve) ?? gt("Try again."),
+      });
+    }
+  };
 
   const applyManagedProjects = async (nextIds: ReadonlyArray<ProjectId>) => {
     if (!canEdit) return;
@@ -389,17 +597,66 @@ export function ThreadManagedProjectsView(props: {
                 repositories alongside the primary project.
               </T>
             </Text>
-            {primaryProject ? (
-              <Text className="text-xs text-foreground-tertiary">
-                {gt("Primary project: {title}", { title: primaryProject.title })}
-              </Text>
-            ) : null}
             {notice ? (
               <Text className="pt-1 text-xs font-zerocode-medium text-warning-foreground">
                 {notice}
               </Text>
             ) : null}
           </View>
+
+          {primaryProject ? (
+            <View className="mb-5">
+              <Text className="px-1 pb-2 text-sm font-zerocode-medium text-foreground-muted">
+                <T>Primary project</T>
+              </Text>
+              <View
+                className={cn(
+                  "min-h-14 flex-row items-center gap-3 overflow-hidden bg-grouped-card py-3 pl-4",
+                  Platform.OS === "android" ? "rounded-[28px]" : "rounded-2xl",
+                  !canOpenPrimaryInEditor && "pr-4",
+                )}
+              >
+                <ProjectFavicon
+                  environmentId={props.environmentId}
+                  projectTitle={primaryProject.title}
+                  workspaceRoot={primaryProject.workspaceRoot}
+                  faviconPath={primaryProject.faviconPath}
+                  projectIcon={primaryProject.projectIcon}
+                  size={22}
+                />
+                <View className="min-w-0 flex-1 gap-0.5">
+                  <View className="flex-row items-center gap-1.5">
+                    <Text
+                      className="shrink text-base font-zerocode-medium text-foreground"
+                      numberOfLines={1}
+                    >
+                      {primaryProject.title}
+                    </Text>
+                    <View className="rounded bg-subtle px-1.5 py-0.5">
+                      <Text className="text-2xs font-zerocode-medium text-foreground-muted">
+                        <T>Primary</T>
+                      </Text>
+                    </View>
+                  </View>
+                  {primaryOpenInCwd ? (
+                    <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                      {primaryOpenInCwd}
+                    </Text>
+                  ) : null}
+                </View>
+                {canOpenPrimaryInEditor && primaryOpenInCwd ? (
+                  <OpenOnHostMenu
+                    targetTitle={primaryProject.title}
+                    availableEditors={availableEditors}
+                    fileManagerKind={fileManagerKind}
+                    onSelectEditor={(editor) =>
+                      void handleOpenInEditor(primaryOpenInCwd, editor, primaryProject.title)
+                    }
+                  />
+                ) : null}
+              </View>
+            </View>
+          ) : null}
 
           {attached.length > 0 ? (
             <View className="mb-5">
@@ -420,17 +677,62 @@ export function ThreadManagedProjectsView(props: {
                   </Pressable>
                 ) : null}
               </View>
-              {attached.map((candidate, index) => (
-                <ProjectCandidateRow
-                  key={candidate.projectId}
-                  environmentId={props.environmentId}
-                  candidate={candidate}
-                  disabled={!canEdit}
-                  isFirst={index === 0}
-                  isLast={index === attached.length - 1}
-                  onPress={() => handleToggle(candidate.projectId)}
-                />
-              ))}
+              {visibleAttached.map((candidate, index) => {
+                const candidateOpenInCwd = candidate.project?.workspaceRoot?.trim() || null;
+                const candidateIsScratch =
+                  candidate.project !== null &&
+                  (candidate.project.isScratch === true ||
+                    isScratchProject(candidate.project, scratchWorkspaceRoot));
+                const showOverflowRow = !hasSearch && overflowAttachedCount > 0;
+                return (
+                  <ProjectCandidateRow
+                    key={candidate.projectId}
+                    environmentId={props.environmentId}
+                    candidate={candidate}
+                    disabled={!canEdit}
+                    isFirst={index === 0}
+                    isLast={index === visibleAttached.length - 1 && !showOverflowRow}
+                    onPress={() => handleToggle(candidate.projectId)}
+                    openInHost={
+                      canShowOpenIn && !candidateIsScratch && candidateOpenInCwd !== null
+                        ? {
+                            availableEditors,
+                            fileManagerKind,
+                            onSelectEditor: (editor) =>
+                              void handleOpenInEditor(candidateOpenInCwd, editor, candidate.title),
+                          }
+                        : undefined
+                    }
+                  />
+                );
+              })}
+              {!hasSearch && overflowAttachedCount > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    showAllAttached
+                      ? gt("Show less")
+                      : gt("Show {count} more", { count: overflowAttachedCount })
+                  }
+                  onPress={() => setExpandedThreadKey(showAllAttached ? null : threadKey)}
+                  className={cn(
+                    "min-h-12 flex-row items-center justify-center gap-1.5 bg-grouped-card px-4 py-3 active:bg-subtle",
+                    Platform.OS === "android" ? "rounded-b-[28px]" : "rounded-b-2xl",
+                  )}
+                >
+                  <SymbolView
+                    name={showAllAttached ? "chevron.up" : "chevron.down"}
+                    size={12}
+                    tintColorClassName="accent-icon-muted"
+                    type="monochrome"
+                  />
+                  <Text className="text-sm font-zerocode-medium text-foreground-muted">
+                    {showAllAttached
+                      ? gt("Show less")
+                      : gt("Show {count} more", { count: overflowAttachedCount })}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           ) : null}
 
@@ -466,6 +768,23 @@ export function ThreadManagedProjectsView(props: {
           </View>
         </NativeScrollView>
       </ScreenContent>
+      {toastState ? (
+        <View
+          key={toastState.id}
+          collapsable={false}
+          pointerEvents="box-none"
+          className="absolute inset-x-4 z-50"
+          style={{ bottom: bottomInset + searchToolbarInset + 12 }}
+        >
+          <Toast
+            tone={toastState.tone}
+            message={toastState.message}
+            description={toastState.description}
+            dismissMode="swipe"
+            onDismiss={dismissToast}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }

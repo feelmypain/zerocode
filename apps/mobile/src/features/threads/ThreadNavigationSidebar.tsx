@@ -3,6 +3,7 @@ import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { pickableProjectGroups } from "@zerocode/client-runtime/state/project-grouping";
+import { isSuperProjectThread } from "@zerocode/client-runtime/state/super-projects";
 import {
   useAppearancePreferences,
   useAndroidFloatingTabs,
@@ -29,6 +30,7 @@ import { useProjects } from "../../state/entities";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { useThreadSearch } from "../../state/queries";
 import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
+import { useCollapsedSuperProjects } from "./use-collapsed-super-projects";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
@@ -240,6 +242,24 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
+  const { collapsedSuperProjectKeys, toggleSuperProjectCollapsed, setSuperProjectsCollapsed } =
+    useCollapsedSuperProjects();
+  const superProjectThreadKeys = useMemo(
+    () =>
+      launchingThreads
+        .filter(
+          (thread) =>
+            thread.archivedAt === null && thread.ephemeral !== true && isSuperProjectThread(thread),
+        )
+        .map((thread) => scopedThreadKey(thread.environmentId, thread.id)),
+    [launchingThreads],
+  );
+  const hasExpandedSuperProject = superProjectThreadKeys.some(
+    (key) => !collapsedSuperProjectKeys.has(key),
+  );
+  const hasCollapsedSuperProject = superProjectThreadKeys.some((key) =>
+    collapsedSuperProjectKeys.has(key),
+  );
   const now = useThreadListNow(threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
@@ -282,6 +302,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    collapsedSuperProjectKeys,
   });
   const listItems: readonly SidebarListItem[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
@@ -341,6 +362,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     const rawKey = scopedProjectKey(project.environmentId, project.id);
     const scope = findHomeProjectScope(pickableProjectGroups(projectScopes), rawKey);
     setSelectedProjectKey(scope?.key ?? rawKey);
+  };
+  const handleToggleSuperProjectCollapsed = (thread: EnvironmentThreadShell) => {
+    openSwipeableRef.current?.close();
+    toggleSuperProjectCollapsed(scopedThreadKey(thread.environmentId, thread.id));
   };
   const onFabScroll = useFabScroll();
   // Recycle equality needs project/search data for titles and favicons; keep the minute clock on items to limit updates.
@@ -444,9 +469,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               !activeNewTask &&
               scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey
             }
+            selectedThreadKey={selectedThreadKey}
+            superProjectCollapsed={item.superProjectCollapsed}
+            superProjectSummary={item.item.superProjectSummary}
             fullSwipeWidth={props.width - 20}
             onSelectThread={handleSelectThread}
             onSelectManagedProject={handleSelectManagedProject}
+            onToggleSuperProjectCollapsed={handleToggleSuperProjectCollapsed}
             onOpenThreadPullRequests={handleOpenThreadPullRequests}
             onDeleteThread={confirmDeleteThread}
             onArchiveThread={archiveThread}
@@ -544,6 +573,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
             onProjectChange: setSelectedProjectKey,
+            superProjects:
+              superProjectThreadKeys.length > 0
+                ? {
+                    hasExpanded: hasExpandedSuperProject,
+                    hasCollapsed: hasCollapsedSuperProject,
+                    onCollapseAll: () => setSuperProjectsCollapsed(superProjectThreadKeys, true),
+                    onExpandAll: () => setSuperProjectsCollapsed(superProjectThreadKeys, false),
+                  }
+                : undefined,
           },
           messages,
         ),

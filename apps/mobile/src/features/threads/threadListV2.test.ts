@@ -1984,3 +1984,209 @@ describe("ephemeral threads list isolation", () => {
     ]);
   });
 });
+
+describe("Super Project Inbox nesting and status rollups", () => {
+  const alpha = ProjectId.make("project-alpha");
+  const beta = ProjectId.make("project-beta");
+  const gamma = ProjectId.make("project-gamma");
+  const runningRuntime = {
+    status: "running" as const,
+    activeRunId: RunId.make("run-live"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-06-01T23:55:00.000Z",
+  };
+
+  it("deduplicates non-pinned active member child threads in top-level Inbox while keeping pinned, search, snoozed, settled, and project filters unchanged", () => {
+    const superThread = makeThread({
+      id: ThreadId.make("super-1"),
+      title: "Release coordinator",
+      projectId: alpha,
+      managedProjectIds: [beta],
+      createdAt: "2026-06-01T12:00:00.000Z",
+    });
+    const alphaActive = makeThread({
+      id: ThreadId.make("alpha-active"),
+      title: "Alpha API work",
+      projectId: alpha,
+      createdAt: "2026-06-01T13:00:00.000Z",
+      updatedAt: "2026-06-01T23:50:00.000Z",
+      runtime: runningRuntime,
+    });
+    const betaNeedsInput = makeThread({
+      id: ThreadId.make("beta-input"),
+      title: "Beta schema question",
+      projectId: beta,
+      createdAt: "2026-06-01T14:00:00.000Z",
+      updatedAt: "2026-06-01T23:58:00.000Z",
+      hasPendingUserInput: true,
+    });
+    const betaPinned = makeThread({
+      id: ThreadId.make("beta-pinned"),
+      title: "Pinned beta incident",
+      projectId: beta,
+      pinnedAt: "2026-06-01T15:00:00.000Z",
+      createdAt: "2026-06-01T11:00:00.000Z",
+    });
+    const betaSnoozed = makeThread({
+      id: ThreadId.make("beta-snoozed"),
+      title: "Snoozed beta follow-up",
+      projectId: beta,
+      snoozedUntil: "2026-06-03T00:00:00.000Z",
+    });
+    const betaSettled = makeThread({
+      id: ThreadId.make("beta-settled"),
+      title: "Settled beta cleanup",
+      projectId: beta,
+      settledOverride: "settled",
+      settledAt: "2026-06-01T10:00:00.000Z",
+      hasPendingApprovals: true,
+    });
+    const gammaStandalone = makeThread({
+      id: ThreadId.make("gamma-standalone"),
+      title: "Standalone gamma thread",
+      projectId: gamma,
+      createdAt: "2026-06-01T11:30:00.000Z",
+    });
+    const allThreads = [
+      superThread,
+      alphaActive,
+      betaNeedsInput,
+      betaPinned,
+      betaSnoozed,
+      betaSettled,
+      gammaStandalone,
+    ];
+
+    const inbox = buildThreadListV2Items({
+      threads: allThreads,
+      environmentId: null,
+      projectRefs: null,
+      searchQuery: "",
+      now: NOW,
+      snoozedShelfExpanded: true,
+      settledShelfExpanded: true,
+    });
+
+    // Top-level Inbox shows pinned, the Super Project, standalone gamma, snoozed, and settled —
+    // hiding alphaActive and betaNeedsInput from top-level active rows.
+    expect(inbox.items.map((item) => item.thread.id)).toEqual([
+      betaPinned.id,
+      superThread.id,
+      gammaStandalone.id,
+      betaSnoozed.id,
+      betaSettled.id,
+    ]);
+
+    const superItem = inbox.items.find((item) => item.thread.id === superThread.id);
+    expect(superItem?.superProjectSummary?.memberStatusDots).toEqual({
+      [alpha]: "working",
+      [beta]: "attention",
+    });
+    expect(superItem?.superProjectSummary?.overallStatusDot).toBe("attention");
+    expect(
+      superItem?.superProjectSummary?.childThreads.map((child) => ({
+        id: child.thread.id,
+        status: child.status,
+      })),
+    ).toEqual([
+      { id: betaNeedsInput.id, status: "input" },
+      { id: alphaActive.id, status: "working" },
+      { id: betaPinned.id, status: null },
+    ]);
+
+    // Explicit project filter shows matching child threads directly alongside the Super Project.
+    const betaFiltered = buildThreadListV2Items({
+      threads: allThreads,
+      environmentId: null,
+      projectRefs: [{ environmentId, projectId: beta }],
+      searchQuery: "",
+      now: NOW,
+    });
+    expect(betaFiltered.items.map((item) => item.thread.id)).toContain(superThread.id);
+    expect(betaFiltered.items.map((item) => item.thread.id)).toContain(betaNeedsInput.id);
+    const filteredSuperItem = betaFiltered.items.find((item) => item.thread.id === superThread.id);
+    expect(filteredSuperItem?.superProjectSummary?.childThreads).toEqual([]);
+    expect(filteredSuperItem?.superProjectSummary?.overallStatusDot).toBe("attention");
+
+    // Search lists child threads directly without deduplication.
+    const search = buildThreadListV2Items({
+      threads: allThreads,
+      environmentId: null,
+      projectRefs: null,
+      searchQuery: "Beta schema",
+      now: NOW,
+    });
+    expect(search.items.map((item) => item.thread.id)).toEqual([betaNeedsInput.id]);
+  });
+
+  it("stamps superProjectCollapsed and superProjectSummary into list item equality", () => {
+    const superThread = makeThread({
+      id: ThreadId.make("super-eq"),
+      title: "Super Eq",
+      projectId: alpha,
+      managedProjectIds: [beta],
+    });
+    const standalone = makeThread({
+      id: ThreadId.make("plain-eq"),
+      title: "Plain Eq",
+      projectId: gamma,
+    });
+    const childIdle = makeThread({
+      id: ThreadId.make("beta-child-eq"),
+      title: "Beta Child",
+      projectId: beta,
+    });
+    const childRunning = { ...childIdle, runtime: runningRuntime };
+
+    const layoutIdle = buildThreadListV2Items({
+      threads: [superThread, standalone, childIdle],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const layoutRunning = buildThreadListV2Items({
+      threads: [superThread, standalone, childRunning],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+
+    const expandedItems = buildThreadListV2ListItems({
+      items: layoutIdle.items,
+      pendingTasks: [],
+      collapsedSuperProjectKeys: new Set(),
+    });
+    const collapsedItems = buildThreadListV2ListItems({
+      items: layoutIdle.items,
+      pendingTasks: [],
+      collapsedSuperProjectKeys: new Set([`${environmentId}:${superThread.id}`]),
+    });
+    const runningItems = buildThreadListV2ListItems({
+      items: layoutRunning.items,
+      pendingTasks: [],
+      collapsedSuperProjectKeys: new Set(),
+    });
+
+    const superExpanded = expandedItems.find(
+      (item) => item.type === "v2-thread" && item.item.thread.id === superThread.id,
+    )!;
+    const superCollapsed = collapsedItems.find(
+      (item) => item.type === "v2-thread" && item.item.thread.id === superThread.id,
+    )!;
+    const superRunning = runningItems.find(
+      (item) => item.type === "v2-thread" && item.item.thread.id === superThread.id,
+    )!;
+    const plainExpanded = expandedItems.find(
+      (item) => item.type === "v2-thread" && item.item.thread.id === standalone.id,
+    )!;
+    const plainCollapsed = collapsedItems.find(
+      (item) => item.type === "v2-thread" && item.item.thread.id === standalone.id,
+    )!;
+
+    expect(threadListV2ListItemsAreEqual(superExpanded, superCollapsed)).toBe(false);
+    expect(threadListV2ListItemsAreEqual(superExpanded, superRunning)).toBe(false);
+    expect(threadListV2ListItemsAreEqual(plainExpanded, plainCollapsed)).toBe(true);
+  });
+});
