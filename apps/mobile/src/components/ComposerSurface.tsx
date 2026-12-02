@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAdaptiveWorkspaceLayout } from "../features/layout/AdaptiveWorkspaceLayout";
 import { useSidebarWorkspaceTabs } from "../features/layout/workspace/useSystemWorkspaceTabBar";
 import { useAndroidFloatingTabs } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { useUiStyle } from "./ui/uiStyleContext";
 import { compactEditorInsets } from "../features/threads/compactEditorInsets";
 import {
   useDeviceType,
@@ -169,12 +170,17 @@ const INLINE_EDITOR_HEIGHT = 36;
 
 const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
 
+function useUiStyleTokens() {
+  return useUiStyle().uiStyleTokens;
+}
+
 export function ComposerSurface(props: {
   readonly children: ReactNode;
   readonly style: ViewStyle;
   readonly animateLayout?: boolean;
 }) {
   const colors = useUniwindTheme();
+  const uiStyleTokens = useUiStyleTokens();
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
   const shouldAnimate = props.animateLayout !== false && Platform.OS !== "android";
@@ -186,7 +192,7 @@ export function ComposerSurface(props: {
         })
       : targetBorderRadius,
   );
-  const borderCurve = props.style.borderCurve;
+  const borderCurve = targetBorderRadius === 0 ? undefined : props.style.borderCurve;
   const animatedShapeStyle = useAnimatedStyle(() => ({
     borderRadius: animatedBorderRadius.value,
     ...(borderCurve ? { borderCurve } : {}),
@@ -197,7 +203,9 @@ export function ComposerSurface(props: {
   return (
     <Animated.View
       className={
-        Platform.OS === "android" ? undefined : "shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
+        Platform.OS === "android" || uiStyleTokens.flatSurface
+          ? undefined
+          : "shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
       }
       layout={layoutTransition}
       style={[
@@ -239,11 +247,16 @@ export function useComposerChrome() {
   const floatingSidebarComposer = useAndroidFloatingTabs() && layout.usesSplitView;
   const sidebarWorkspaceTabs = useSidebarWorkspaceTabs();
   const deviceType = useDeviceType();
+  const uiStyleTokens = useUiStyleTokens();
   const usesLargeControls = sidebarWorkspaceTabs === "picker" || deviceType === "pad";
   return {
     usesLargeControls,
     controlSize: usesLargeControls ? ("large" as const) : ("regular" as const),
-    borderRadius: usesLargeControls ? 31 : 27,
+    borderRadius: uiStyleTokens.flatSurface
+      ? uiStyleTokens.cardRadius
+      : usesLargeControls
+        ? 31
+        : 27,
     paddingVertical: usesLargeControls ? 9 : floatingSidebarComposer ? 6 : 2,
   };
 }
@@ -279,5 +292,12 @@ export function useComposerBottomInset() {
 
 /** The editor's text style: the composer's scaled role in the theme's foreground color. */
 export function useComposerTextStyle(text: ScaledTextRole) {
-  return { ...text, color: useUniwindTheme()["--color-foreground"] };
+  const uiStyleTokens = useUiStyleTokens();
+  return {
+    ...text,
+    color: useUniwindTheme()["--color-foreground"],
+    ...(uiStyleTokens.preferMonospace
+      ? { fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace" }
+      : null),
+  };
 }

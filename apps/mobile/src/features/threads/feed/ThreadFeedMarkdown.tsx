@@ -12,6 +12,7 @@ import {
   type OrchestrationMessageContext,
   type OrchestrationV2ProjectedTurnItem,
 } from "@zerocode/contracts";
+import { DEFAULT_UI_STYLE } from "@zerocode/contracts/settings";
 import {
   enrichedContextLinkCustomization,
   withChipIcon,
@@ -37,7 +38,7 @@ import { SymbolView, type AppSymbolName } from "../../../components/ui/AppSymbol
 import { textDirection } from "@zerocode/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
 import { memo, useMemo, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, View, type ColorValue } from "react-native";
+import { Platform, Pressable, ScrollView, View, type ColorValue } from "react-native";
 import { useFilePreviewGallery } from "../../../components/ui/FilePreviewGallery";
 import type { FilePreviewSource } from "../../../components/ui/FilePreviewModal";
 import {
@@ -46,6 +47,7 @@ import {
   type MobileThemeVariables,
 } from "../../../lib/mobileTheme";
 import { FONT_FAMILIES } from "../../../lib/fontFamilies";
+import { resolveMobileUiStyleTokens } from "../../../lib/designTokens";
 import { splitMarkdownDetails } from "../../../lib/markdownDetails";
 import {
   markdownReferenceDefinitions,
@@ -413,7 +415,11 @@ function MarkdownDetailsFold(props: {
 }
 
 export function useMarkdownStyles(theme: MobileThemeVariables): MarkdownStyleSets {
-  const { appearance } = useAppearancePreferences();
+  const {
+    appearance,
+    uiStyle = DEFAULT_UI_STYLE,
+    uiStyleTokens = resolveMobileUiStyleTokens(uiStyle),
+  } = useAppearancePreferences();
   const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
   const markdownBodyColor = theme["--color-md-body"];
   const markdownStrongColor = theme["--color-md-strong"];
@@ -433,8 +439,9 @@ export function useMarkdownStyles(theme: MobileThemeVariables): MarkdownStyleSet
   const markdownUserCodeText = theme["--color-md-user-code-text"];
   const markdownUserInlineCodeText = theme["--color-user-bubble-foreground-muted"];
   const markdownUserFenceBg = theme["--color-md-user-fence-bg"];
-  const regularFontFamily = FONT_FAMILIES.regular;
-  const boldFontFamily = FONT_FAMILIES.bold;
+  const monoFontFamily = Platform.OS === "ios" ? "Menlo" : "monospace";
+  const regularFontFamily = uiStyleTokens.preferMonospace ? monoFontFamily : FONT_FAMILIES.regular;
+  const boldFontFamily = uiStyleTokens.preferMonospace ? monoFontFamily : FONT_FAMILIES.bold;
 
   return {
     user: {

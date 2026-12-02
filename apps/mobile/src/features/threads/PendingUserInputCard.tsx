@@ -189,7 +189,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       pointerEvents={props.collapsed ? "auto" : "none"}
       accessibilityElementsHidden={!props.collapsed}
       importantForAccessibility={props.collapsed ? "auto" : "no-hide-descendants"}
-      className="flex-row items-center gap-2 rounded-full border border-border bg-card-alt py-1.5 pl-4 pr-1.5"
+      className="flex-row items-center gap-2 rounded-4xl border border-border bg-card-alt py-1.5 pl-4 pr-1.5"
     >
       <Pressable
         accessibilityRole="button"
@@ -237,7 +237,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       pointerEvents={props.collapsed ? "none" : "auto"}
       accessibilityElementsHidden={props.collapsed}
       importantForAccessibility={props.collapsed ? "no-hide-descendants" : "auto"}
-      className="overflow-hidden gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
+      className="overflow-hidden gap-2.5 rounded-2xl border border-border bg-card-alt p-4"
       style={cardAnimatedStyle}
     >
       <View className="flex-row items-start gap-2">
@@ -255,7 +255,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
               <T>Fill in the pending answers</T>
             </Text>
           </View>
-          <View className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong">
+          <View className="h-8 w-8 items-center justify-center rounded-2xl bg-subtle-strong">
             <SymbolView
               name="chevron.down"
               size={13}

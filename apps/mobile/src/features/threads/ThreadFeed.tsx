@@ -36,7 +36,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@zerocode/contracts";
-import type { ToolCallVisibility } from "@zerocode/contracts/settings";
+import { DEFAULT_UI_STYLE, type ToolCallVisibility } from "@zerocode/contracts/settings";
 import { hostedThreadLink, parseThreadLinkHref } from "@zerocode/shared/threadLinks";
 import type { CodexArtifactTemplate } from "@zerocode/shared/codexArtifactTemplates";
 import { executeAtomQuery } from "@zerocode/client-runtime/state/runtime";
@@ -103,6 +103,7 @@ import {
   type LayoutVariant,
 } from "../../lib/layout";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { resolveMobileUiStyleTokens } from "../../lib/designTokens";
 import {
   normalizeNativeMarkdownUrl,
   resolveMarkdownLinkPresentation,
@@ -321,11 +322,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
   const focused = useIsFocused();
   if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
-  const { themeAppearance } = useAppearancePreferences();
+  const {
+    appearance,
+    themeAppearance,
+    uiStyle = DEFAULT_UI_STYLE,
+    uiStyleTokens = resolveMobileUiStyleTokens(uiStyle),
+  } = useAppearancePreferences();
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const headerMaterialVisibleRef = useRef(false);
   const { width: windowWidth, fontScale } = useWindowDimensions();
-  const { appearance } = useAppearancePreferences();
   const workRowSizing = deriveThreadWorkLogSizing({
     baseFontSize: appearance.baseFontSize,
     fontScale,
@@ -437,6 +442,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const screenColor = theme["--color-screen"];
   const userBubbleColor = theme["--color-user-bubble"];
+  const borderColor = theme["--color-border"];
+  const primaryColor = theme["--color-primary"];
   const openSkillInstructions = (path: string) => {
     void Haptics.selectionAsync();
     navigation.navigate("ThreadFile", {
@@ -952,6 +959,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     markdownStyles,
     reviewCommentColors,
     themeAppearance,
+    uiStyle,
+    uiStyleTokens,
+    borderColor,
+    primaryColor,
     userBubbleColor,
     viewportWidth,
     contentWidth,
@@ -1373,16 +1384,22 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // re-caches old sizes.
   const { textSizeKey } = workRowSizing;
   const hasHtmlRenders = presentedFeed.some((entry) => entry.type === "html-render");
-  const previousRowGeometry = useRef({ textSizeKey, contentWidth });
+  const previousRowGeometry = useRef({ textSizeKey, contentWidth, uiStyle });
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- clears LegendList size caches after the commit that brings new row geometry
   useLayoutEffect(() => {
     const previous = previousRowGeometry.current;
-    if (previous.textSizeKey === textSizeKey && previous.contentWidth === contentWidth) return;
-    previousRowGeometry.current = { textSizeKey, contentWidth };
-    if (previous.textSizeKey !== textSizeKey || hasHtmlRenders) {
+    if (
+      previous.textSizeKey === textSizeKey &&
+      previous.contentWidth === contentWidth &&
+      previous.uiStyle === uiStyle
+    ) {
+      return;
+    }
+    previousRowGeometry.current = { textSizeKey, contentWidth, uiStyle };
+    if (previous.textSizeKey !== textSizeKey || previous.uiStyle !== uiStyle || hasHtmlRenders) {
       listRef.current?.clearCaches({ mode: "sizes" });
     }
-  }, [textSizeKey, contentWidth, hasHtmlRenders, listRef]);
+  }, [textSizeKey, contentWidth, uiStyle, hasHtmlRenders, listRef]);
 
   const renderItem = (info: { item: GroupedThreadFeedRow; index: number }) => (
     <DisclosureRow
@@ -1450,6 +1467,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             replyActionSize,
             screenColor,
             userBubbleColor,
+            borderColor,
+            primaryColor,
+            uiStyle,
+            uiStyleTokens,
             markdownStyles,
             reviewCommentColors,
             reviewCommentBubbleWidth,

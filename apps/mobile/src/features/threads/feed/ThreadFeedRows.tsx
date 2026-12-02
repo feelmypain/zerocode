@@ -16,6 +16,7 @@ import {
   type RunId,
   type ScheduledTaskId,
 } from "@zerocode/contracts";
+import type { UiStyle } from "@zerocode/contracts/settings";
 import { useVisibleSecondClock } from "../use-visible-second-clock";
 import { ThreadContextDivider } from "../thread-context-divider";
 import { ThreadHandoffRow } from "../thread-handoff-row";
@@ -61,7 +62,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { Image, Platform, Pressable, View, type ColorValue } from "react-native";
+import { Image, Platform, Pressable, View, type ColorValue, type ViewStyle } from "react-native";
 import { composerImageGallery } from "../../../lib/composerImageGallery";
 import type { FilePreviewSource } from "../../../components/ui/FilePreviewModal";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
@@ -76,6 +77,7 @@ import { Menu } from "../../../components/ui/Menu";
 import { copyPromptLink } from "../../prompt-links/prompt-link-actions";
 import type { ReviewCommentColors } from "../../review/ReviewCommentCard";
 import { cn } from "../../../lib/cn";
+import type { MobileUiStyleTokens } from "../../../lib/designTokens";
 import type { deriveThreadWorkLogSizing } from "../../../lib/layout";
 import { uuidv4 } from "../../../lib/uuid";
 import {
@@ -152,8 +154,41 @@ const WIDE_MARKDOWN_BLOCK_OPTIONS = {
 const TURN_FOLD_HEIGHT = 42;
 const VIEWED_IMAGE_GAP = 8;
 const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
+const MONO_PROMPT_FONT = Platform.OS === "ios" ? "Menlo" : "monospace";
 // Virtualization remounts old rows; only newly created content should replay an entrance.
 const FRESH_ENTRY_WINDOW_MS = 3_000;
+
+function resolveUserBubbleFrameStyle(
+  uiStyle: UiStyle,
+  borderColor: ColorValue,
+  primaryColor: ColorValue,
+): ViewStyle & { readonly borderRadius: number } {
+  switch (uiStyle) {
+    case "cli":
+      return {
+        borderRadius: 0,
+        borderWidth: 1,
+        borderColor,
+        borderStartWidth: 2,
+        borderStartColor: primaryColor,
+      };
+    case "square":
+      return {
+        borderRadius: 0,
+        borderWidth: 1,
+        borderColor,
+      };
+    case "minimalist":
+      return {
+        borderRadius: 8,
+        borderWidth: 0,
+      };
+    case "default":
+      return {
+        borderRadius: 20,
+      };
+  }
+}
 
 function isFreshTimestamp(input: string): boolean {
   const timestamp = Date.parse(input);
@@ -398,6 +433,9 @@ function ThreadAutomationMessageRow(props: {
   readonly rowId: string;
   readonly onToggle: () => void;
   readonly bubbleColor: ColorValue;
+  readonly borderColor: ColorValue;
+  readonly primaryColor: ColorValue;
+  readonly uiStyle: UiStyle;
   readonly bubbleMaxWidth: number | "85%";
   readonly contentMaxWidth: number;
   readonly iconSubtleColor: ColorValue;
@@ -417,15 +455,26 @@ function ThreadAutomationMessageRow(props: {
   );
   const taskTitle = tasks.data?.tasks.find((task) => task.id === props.scheduledTaskId)?.title;
   const summary = taskTitle ?? props.text.trim().split(/\r?\n/, 1)[0] ?? "";
+  const isCli = props.uiStyle === "cli";
+  const bubbleFrameStyle = resolveUserBubbleFrameStyle(
+    props.uiStyle,
+    props.borderColor,
+    props.primaryColor,
+  );
 
   return (
-    <View className="mb-2 items-end">
+    <View className={cn("mb-2", isCli ? "items-start" : "items-end")}>
       <View
-        className="min-w-0 rounded-[20px]"
+        className="min-w-0"
         style={{
           backgroundColor: props.bubbleColor,
-          maxWidth: props.bubbleMaxWidth,
-          ...(expanded ? { width: props.bubbleMaxWidth } : null),
+          ...bubbleFrameStyle,
+          ...(isCli
+            ? { maxWidth: "100%", width: "100%" }
+            : {
+                maxWidth: props.bubbleMaxWidth,
+                ...(expanded ? { width: props.bubbleMaxWidth } : null),
+              }),
         }}
       >
         <Pressable
@@ -480,7 +529,12 @@ function ThreadAutomationMessageRow(props: {
         ) : null}
       </View>
       {expanded ? (
-        <View className="mt-1 flex-row items-center justify-end gap-2 pr-0.5">
+        <View
+          className={cn(
+            "mt-1 flex-row items-center gap-2",
+            isCli ? "justify-start pl-0.5" : "justify-end pr-0.5",
+          )}
+        >
           {props.scheduledTaskId ? (
             <Pressable
               accessibilityRole="link"
@@ -764,6 +818,10 @@ export interface RenderFeedEntryProps {
   readonly replyActionSize: { readonly button: number; readonly icon: number };
   readonly screenColor: string;
   readonly userBubbleColor: string | ColorValue;
+  readonly borderColor: ColorValue;
+  readonly primaryColor: ColorValue;
+  readonly uiStyle: UiStyle;
+  readonly uiStyleTokens: MobileUiStyleTokens;
   readonly markdownStyles: MarkdownStyleSets;
   readonly reviewCommentColors: ReviewCommentColors;
   readonly reviewCommentBubbleWidth: number;
@@ -1093,8 +1151,14 @@ export function renderFeedEntry(
           rowId={rowId}
           onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
           bubbleColor={userBubbleColor}
+          borderColor={props.borderColor}
+          primaryColor={props.primaryColor}
+          uiStyle={props.uiStyle}
           bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
-          contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
+          contentMaxWidth={
+            (props.uiStyle === "cli" ? props.contentWidth : props.userBubbleMaxWidth) -
+            USER_BUBBLE_HORIZONTAL_PADDING * 2
+          }
           iconSubtleColor={iconSubtleColor}
           markdownStyles={markdownStyles.user}
           reviewCommentColors={props.reviewCommentColors}
@@ -1157,26 +1221,60 @@ export function renderFeedEntry(
         (foldRowId !== null ||
           presentation.text.trim().length > 0 ||
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
+      const isCli = props.uiStyle === "cli";
+      const bubbleFrameStyle = resolveUserBubbleFrameStyle(
+        props.uiStyle,
+        props.borderColor,
+        props.primaryColor,
+      );
+      const inlineImageRadius = props.uiStyleTokens.controlRadius === 0 ? 0 : 14;
       const renderUserBubbleAndFooter = (foldExpanded: boolean) => {
         const bubbleBodyVisible = foldRowId === null || foldExpanded;
+        const userMessageBody = (
+          <FeedCollapsibleUserMessageBody
+            interactionStore={props.interactionStore}
+            rowId={`message:${message.id}`}
+            collapsible={foldRowId === null}
+            onToggle={() => props.onToggleUserMessage(`message:${message.id}`, entry.id)}
+            bubbleColor={userBubbleColor}
+          >
+            <UserMessageContent
+              text={renderedText}
+              environmentId={props.environmentId}
+              context={message.context}
+              markdownStyles={styles}
+              reviewCommentColors={props.reviewCommentColors}
+              skills={props.skills}
+              linkHandlers={props.markdownLinkHandlers}
+              renderImage={props.renderMarkdownImage}
+            />
+          </FeedCollapsibleUserMessageBody>
+        );
         return (
           <>
             {hasBubble ? (
               <View
-                className="min-w-0 rounded-[20px]"
+                className="min-w-0"
                 style={{
                   backgroundColor: userBubbleColor,
-                  maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
-                  ...(!bubbleBodyVisible
-                    ? null
-                    : hasReviewCommentContext
-                      ? { width: props.reviewCommentBubbleWidth }
-                      : hasWideBlock || foldExpanded
-                        ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
-                        : null),
+                  ...bubbleFrameStyle,
+                  ...(isCli
+                    ? { maxWidth: "100%", width: "100%" }
+                    : {
+                        maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
+                        ...(!bubbleBodyVisible
+                          ? null
+                          : hasReviewCommentContext
+                            ? { width: props.reviewCommentBubbleWidth }
+                            : hasWideBlock || foldExpanded
+                              ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
+                              : null),
+                      }),
                 }}
               >
-                {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+                {presentation.attribution === "guest" ? (
+                  <GuestBubbleTint borderRadius={bubbleFrameStyle.borderRadius} />
+                ) : null}
                 {foldRowId !== null ? (
                   <AgentMessageFoldHeader
                     environmentId={senderRef?.environmentId ?? props.environmentId}
@@ -1203,7 +1301,11 @@ export function renderFeedEntry(
                           attachmentId={attachment.uploadedAttachmentId}
                           name={attachment.name}
                           mimeType={attachment.mimeType}
-                          className="h-[140px] w-[180px] rounded-[14px]"
+                          className={
+                            inlineImageRadius === 0
+                              ? "h-[140px] w-[180px] rounded-none"
+                              : "h-[140px] w-[180px] rounded-[14px]"
+                          }
                           onPressPreview={props.onPressPreview}
                         />
                       ) : attachment.type === "image" ? (
@@ -1225,7 +1327,7 @@ export function renderFeedEntry(
                         >
                           <Image
                             source={{ uri: attachment.previewUri }}
-                            style={{ width: 180, height: 140, borderRadius: 14 }}
+                            style={{ width: 180, height: 140, borderRadius: inlineImageRadius }}
                           />
                         </Pressable>
                       ) : (
@@ -1245,11 +1347,11 @@ export function renderFeedEntry(
                               attachmentId={attachment.id}
                               name={attachment.name}
                               mimeType={attachment.mimeType}
-                              className={
-                                inlineAttachmentIds.size
-                                  ? "h-24 w-24 rounded-[14px] bg-user-bubble-foreground/15"
-                                  : "aspect-[1.3] w-full rounded-[14px] bg-user-bubble-foreground/15"
-                              }
+                              className={cn(
+                                inlineAttachmentIds.size ? "h-24 w-24" : "aspect-[1.3] w-full",
+                                inlineImageRadius === 0 ? "rounded-none" : "rounded-[14px]",
+                                "bg-user-bubble-foreground/15",
+                              )}
                               onPressPreview={props.onPressPreview}
                             />
                           ) : isFileAttachment(attachment) ? (
@@ -1268,28 +1370,36 @@ export function renderFeedEntry(
                     ) : null}
                     {presentation.text.trim().length > 0 ? (
                       <MarkdownImageAvailableWidthContext
-                        value={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
+                        value={
+                          isCli
+                            ? Math.max(
+                                0,
+                                props.contentWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2 - 20,
+                              )
+                            : props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2
+                        }
                       >
-                        <FeedCollapsibleUserMessageBody
-                          interactionStore={props.interactionStore}
-                          rowId={`message:${message.id}`}
-                          collapsible={foldRowId === null}
-                          onToggle={() =>
-                            props.onToggleUserMessage(`message:${message.id}`, entry.id)
-                          }
-                          bubbleColor={userBubbleColor}
-                        >
-                          <UserMessageContent
-                            text={renderedText}
-                            environmentId={props.environmentId}
-                            context={message.context}
-                            markdownStyles={styles}
-                            reviewCommentColors={props.reviewCommentColors}
-                            skills={props.skills}
-                            linkHandlers={props.markdownLinkHandlers}
-                            renderImage={props.renderMarkdownImage}
-                          />
-                        </FeedCollapsibleUserMessageBody>
+                        {isCli ? (
+                          <View className="flex-row items-start gap-2">
+                            <Text
+                              accessible={false}
+                              accessibilityElementsHidden
+                              importantForAccessibility="no"
+                              style={{
+                                color: props.primaryColor,
+                                fontFamily: MONO_PROMPT_FONT,
+                                fontWeight: "700",
+                                fontSize: styles.nativeTextStyle.fontSize,
+                                lineHeight: styles.nativeTextStyle.lineHeight,
+                              }}
+                            >
+                              $
+                            </Text>
+                            <View className="min-w-0 flex-1">{userMessageBody}</View>
+                          </View>
+                        ) : (
+                          userMessageBody
+                        )}
                       </MarkdownImageAvailableWidthContext>
                     ) : null}
                   </View>
@@ -1297,7 +1407,12 @@ export function renderFeedEntry(
               </View>
             ) : null}
             {bubbleBodyVisible ? (
-              <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
+              <View
+                className={cn(
+                  "mt-1 flex-row items-center gap-1",
+                  isCli ? "justify-start pl-0.5" : "justify-end pr-0.5",
+                )}
+              >
                 {foldRowId !== null && senderRef ? (
                   <OpenSenderThreadButton
                     environmentId={senderRef.environmentId}
@@ -1377,7 +1492,10 @@ export function renderFeedEntry(
       return (
         <Animated.View
           // A prompt sits close to its own response; the answer's margin separates turns.
-          className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
+          className={cn(
+            isCli ? "items-start" : "items-end",
+            props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2",
+          )}
           {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
         >
           {presentation.attribution === "zerocode" ? (
@@ -1406,7 +1524,7 @@ export function renderFeedEntry(
           ) : null}
           {fileCards ? (
             <View
-              className="items-end"
+              className={isCli ? "items-start" : "items-end"}
               style={{ maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth }}
             >
               {fileCards.map((file) => {

@@ -1,8 +1,17 @@
+import { DEFAULT_UI_STYLE, type UiStyle } from "@zerocode/contracts/settings";
 import { msg } from "gt-react-native";
 import type { ViewStyle } from "react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import type { MobileUiStyleTokens } from "../../lib/designTokens";
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
+
+export interface ThreadListV2RowAppearanceOptions {
+  readonly uiStyle?: UiStyle | undefined;
+  readonly uiStyleTokens?: MobileUiStyleTokens | undefined;
+  readonly primaryColor?: string | undefined;
+  readonly borderColor?: string | undefined;
+}
 
 export const THREAD_LIST_V2_MONO_FONT = "Menlo";
 export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-5 py-2.5";
@@ -32,16 +41,46 @@ export function getThreadListV2RowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
+  options?: ThreadListV2RowAppearanceOptions,
 ) {
+  const uiStyle = options?.uiStyle ?? DEFAULT_UI_STYLE;
+  const primaryColor = options?.primaryColor ?? theme["--color-primary"];
+  const borderColor = options?.borderColor ?? theme["--color-border"];
   const selectedBackgroundColor = theme["--color-thread-selected"];
+  const rowRadius =
+    uiStyle === "cli" || uiStyle === "square"
+      ? 0
+      : uiStyle === "minimalist"
+        ? 6
+        : THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius;
+  const selectedFrameStyle: ViewStyle | undefined = !selected
+    ? undefined
+    : uiStyle === "cli"
+      ? {
+          borderStartWidth: 2,
+          ...(primaryColor !== undefined ? { borderStartColor: primaryColor } : null),
+        }
+      : uiStyle === "square"
+        ? {
+            borderWidth: 1,
+            ...(borderColor !== undefined ? { borderColor } : null),
+            borderStartWidth: 3,
+            ...(primaryColor !== undefined ? { borderStartColor: primaryColor } : null),
+          }
+        : uiStyle === "minimalist"
+          ? { borderWidth: 0 }
+          : undefined;
   const style: ViewStyle | undefined = sidebarPane
     ? {
         backgroundColor: selected ? selectedBackgroundColor : theme["--color-drawer"],
-        borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
+        borderRadius: rowRadius,
+        ...selectedFrameStyle,
       }
-    : undefined;
+    : selectedFrameStyle;
   const swipeContainerStyle: ViewStyle | undefined = sidebarPane
-    ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE
+    ? uiStyle === "default"
+      ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE
+      : { ...THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE, borderRadius: rowRadius }
     : undefined;
 
   return {
@@ -62,7 +101,7 @@ export function getThreadListV2RowAppearance(
       ? "accent-drawer-foreground-muted"
       : "accent-foreground-tertiary",
     style,
-    cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE } : undefined,
+    cardStyle: sidebarPane ? { ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE, ...style } : style,
     swipeContainerStyle,
     swipeBackgroundColor: theme[sidebarPane ? "--color-drawer" : "--color-screen"],
     providerIconSurfaceColor: sidebarPane

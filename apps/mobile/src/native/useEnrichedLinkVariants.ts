@@ -4,12 +4,13 @@ import {
   assistantCitationLabel,
   parseAssistantCitationHref,
 } from "@zerocode/shared/assistantCitations";
-import { Image } from "react-native";
+import { Image, Platform } from "react-native";
 import type { LinkPillContent, MarkdownStyle } from "react-native-enriched-markdown";
 import type { ComposerContextRecord } from "@zerocode/contracts";
 import { contextChipAccent, contextChipPresentation } from "../lib/composerChipPresentation";
 import { CONTEXT_CHIP_ICON_SOURCES } from "../lib/contextChipIcons.generated";
 import { FONT_FAMILIES } from "../lib/fontFamilies";
+import { useUiStyle } from "../components/ui/uiStyleContext";
 import { contextChipIconSource } from "../lib/contextChipIconSource";
 import { markdownFileIconSource } from "../lib/markdownFileIcons";
 import { markdownLinkIcon } from "../lib/markdownLinkIcons";
@@ -121,6 +122,11 @@ export function useEnrichedLinkVariants(
 ) {
   const { linkCustomization, skills, models, textStyle, fileEmbedLabel } = props;
   const theme = useUniwindTheme();
+  const { uiStyleTokens } = useUiStyle();
+  const pillBorderRadius = uiStyleTokens.controlRadius === 0 ? 0 : 6;
+  const monoFontFamily = Platform.OS === "ios" ? "Menlo" : "monospace";
+  const chipFontFamily = uiStyleTokens.preferMonospace ? monoFontFamily : FONT_FAMILIES.medium;
+  const linkFontFamily = uiStyleTokens.preferMonospace ? monoFontFamily : textStyle.fontFamily;
   const links = useMemo(() => {
     const byUrl = new Map<string, MarkdownLinkCustomization>();
     for (const url of urls) {
@@ -160,11 +166,11 @@ export function useEnrichedLinkVariants(
               pill: {
                 borderColor: "transparent",
                 borderWidth: 0,
-                borderRadius: 6,
+                borderRadius: pillBorderRadius,
                 paddingHorizontal: 5,
                 paddingVertical: 2,
               },
-              fontFamily: chipForeground ? FONT_FAMILIES.medium : textStyle.fontFamily,
+              fontFamily: chipForeground ? chipFontFamily : linkFontFamily,
               color: chipForeground ?? link.color ?? textStyle.fileTextColor,
               underline: false,
               backgroundColor: "transparent",
@@ -172,7 +178,7 @@ export function useEnrichedLinkVariants(
           ];
         }),
       ),
-    [chipForegrounds, links, textStyle],
+    [chipFontFamily, chipForegrounds, linkFontFamily, links, pillBorderRadius, textStyle],
   );
   const linkPillContent = useMemo<Record<string, LinkPillContent>>(
     () =>

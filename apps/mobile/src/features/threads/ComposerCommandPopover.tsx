@@ -20,6 +20,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { GlassSurface } from "../../components/ui/GlassSurface";
+import { useUiStyle } from "../../components/ui/uiStyleContext";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
@@ -95,8 +96,9 @@ interface ComposerCommandPopoverProps {
 }
 
 function PopoverSurface(props: { readonly children: React.ReactNode; readonly style?: ViewStyle }) {
+  const { uiStyleTokens } = useUiStyle();
   const baseStyle: ViewStyle = {
-    borderRadius: 16,
+    borderRadius: uiStyleTokens.flatSurface ? uiStyleTokens.cardRadius : 16,
     overflow: "hidden",
     ...props.style,
   };

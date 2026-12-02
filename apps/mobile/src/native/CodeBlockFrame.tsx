@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../components/ui/AppSymbol";
+import { useUiStyle } from "../components/ui/uiStyleContext";
 import { themeColorWithAlpha } from "../lib/mobileTheme";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
@@ -16,6 +17,14 @@ export function CodeBlockFrame(props: {
   readonly children: ReactNode;
 }) {
   const { textStyle } = props;
+  const { uiStyle, uiStyleTokens } = useUiStyle();
+  const borderRadius = uiStyleTokens.controlRadius === 0 ? 0 : 8;
+  const borderWidth =
+    uiStyle === "minimalist"
+      ? 0
+      : uiStyle === "cli" || uiStyle === "square"
+        ? 1
+        : StyleSheet.hairlineWidth;
   return (
     <View
       style={[
@@ -23,6 +32,8 @@ export function CodeBlockFrame(props: {
         {
           backgroundColor: textStyle.codeBlockBackgroundColor,
           borderColor: textStyle.dividerColor,
+          borderRadius,
+          borderWidth,
         },
       ]}
     >
@@ -38,6 +49,9 @@ export function CodeBlockFrame(props: {
             {
               color: themeColorWithAlpha(textStyle.codeColor, 0.6),
               fontSize: textStyle.fontSize * 0.9 * 0.85,
+              ...(uiStyleTokens.preferMonospace
+                ? { fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace" }
+                : null),
             },
           ]}
         >

@@ -18,6 +18,7 @@ import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
+import { useUiStyle } from "./ui/uiStyleContext";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const COMPOSER_TOOLBAR_GAP = 8;
@@ -99,7 +100,9 @@ export function ComposerInlineControl(props: {
           >
             <Text
               className={cn(
-                props.size === "large" ? "text-base font-zerocode-medium" : "text-sm font-zerocode-medium",
+                props.size === "large"
+                  ? "text-base font-zerocode-medium"
+                  : "text-sm font-zerocode-medium",
                 props.tone === "warning"
                   ? "text-warning-foreground"
                   : props.emphasized || props.selected
@@ -295,8 +298,11 @@ export function ComposerActionButton(props: {
   readonly onTouchStart?: PressableProps["onTouchStart"];
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
+  const { uiStyle, uiStyleTokens } = useUiStyle();
   const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
   const fadeIcon = props.disabled === true && props.variant !== "danger";
+  const isMinimalistSend =
+    uiStyle === "minimalist" && props.variant !== "danger" && !props.disabled;
   return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
@@ -310,14 +316,20 @@ export function ComposerActionButton(props: {
       onTouchStart={props.onTouchStart}
     >
       <View
-        style={{ width: circleSize, height: circleSize }}
+        style={[
+          { width: circleSize, height: circleSize },
+          uiStyleTokens.flatSurface ? { borderRadius: uiStyleTokens.controlRadius } : undefined,
+        ]}
         className={cn(
-          "items-center justify-center rounded-full",
+          "items-center justify-center",
+          !uiStyleTokens.flatSurface && "rounded-full",
           props.variant === "danger"
             ? "bg-danger"
             : props.disabled
               ? "bg-foreground/12"
-              : "bg-primary",
+              : isMinimalistSend
+                ? "bg-foreground"
+                : "bg-primary",
         )}
       >
         {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
@@ -335,7 +347,9 @@ export function ComposerActionButton(props: {
                 ? "accent-danger-foreground"
                 : props.disabled
                   ? "accent-foreground"
-                  : "accent-primary-foreground"
+                  : isMinimalistSend
+                    ? "accent-screen"
+                    : "accent-primary-foreground"
             }
             type="monochrome"
           />
@@ -361,6 +375,7 @@ export function ComposerToolbarButton(props: {
   readonly className?: string;
   readonly style?: StyleProp<ViewStyle>;
 }) {
+  const { uiStyleTokens } = useUiStyle();
   const variant = props.variant ?? "default";
   const isCircle = !props.label && props.showChevron === false;
   const iconTintClassName =
@@ -380,8 +395,11 @@ export function ComposerToolbarButton(props: {
       disabled={props.disabled}
       onPress={props.onPress}
       className={cn(
-        "h-[44px] max-w-[172px] flex-row items-center justify-center rounded-full border active:opacity-70 android:h-[48px]",
-        variant === "primary" && "shadow-lg shadow-adaptive-black-a10-a25 disabled:shadow-none",
+        "h-[44px] max-w-[172px] flex-row items-center justify-center border active:opacity-70 android:h-[48px]",
+        !uiStyleTokens.flatSurface && "rounded-full",
+        variant === "primary" &&
+          !uiStyleTokens.flatSurface &&
+          "shadow-lg shadow-adaptive-black-a10-a25 disabled:shadow-none",
         isCircle ? "w-[44px] android:w-[48px]" : "gap-2 px-3.5 android:min-w-[48px]",
         variant === "primary"
           ? props.disabled
@@ -405,6 +423,7 @@ export function ComposerToolbarButton(props: {
       )}
       style={({ pressed }) => [
         {
+          ...(uiStyleTokens.flatSurface ? { borderRadius: uiStyleTokens.controlRadius } : null),
           maxWidth: props.maxWidth,
           minWidth:
             Platform.OS === "android" && props.minWidth !== undefined

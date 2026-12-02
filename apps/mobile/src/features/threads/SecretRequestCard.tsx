@@ -149,7 +149,7 @@ function PendingSecretRequestForm(props: {
   const link = secretRequestLink(item);
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <View className="mb-3 gap-3 rounded-2xl border border-border bg-card-alt p-4">
       <View className="gap-1">
         <Text className="font-zerocode-bold text-base text-foreground">{item.label}</Text>
         {item.reason.trim() ? (
@@ -227,7 +227,9 @@ function PendingSecretRequestForm(props: {
           );
           return multiple ? (
             <View key={input.key} className="gap-1.5">
-              <Text className="font-zerocode-medium text-sm text-foreground-muted">{input.label}</Text>
+              <Text className="font-zerocode-medium text-sm text-foreground-muted">
+                {input.label}
+              </Text>
               {field}
             </View>
           ) : (

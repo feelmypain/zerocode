@@ -1,12 +1,13 @@
 import { settlePromise } from "@zerocode/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@zerocode/contracts";
+import { DEFAULT_UI_STYLE } from "@zerocode/contracts/settings";
 import { resolveMobileMarkdownMediaSource } from "../../lib/markdownMediaSource";
 import { getBrowseDirectoryPath } from "@zerocode/client-runtime/state/projects";
 import { maskMarkdownFrontmatter } from "@zerocode/shared/markdownFrontmatter";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import {
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
@@ -18,6 +19,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { FONT_FAMILIES } from "../../lib/fontFamilies";
+import { resolveMobileUiStyleTokens } from "../../lib/designTokens";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import {
@@ -49,7 +51,11 @@ interface MarkdownPreviewStyles {
 }
 
 export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
-  const { appearance } = useAppearancePreferences();
+  const {
+    appearance,
+    uiStyle = DEFAULT_UI_STYLE,
+    uiStyleTokens = resolveMobileUiStyleTokens(uiStyle),
+  } = useAppearancePreferences();
   const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
   const theme = useUniwindTheme();
   const body = theme["--color-md-body"];
@@ -59,8 +65,9 @@ export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
   const codeBackground = theme["--color-md-code-bg"];
   const codeText = theme["--color-md-code-text"];
   const horizontalRule = theme["--color-md-hr"];
-  const regularFontFamily = FONT_FAMILIES.regular;
-  const boldFontFamily = FONT_FAMILIES.bold;
+  const monoFontFamily = Platform.OS === "ios" ? "Menlo" : "monospace";
+  const regularFontFamily = uiStyleTokens.preferMonospace ? monoFontFamily : FONT_FAMILIES.regular;
+  const boldFontFamily = uiStyleTokens.preferMonospace ? monoFontFamily : FONT_FAMILIES.bold;
 
   return {
     nativeTextStyle: {

@@ -1,3 +1,4 @@
+import { DEFAULT_UI_STYLE, type UiStyle } from "@zerocode/contracts/settings";
 import { decodeComposerContextFragment } from "@zerocode/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
@@ -23,6 +24,7 @@ import { MermaidCodeBlock } from "./MermaidCodeBlock";
 import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
 
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { resolveMobileUiStyleTokens, type MobileUiStyleTokens } from "../lib/designTokens";
 import { Menu } from "../components/ui/Menu";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
@@ -41,16 +43,27 @@ function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
   dark: boolean,
   fontScale: number,
+  uiStyle: UiStyle,
+  uiStyleTokens: MobileUiStyleTokens,
 ): MarkdownStyle {
   const monospace = Platform.OS === "ios" ? "Menlo" : "monospace";
   // Android only bolds fallback glyphs when the bold family is asked for at a bold weight (app.config.ts).
-  const boldFontWeight = Platform.OS === "android" ? "bold" : undefined;
+  const boldFontWeight =
+    Platform.OS === "android" || uiStyleTokens.preferMonospace ? "bold" : undefined;
   // Keep the radius modest: iOS clips square table-cell borders without stroking the corner arcs.
+  const blockBorderRadius = uiStyleTokens.controlRadius === 0 ? 0 : 8;
+  const codeBlockBorderWidth =
+    uiStyle === "minimalist"
+      ? 0
+      : uiStyle === "cli" || uiStyle === "square"
+        ? 1
+        : StyleSheet.hairlineWidth;
+  const tableBorderWidth = uiStyle === "cli" || uiStyle === "square" ? 1 : StyleSheet.hairlineWidth;
   const block = {
     marginTop: 4,
     marginBottom: 12,
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: blockBorderRadius,
+    borderWidth: codeBlockBorderWidth,
     borderColor: style.dividerColor,
   };
   const body = {
@@ -156,6 +169,7 @@ function enrichedStyle(
     table: {
       ...body,
       ...block,
+      borderWidth: tableBorderWidth,
       headerFontFamily: style.boldFontFamily,
       headerTextColor: style.strongColor,
       headerBackgroundColor: style.codeBlockBackgroundColor,
@@ -231,7 +245,12 @@ const EMPTY_LINK_URLS: ReadonlyArray<string> = [];
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel, isStreaming = false } = props;
   const gt = useGT();
-  const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
+  const {
+    themeAppearance,
+    mathRenderingEnabled,
+    uiStyle = DEFAULT_UI_STYLE,
+    uiStyleTokens = resolveMobileUiStyleTokens(uiStyle),
+  } = useAppearancePreferences();
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
     () => ({
@@ -393,14 +412,20 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   }, [props.contextClipboardFragment, props.markdown]);
   const { fontScale } = useWindowDimensions();
   const baseMarkdownStyle = useMemo(() => {
-    const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale);
+    const style = enrichedStyle(
+      props.textStyle,
+      themeAppearance === "dark",
+      fontScale,
+      uiStyle,
+      uiStyleTokens,
+    );
     return {
       ...style,
       paragraph: props.textAlign
         ? { ...style.paragraph, textAlign: props.textAlign }
         : style.paragraph,
     };
-  }, [props.textStyle, props.textAlign, themeAppearance, fontScale]);
+  }, [props.textStyle, props.textAlign, themeAppearance, fontScale, uiStyle, uiStyleTokens]);
   // Link variants change as a message streams. The code renderer reads only the base style, so
   // it stays the same function and the library keeps its rendered blocks.
   const markdownStyle = useMemo(

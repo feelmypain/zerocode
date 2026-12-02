@@ -39,9 +39,11 @@ import { Button } from "../../components/ui/Button";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
+import { useUiStyle } from "../../components/ui/uiStyleContext";
 import { useEnvironmentServerConfig, useProjects, useThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { cn } from "../../lib/cn";
 import { SettingsSection } from "../settings/components/SettingsSection";
 
 function actionSymbol(actionKind: ProjectActionRequestItem["actionKind"]): AppSymbolName {
@@ -132,7 +134,7 @@ function PendingProjectActionCard(props: {
         : gt("Review Super Project…");
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <View className="mb-3 gap-3 rounded-2xl border border-border bg-card-alt p-4">
       <View className="gap-1">
         <View className="flex-row items-center gap-2">
           <SymbolView
@@ -524,6 +526,7 @@ function OrganizeSuperProjectSheet(props: ActionSheetProps) {
   const gt = useGT();
   const projects = useProjects();
   const serverConfig = useEnvironmentServerConfig(environmentId);
+  const { uiStyleTokens } = useUiStyle();
   const submission = useSheetSubmission(environmentId, item, onClose);
   const [form, setForm] = useState(() => initialOrganizeSuperProjectForm(item, isSubagentThread));
 
@@ -652,7 +655,15 @@ function OrganizeSuperProjectSheet(props: ActionSheetProps) {
                     event.stopPropagation();
                     setForm((prev) => makeOrganizeSuperProjectPrimary(prev, project.id));
                   }}
-                  className="rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
+                  className={cn(
+                    "bg-subtle px-2.5 py-1 active:opacity-70",
+                    !uiStyleTokens.flatSurface && "rounded-full",
+                  )}
+                  style={
+                    uiStyleTokens.flatSurface
+                      ? { borderRadius: uiStyleTokens.controlRadius }
+                      : undefined
+                  }
                 >
                   <Text className="font-zerocode-medium text-xs text-foreground">
                     <T>Make primary</T>
