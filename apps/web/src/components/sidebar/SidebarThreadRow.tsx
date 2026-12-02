@@ -115,8 +115,12 @@ import {
   animateSidebarLayoutChanges,
   hasUnseenCompletion,
   resolveSidebarRowAccessibility,
+  resolveSuperProjectChildThreadStatus,
   resolveSuperProjectChildThreads,
+  resolveSuperProjectMemberStatusDot,
   type SidebarDropVerb,
+  type SuperProjectChildThreadStatus,
+  type SuperProjectMemberStatusDot,
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
   shouldRecedeSidebarThread,
@@ -943,6 +947,45 @@ function SidebarAddManagedProjectPopover(props: {
   );
 }
 
+const SUPER_PROJECT_MEMBER_DOT_CLASS: Record<SuperProjectMemberStatusDot, string> = {
+  attention: "bg-warning",
+  failed: "bg-error",
+  unread: "bg-success",
+  working: "bg-info",
+};
+
+const SUPER_PROJECT_MEMBER_DOT_LABEL = {
+  attention: msg(", needs you", { $context: "project folder status, read after its name" }),
+  failed: msg(", failed", { $context: "project folder status, read after its name" }),
+  unread: msg(", done", { $context: "project folder status, read after its name" }),
+  working: msg(", working", { $context: "project folder status, read after its name" }),
+} as const;
+
+const SUPER_PROJECT_CHILD_STATUS_STYLE: Record<
+  SuperProjectChildThreadStatus,
+  { readonly dot: string; readonly text: string }
+> = {
+  approval: { dot: "bg-warning", text: "text-warning-foreground" },
+  input: { dot: "bg-indigo-500", text: "text-indigo-600 dark:text-indigo-300" },
+  request: { dot: "bg-guest", text: "text-guest-foreground" },
+  limited: { dot: "bg-warning", text: "text-warning-foreground" },
+  failed: { dot: "bg-error", text: "text-error-foreground" },
+  working: { dot: "bg-info", text: "text-info-foreground" },
+  woke: { dot: "bg-warning", text: "text-warning-foreground" },
+  done: { dot: "bg-success", text: "text-success-foreground" },
+};
+
+const SUPER_PROJECT_CHILD_STATUS_LABEL = {
+  approval: msg("Approval", { $context: "thread status: needs approval" }),
+  input: msg("Input", { $context: "thread status: needs user input" }),
+  request: msg("Request", { $context: "thread status: guest request" }),
+  limited: msg("Limited", { $context: "thread status: usage limited" }),
+  failed: msg("Failed", { $context: "thread status" }),
+  working: msg("Working", { $context: "thread status" }),
+  woke: msg("Woke", { $context: "thread status: woke from snooze" }),
+  done: msg("Done", { $context: "thread status" }),
+} as const;
+
 function SidebarManagedProjectsList(props: {
   readonly threadRef: ScopedThreadRef;
   readonly threadKey: string;
@@ -981,9 +1024,13 @@ function SidebarManagedProjectsList(props: {
   readonly onDeleteKeptSuperProject?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const projects = useProjects();
   const threads = useQuietThreadShells();
   const serverConfigs = useServerConfigs();
+  const nowMinute = useNowMinute();
+  const snoozeNow = `${nowMinute}:00.000Z`;
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   const keptSuperProjectThreadKeys = useUiStateStore((store) => store.keptSuperProjectThreadKeys);
   const keptSuperProjectThreadKeySet = new Set(keptSuperProjectThreadKeys);
   const [toggledByProjectId, setToggledByProjectId] = useState<
@@ -1077,18 +1124,30 @@ function SidebarManagedProjectsList(props: {
           superThreadId: props.threadRef.threadId,
           keptSuperProjectThreadKeys: keptSuperProjectThreadKeySet,
         });
+        const childThreadsWithVisited = childThreads.map((child) => ({
+          ...child,
+          lastVisitedAt: resolveThreadLastVisitedAt(
+            child.lastVisitedAt,
+            localLastVisitedAtById[scopedThreadKey(scopeThreadRef(child.environmentId, child.id))],
+          ),
+        }));
         const hasActiveChild =
           props.activeRouteThreadKey != null &&
-          childThreads.some(
+          childThreadsWithVisited.some(
             (child) =>
               scopedThreadKey(scopeThreadRef(child.environmentId, child.id)) ===
               props.activeRouteThreadKey,
           );
         const expanded = isMemberExpanded(projectId, hasActiveChild);
+        const memberStatusDot = !expanded
+          ? resolveSuperProjectMemberStatusDot(childThreadsWithVisited, snoozeNow)
+          : null;
         const canStartChildThread =
           project !== null &&
           project.archivedAt == null &&
           props.onNewThreadInProject !== undefined;
+        const actionCount = (canStartChildThread && project ? 1 : 0) + (canRemove ? 1 : 0);
+        const hasRowActions = actionCount > 0;
         return (
           <div key={projectId} className="flex flex-col">
             <div
@@ -1110,7 +1169,7 @@ function SidebarManagedProjectsList(props: {
                   : undefined
               }
               className={cn(
-                "group/managed-project flex h-6 min-w-0 items-center gap-0.5 rounded-sm pr-0.5 text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                "group/managed-project relative flex h-6 min-w-0 items-center rounded-sm text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                 canDrag && "cursor-grab active:cursor-grabbing",
               )}
             >
@@ -1140,8 +1199,12 @@ function SidebarManagedProjectsList(props: {
                   }
                 }}
                 className={cn(
-                  "flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  "flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-sm py-0.5 pl-1 pr-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
+                  actionCount === 2 &&
+                    "group-hover/managed-project:pr-11 group-has-[[data-managed-project-action]:focus-visible]/managed-project:pr-11 pointer-coarse:pr-11",
+                  actionCount === 1 &&
+                    "group-hover/managed-project:pr-6 group-has-[[data-managed-project-action]:focus-visible]/managed-project:pr-6 pointer-coarse:pr-6",
                 )}
               >
                 <ChevronRightIcon
@@ -1158,61 +1221,95 @@ function SidebarManagedProjectsList(props: {
                 )}
                 <span className="min-w-0 flex-1 truncate">{displayName}</span>
                 {isPrimary ? (
-                  <span className="shrink-0 rounded bg-sidebar-border/60 px-1 py-px text-2xs text-sidebar-muted-foreground">
+                  <span
+                    className={cn(
+                      "shrink-0 rounded bg-sidebar-border/60 px-1 py-px text-2xs text-sidebar-muted-foreground",
+                      hasRowActions &&
+                        "group-hover/managed-project:hidden group-has-[[data-managed-project-action]:focus-visible]/managed-project:hidden pointer-coarse:hidden",
+                    )}
+                  >
                     <T>Primary</T>
                   </span>
                 ) : null}
-                {!expanded && childThreads.length > 0 ? (
-                  <span className="shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground/70 group-hover/managed-project:hidden">
-                    {childThreads.length}
+                {memberStatusDot ? (
+                  <span
+                    data-testid="sidebar-managed-project-status-dot"
+                    data-status={memberStatusDot}
+                    className={cn(
+                      "size-1.5 shrink-0 rounded-full",
+                      SUPER_PROJECT_MEMBER_DOT_CLASS[memberStatusDot],
+                      hasRowActions &&
+                        "group-hover/managed-project:hidden group-has-[[data-managed-project-action]:focus-visible]/managed-project:hidden",
+                    )}
+                  >
+                    <span className="sr-only">
+                      {messages(SUPER_PROJECT_MEMBER_DOT_LABEL[memberStatusDot])}
+                    </span>
+                  </span>
+                ) : null}
+                {!expanded && childThreadsWithVisited.length > 0 ? (
+                  <span
+                    className={cn(
+                      "shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground/70",
+                      hasRowActions &&
+                        "group-hover/managed-project:hidden group-has-[[data-managed-project-action]:focus-visible]/managed-project:hidden pointer-coarse:hidden",
+                    )}
+                  >
+                    {childThreadsWithVisited.length}
                   </span>
                 ) : null}
               </button>
-              {canStartChildThread && project ? (
-                <SharedTooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-sidebar-action-for={props.threadKey}
-                      aria-label={gt("New thread in {project}", { project: displayName })}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        props.onNewThreadInProject?.(
-                          scopeProjectRef(project.environmentId, project.id),
-                        );
-                      }}
-                      className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/managed-project:opacity-100 group-focus-within/managed-project:opacity-100"
-                    />
-                  }
-                  label={
-                    <T>
-                      New thread in <Var>{displayName}</Var>
-                    </T>
-                  }
-                >
-                  <PlusIcon aria-hidden className="size-3" />
-                </SharedTooltipTrigger>
-              ) : null}
-              {canRemove ? (
-                <SharedTooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-sidebar-action-for={props.threadKey}
-                      aria-label={gt("Remove {project} from thread", { project: displayName })}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        props.onDetachManagedProject?.(props.threadRef, projectId);
-                      }}
-                      className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/managed-project:opacity-100 group-focus-within/managed-project:opacity-100"
-                    />
-                  }
-                  label={<T>Remove project from thread</T>}
-                >
-                  <XIcon aria-hidden className="size-3" />
-                </SharedTooltipTrigger>
+              {hasRowActions ? (
+                <span className="absolute inset-y-0 right-0.5 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/managed-project:opacity-100 pointer-coarse:opacity-100">
+                  {canStartChildThread && project ? (
+                    <SharedTooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          data-sidebar-action-for={props.threadKey}
+                          data-managed-project-action="new-thread"
+                          aria-label={gt("New thread in {project}", { project: displayName })}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            props.onNewThreadInProject?.(
+                              scopeProjectRef(project.environmentId, project.id),
+                            );
+                          }}
+                          className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        />
+                      }
+                      label={
+                        <T>
+                          New thread in <Var>{displayName}</Var>
+                        </T>
+                      }
+                    >
+                      <PlusIcon aria-hidden className="size-3" />
+                    </SharedTooltipTrigger>
+                  ) : null}
+                  {canRemove ? (
+                    <SharedTooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          data-sidebar-action-for={props.threadKey}
+                          data-managed-project-action="remove"
+                          aria-label={gt("Remove {project} from thread", { project: displayName })}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            props.onDetachManagedProject?.(props.threadRef, projectId);
+                          }}
+                          className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        />
+                      }
+                      label={<T>Remove project from thread</T>}
+                    >
+                      <XIcon aria-hidden className="size-3" />
+                    </SharedTooltipTrigger>
+                  ) : null}
+                </span>
               ) : null}
             </div>
             {expanded ? (
@@ -1243,11 +1340,15 @@ function SidebarManagedProjectsList(props: {
                     ) : null}
                   </div>
                 ) : (
-                  childThreads.map((childThread) => {
+                  childThreadsWithVisited.map((childThread) => {
                     const childRef = scopeThreadRef(childThread.environmentId, childThread.id);
                     const childKey = scopedThreadKey(childRef);
                     const isChildActive = props.activeRouteThreadKey === childKey;
                     const isChildSettled = childThread.settledOverride === "settled";
+                    const childStatus = resolveSuperProjectChildThreadStatus(
+                      childThread,
+                      snoozeNow,
+                    );
                     return (
                       <button
                         key={childKey}
@@ -1284,15 +1385,35 @@ function SidebarManagedProjectsList(props: {
                         >
                           {childThread.title}
                         </span>
-                        <span className="shrink-0 text-2xs tabular-nums text-secondary-label">
-                          <RelativeTimeLabel
-                            timestamp={
-                              isChildSettled
-                                ? resolveSettledThreadTimestamp(childThread)
-                                : resolveThreadActivityTimestamp(childThread)
-                            }
-                          />
-                        </span>
+                        {childStatus ? (
+                          <span
+                            data-testid="sidebar-managed-project-thread-status"
+                            data-status={childStatus}
+                            className={cn(
+                              "inline-flex shrink-0 items-center gap-1 text-2xs font-medium",
+                              SUPER_PROJECT_CHILD_STATUS_STYLE[childStatus].text,
+                            )}
+                          >
+                            <span
+                              aria-hidden
+                              className={cn(
+                                "size-1.5 rounded-full",
+                                SUPER_PROJECT_CHILD_STATUS_STYLE[childStatus].dot,
+                              )}
+                            />
+                            {messages(SUPER_PROJECT_CHILD_STATUS_LABEL[childStatus])}
+                          </span>
+                        ) : (
+                          <span className="shrink-0 text-2xs tabular-nums text-secondary-label">
+                            <RelativeTimeLabel
+                              timestamp={
+                                isChildSettled
+                                  ? resolveSettledThreadTimestamp(childThread)
+                                  : resolveThreadActivityTimestamp(childThread)
+                              }
+                            />
+                          </span>
+                        )}
                       </button>
                     );
                   })

@@ -11,8 +11,11 @@ import {
   collectActiveSuperProjectMemberKeys,
   filterSidebarProjectScopeItems,
   filterSidebarV2VisibleThreads,
+  filterTopLevelInboxActiveThreads,
   isSuperProjectThread,
   resolveSuperProjectChildThreads,
+  resolveSuperProjectChildThreadStatus,
+  resolveSuperProjectMemberStatusDot,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
@@ -1976,6 +1979,130 @@ describe("super project sidebar helpers", () => {
     });
 
     expect(resolved.map((thread) => thread.id)).toEqual([newerBeta.id, olderBeta.id]);
+  });
+
+  it("sorts active child chats ahead of settled child chats inside a Super Project member", () => {
+    const alpha = ProjectId.make("alpha");
+    const beta = ProjectId.make("beta");
+    const superId = ThreadId.make("super-sort");
+    const olderActive = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("beta-active"),
+      projectId: beta,
+      updatedAt: "2026-03-01T10:00:00.000Z",
+    });
+    const newerSettled = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("beta-settled"),
+      projectId: beta,
+      updatedAt: "2026-03-05T10:00:00.000Z",
+      settledOverride: "settled",
+    });
+
+    const resolved = resolveSuperProjectChildThreads({
+      threads: [newerSettled, olderActive],
+      environmentId: localEnvironmentId,
+      memberProjectId: beta,
+      superThreadId: superId,
+    });
+    expect(resolved.map((thread) => thread.id)).toEqual([olderActive.id, newerSettled.id]);
+    expect(alpha).toBeDefined();
+  });
+
+  it("hides member-project active threads from top-level Inbox unless scoped to projects", () => {
+    const alpha = ProjectId.make("alpha");
+    const beta = ProjectId.make("beta");
+    const gamma = ProjectId.make("gamma");
+    const superThread = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("super-inbox"),
+      projectId: alpha,
+      managedProjectIds: [beta],
+    });
+    const alphaChild = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("alpha-child"),
+      projectId: alpha,
+    });
+    const betaChild = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("beta-child"),
+      projectId: beta,
+    });
+    const gammaStandalone = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      id: ThreadId.make("gamma-standalone"),
+      projectId: gamma,
+    });
+    const memberKeys = collectActiveSuperProjectMemberKeys([superThread]);
+
+    expect(
+      filterTopLevelInboxActiveThreads({
+        threads: [superThread, alphaChild, betaChild, gammaStandalone],
+        superProjectMemberKeys: memberKeys,
+        isScopedToProjects: false,
+      }).map((thread) => thread.id),
+    ).toEqual([superThread.id, gammaStandalone.id]);
+
+    expect(
+      filterTopLevelInboxActiveThreads({
+        threads: [superThread, alphaChild, betaChild, gammaStandalone],
+        superProjectMemberKeys: memberKeys,
+        isScopedToProjects: true,
+      }).map((thread) => thread.id),
+    ).toEqual([superThread.id, alphaChild.id, betaChild.id, gammaStandalone.id]);
+  });
+
+  it("rolls up live/urgent child statuses onto member rows while ignoring settled children", () => {
+    const idle = {
+      hasActionableProposedPlan: false,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      interactionMode: "default" as const,
+      latestRun: makeLatestRun(),
+      lastVisitedAt: "2026-03-09T10:06:00.000Z",
+      runtime: null,
+      settledOverride: null,
+      snoozedUntil: null,
+      snoozeAcknowledgedAt: null,
+    };
+    const runningRuntime = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: "2026-03-09T10:00:00.000Z",
+    };
+    const working = { ...idle, runtime: runningRuntime };
+    const unread = { ...idle, lastVisitedAt: "2026-03-09T10:00:00.000Z" };
+    const woke = { ...idle, snoozedUntil: "2026-03-09T10:04:00.000Z" };
+    const failed = {
+      ...idle,
+      runtime: { ...runningRuntime, status: "failed" as const },
+      latestRun: {
+        ...makeLatestRun({ completedAt: "2026-03-09T10:10:00.000Z" }),
+        status: "failed" as const,
+      },
+    };
+    const needsInput = { ...idle, hasPendingUserInput: true };
+    const settledAlert = { ...needsInput, settledOverride: "settled" as const };
+    const now = "2026-03-09T10:06:00.000Z";
+
+    expect(resolveSuperProjectMemberStatusDot([idle, settledAlert], now)).toBeNull();
+    expect(resolveSuperProjectMemberStatusDot([idle, working], now)).toBe("working");
+    expect(resolveSuperProjectMemberStatusDot([working, unread], now)).toBe("unread");
+    expect(resolveSuperProjectMemberStatusDot([unread, woke], now)).toBe("attention");
+    expect(resolveSuperProjectMemberStatusDot([woke, failed], now)).toBe("failed");
+    expect(resolveSuperProjectMemberStatusDot([failed, needsInput], now)).toBe("attention");
+
+    expect(resolveSuperProjectChildThreadStatus(settledAlert, now)).toBeNull();
+    expect(resolveSuperProjectChildThreadStatus(idle, now)).toBeNull();
+    expect(resolveSuperProjectChildThreadStatus(working, now)).toBe("working");
+    expect(resolveSuperProjectChildThreadStatus(unread, now)).toBe("done");
+    expect(resolveSuperProjectChildThreadStatus(woke, now)).toBe("woke");
+    expect(resolveSuperProjectChildThreadStatus(failed, now)).toBe("failed");
+    expect(resolveSuperProjectChildThreadStatus(needsInput, now)).toBe("input");
   });
 });
 

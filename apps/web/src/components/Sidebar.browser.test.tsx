@@ -1731,4 +1731,113 @@ describe("sidebar super project drag and drop", () => {
       });
     });
   });
+
+  it("hides member-project active threads from top-level Inbox while keeping pinned/filtered/search overrides, rolling up child status, and restoring on dissolve", async () => {
+    using stack = new DisposableStack();
+    const environmentId = EnvironmentId.make("local");
+    const alpha = { ...project("alpha"), title: "Alpha" };
+    const beta = { ...project("beta"), title: "Beta" };
+    const gamma = { ...project("gamma"), title: "Gamma" };
+    const superThread = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("super-nest"),
+      projectId: alpha.id,
+      title: "Alpha + Beta",
+      managedProjectIds: [beta.id],
+    });
+    const betaNeedsInput = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("beta-input"),
+      projectId: beta.id,
+      title: "Beta waiting for input",
+      hasPendingUserInput: true,
+      updatedAt: "2026-03-02T10:00:00.000Z",
+    });
+    const betaPinned = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("beta-pinned"),
+      projectId: beta.id,
+      title: "Beta pinned chat",
+      pinnedAt: "2026-03-02T11:00:00.000Z",
+      updatedAt: "2026-03-01T10:00:00.000Z",
+    });
+    const gammaStandalone = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("gamma-chat"),
+      projectId: gamma.id,
+      title: "Gamma standalone chat",
+    });
+    await setupSuperProjectSidebarHarness(stack, {
+      projects: [alpha, beta, gamma],
+      threads: [superThread, betaNeedsInput, betaPinned, gammaStandalone],
+    });
+
+    const tree = () => (
+      <SidebarProvider style={{ height: 600, minHeight: 600 }}>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(tree());
+
+    // Top-level Inbox cards include the Super Project, the pinned Beta thread, and Gamma — NOT the non-pinned Beta thread.
+    const topCards = () =>
+      [...screen.container.querySelectorAll<HTMLElement>('[data-testid="sidebar-row-card"]')].map(
+        (el) => el.textContent ?? "",
+      );
+    expect(topCards().some((text) => text.includes("Alpha + Beta"))).toBe(true);
+    expect(topCards().some((text) => text.includes("Beta pinned chat"))).toBe(true);
+    expect(topCards().some((text) => text.includes("Gamma standalone chat"))).toBe(true);
+    expect(topCards().some((text) => text.includes("Beta waiting for input"))).toBe(false);
+
+    // Collapsed Beta member row rolls up the urgent "attention" status dot.
+    const betaMemberRow = screen.container.querySelector<HTMLElement>(
+      `[data-testid="sidebar-managed-project-row"][data-managed-project-id="${beta.id}"]`,
+    )!;
+    const statusDot = betaMemberRow.querySelector<HTMLElement>(
+      '[data-testid="sidebar-managed-project-status-dot"]',
+    );
+    expect(statusDot?.getAttribute("data-status")).toBe("attention");
+
+    // Expanding Beta reveals the child thread with its explicit "Input" status label and hides the collapsed dot.
+    const betaButton = betaMemberRow.querySelector<HTMLButtonElement>(":scope > button")!;
+    await userEvent.click(betaButton);
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelector(
+          `[data-testid="sidebar-managed-project-row"][data-managed-project-id="${beta.id}"] [data-testid="sidebar-managed-project-status-dot"]`,
+        ),
+      ).toBeNull();
+    });
+    const childRow = screen.container.querySelector<HTMLElement>(
+      `[data-testid="sidebar-managed-project-thread-row"][data-thread-key="${scopedThreadKey(scopeThreadRef(environmentId, betaNeedsInput.id))}"]`,
+    )!;
+    expect(
+      childRow.querySelector('[data-testid="sidebar-managed-project-thread-status"]')?.textContent,
+    ).toContain("Input");
+
+    // Searching still finds the nested child thread directly.
+    const searchInput = screen.getByRole("combobox", { name: "Search threads" });
+    await userEvent.fill(searchInput, "waiting for input");
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Beta waiting for input");
+    });
+    await userEvent.clear(searchInput);
+
+    // Settling the Super Project immediately restores Beta's non-pinned active thread to the top-level Inbox list.
+    const settledSuper = {
+      ...superThread,
+      settledOverride: "settled" as const,
+      settledAt: "2026-03-03T10:00:00.000Z",
+    };
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      settledSuper,
+      betaNeedsInput,
+      betaPinned,
+      gammaStandalone,
+    ]);
+    await screen.rerender(tree());
+    await vi.waitFor(() => {
+      expect(topCards().some((text) => text.includes("Beta waiting for input"))).toBe(true);
+    });
+  });
 });

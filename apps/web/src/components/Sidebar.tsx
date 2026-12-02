@@ -211,6 +211,7 @@ import {
   applySidebarThreadDrop,
   collectActiveSuperProjectMemberKeys,
   filterSidebarV2VisibleThreads,
+  filterTopLevelInboxActiveThreads,
   groupSidebarThreadsByProject,
   isSuperProjectThread,
   sidebarFolderExpansionKeys,
@@ -646,14 +647,30 @@ function useSidebarThreads(input: {
             };
           },
         );
+  const visibleActiveThreads =
+    folderGroups === null
+      ? filterTopLevelInboxActiveThreads({
+          threads: activeThreads,
+          superProjectMemberKeys,
+          isScopedToProjects,
+          keptSuperProjectThreadKeys: keptSuperProjectThreadKeySet,
+        })
+      : activeThreads;
   const orderedThreads = [
     ...pinnedThreads,
     ...(projectFolders === null
-      ? activeThreads
+      ? visibleActiveThreads
       : [...superProjectActiveThreads, ...projectFolders.flatMap((folder) => folder.threads)]),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
+  ];
+  const searchableThreads = [
+    ...pinnedThreads,
+    ...activeThreads,
+    ...workingThreads,
+    ...snoozedThreads,
+    ...settledThreads,
   ];
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
@@ -667,15 +684,10 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
+    activeThreads: visibleActiveThreads,
     threads,
     workingShelfEnabled,
-    searchableThreads: [
-      ...pinnedThreads,
-      ...activeThreads,
-      ...workingThreads,
-      ...snoozedThreads,
-      ...settledThreads,
-    ],
+    searchableThreads,
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -701,12 +713,15 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
-    threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
+    // Include nested member-project threads so context menus and settle/delete navigation still resolve them.
+    threadByKey: new Map(
+      searchableThreads.map((thread) => [threadShellKey(thread), thread] as const),
+    ),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
-    activeKeys: activeThreads.map(threadShellKey),
+    activeKeys: visibleActiveThreads.map(threadShellKey),
     pinnedKeysById: new Map(
       threads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const),
     ),
