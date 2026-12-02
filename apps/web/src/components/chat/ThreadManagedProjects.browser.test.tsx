@@ -10,6 +10,7 @@ import {
   ProjectId,
   THREAD_MANAGED_PROJECTS_MAX,
   ThreadId,
+  type EditorId,
   type ScopedThreadRef,
 } from "@zerocode/contracts";
 import * as Cause from "effect/Cause";
@@ -26,6 +27,13 @@ const state = vi.hoisted(() => ({
       (payload: {
         environmentId: EnvironmentId;
         input: { threadId: ThreadId; managedProjectIds: ReadonlyArray<ProjectId> };
+      }) => Promise<AsyncResult.AsyncResult<void, unknown>>
+    >(),
+  openInEditor:
+    vi.fn<
+      (payload: {
+        environmentId: EnvironmentId;
+        input: { cwd: string; editor: EditorId; reveal?: boolean };
       }) => Promise<AsyncResult.AsyncResult<void, unknown>>
     >(),
 }));
@@ -48,6 +56,16 @@ vi.mock(import("~/state/session"), async (original) => ({
 vi.mock(import("~/state/use-orchestration-command"), async (original) => ({
   ...(await original()),
   useOrchestrationCommand: (() => state.setManagedProjects) as never,
+}));
+
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: (() => state.openInEditor) as never,
+}));
+
+vi.mock(import("~/remoteOpen"), async (original) => ({
+  ...(await original()),
+  useRemoteOpenState: () => ({ mode: "local-exec" as const }),
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -116,6 +134,7 @@ function setup(
         },
   });
   state.setManagedProjects.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.openInEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   if (options.resetRegistry !== false) {
     closeSuperProjectDissolveDialog();
     appAtomRegistry.reset();
@@ -445,5 +464,58 @@ it("renders kept 1-project Super Project section with primary project and Delete
     remainingProjectId: PRIMARY_PROJECT_ID,
     removingPrimary: false,
     initialStep: "delete-disposition",
+  });
+});
+
+it("opens any managed or primary project in VS Code or another editor directly from its Super Project row", async () => {
+  const primary = makeProject("proj-primary", "Primary App", {
+    workspaceRoot: "/work/team/primary",
+  });
+  const api = makeProject("proj-api", "API Service", { workspaceRoot: "/work/team/api" });
+  const web = makeProject("proj-web", "Web Client", { workspaceRoot: "/work/team/web" });
+
+  setup({ projects: [primary, api, web], managedProjectIds: [api.id, web.id] });
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ThreadManagedProjectsSection
+        environmentId={ENV_ID}
+        threadId={THREAD_ID}
+        projectId={PRIMARY_PROJECT_ID}
+        availableEditors={["vscode", "cursor", "file-manager"]}
+        showOpenInPicker
+        primaryCwd="/work/worktrees/primary-wt"
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await screen.getByRole("button", { name: "Open API Service in editor" }).click();
+  await page
+    .getByRole("menu", { name: "Open API Service in editor" })
+    .getByRole("menuitem", { name: "VS Code" })
+    .click();
+  expect(state.openInEditor).toHaveBeenLastCalledWith({
+    environmentId: ENV_ID,
+    input: { cwd: "/work/team/api", editor: "vscode" },
+  });
+
+  await screen.getByRole("button", { name: "Open Web Client in editor" }).click();
+  await page
+    .getByRole("menu", { name: "Open Web Client in editor" })
+    .getByRole("menuitem", { name: "Cursor" })
+    .click();
+  expect(state.openInEditor).toHaveBeenLastCalledWith({
+    environmentId: ENV_ID,
+    input: { cwd: "/work/team/web", editor: "cursor" },
+  });
+
+  // Primary row respects the active thread worktree cwd when provided.
+  await screen.getByRole("button", { name: "Open Primary App in editor" }).click();
+  await page
+    .getByRole("menu", { name: "Open Primary App in editor" })
+    .getByRole("menuitem", { name: "VS Code" })
+    .click();
+  expect(state.openInEditor).toHaveBeenLastCalledWith({
+    environmentId: ENV_ID,
+    input: { cwd: "/work/worktrees/primary-wt", editor: "vscode" },
   });
 });

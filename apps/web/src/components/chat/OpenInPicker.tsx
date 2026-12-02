@@ -4,6 +4,7 @@ import {
   buildRemoteOpenUrl,
   EditorId,
   type EnvironmentId,
+  type ProjectId,
   type ResolvedKeybindingsConfig,
 } from "@zerocode/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -22,14 +23,18 @@ import {
   useRemoteOpenState,
 } from "../../remoteOpen";
 import { useEnvironment } from "../../state/environments";
-import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
+import { ChevronDownIcon, FolderIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 
+import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { Group, GroupSeparator } from "../ui/group";
 import {
   Menu,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuItemLabel,
   MenuPopup,
+  MenuSeparator,
   MenuShortcut,
   MenuSub,
   MenuSubTrigger,
@@ -68,6 +73,13 @@ const resolveOpenInOptions = (
     }));
 };
 
+export interface OpenInProjectTarget {
+  readonly id: ProjectId;
+  readonly name: string;
+  readonly cwd: string;
+  readonly project?: ProjectFaviconProject | null;
+}
+
 function getOpenInIconClass(kind: OpenInOption["kind"]) {
   return cn(kind === "brand" ? "text-foreground opacity-100" : "text-muted-foreground");
 }
@@ -83,17 +95,25 @@ export const OpenInPicker = memo(function OpenInPicker({
   enableShortcut = true,
   displayMode = "toolbar",
   fileManagerAction = "open",
+  primaryProjectName,
+  secondaryProjectTargets,
+  targetLabel,
+  triggerTestId,
 }: {
   environmentId: EnvironmentId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   openInCwd: string | null;
   openInCwdIsFile?: boolean;
-  presentation?: "toolbar" | "menu";
+  presentation?: "toolbar" | "menu" | "icon-menu";
   compact?: boolean;
   enableShortcut?: boolean;
   displayMode?: "toolbar" | "panel";
   fileManagerAction?: FileManagerAction;
+  primaryProjectName?: string | undefined;
+  secondaryProjectTargets?: ReadonlyArray<OpenInProjectTarget> | undefined;
+  targetLabel?: string | undefined;
+  triggerTestId?: string | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -115,8 +135,11 @@ export const OpenInPicker = memo(function OpenInPicker({
   const isEditorUnavailable = (editor: EditorId | null) =>
     editor === "file-manager" && fileManagerAction === "unavailable";
 
-  const openInEditor = async (editorId: EditorId | null): Promise<boolean> => {
-    if (!openInCwd) return false;
+  const openInEditor = async (
+    editorId: EditorId | null,
+    targetCwd: string | null = openInCwd,
+  ): Promise<boolean> => {
+    if (!targetCwd) return false;
     const editor = editorId ?? preferredEditor;
     if (!editor || isEditorUnavailable(editor)) return false;
     if (remote.mode === "remote-unavailable") return false;
@@ -124,7 +147,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       const url = buildRemoteOpenUrl({
         editor,
         ...remote.host,
-        absolutePath: openInCwd,
+        absolutePath: targetCwd,
         isFile: openInCwdIsFile,
       });
       if (url === undefined) return false;
@@ -140,7 +163,7 @@ export const OpenInPicker = memo(function OpenInPicker({
     const result = openInEditorMutation({
       environmentId,
       input: {
-        cwd: openInCwd,
+        cwd: targetCwd,
         editor,
         ...(fileManagerAction === "reveal" && editor === "file-manager" ? { reveal: true } : {}),
       },
@@ -149,11 +172,11 @@ export const OpenInPicker = memo(function OpenInPicker({
     return (await result)._tag === "Success";
   };
 
-  const openAndAnnounce = (editorId: EditorId | null) => {
+  const openAndAnnounce = (editorId: EditorId | null, targetCwd: string | null = openInCwd) => {
     const editor = editorId ?? preferredEditor;
     if (!editor) return;
     const label = editorLabelForPlatform(editor, navigator.platform, messages);
-    void openInEditor(editor).then((opened) => {
+    void openInEditor(editor, targetCwd).then((opened) => {
       if (opened) announce(gt("Opened in {editor}", { editor: label }));
     });
   };
@@ -183,7 +206,21 @@ export const OpenInPicker = memo(function OpenInPicker({
           : gt("Open from a computer to edit on this machine")
         : null;
 
-  const editorItems = (
+  const remoteHintItem =
+    remote.mode === "remote-links" && !remoteHintSeen ? (
+      <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
+        {environmentLabel !== null
+          ? gt("Opens over SSH. Needs your key on {environment}", {
+              environment: environmentLabel,
+            })
+          : gt("Opens over SSH. Needs your key on this machine")}
+      </MenuItem>
+    ) : null;
+
+  const renderEditorItems = (
+    targetCwd: string | null,
+    itemOptions: { readonly includeShortcut: boolean; readonly includeRemoteHint: boolean },
+  ) => (
     <>
       {unavailableReason !== null ? (
         <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
@@ -199,30 +236,69 @@ export const OpenInPicker = memo(function OpenInPicker({
           {options.map(({ label, Icon, value, kind }) => (
             <MenuItem
               density={presentation === "menu" ? "touch" : "default"}
-              disabled={!openInCwd || !canOpenEditor || isEditorUnavailable(value)}
+              disabled={!targetCwd || !canOpenEditor || isEditorUnavailable(value)}
               key={value}
-              onClick={() => openAndAnnounce(value)}
+              onClick={() => openAndAnnounce(value, targetCwd)}
             >
               <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
               <MenuItemLabel>{label}</MenuItemLabel>
-              {value === preferredEditor && openFavoriteEditorShortcutLabel && (
-                <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
-              )}
+              {itemOptions.includeShortcut &&
+                value === preferredEditor &&
+                openFavoriteEditorShortcutLabel && (
+                  <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
+                )}
             </MenuItem>
           ))}
-          {remote.mode === "remote-links" && !remoteHintSeen && (
-            <MenuItem density={presentation === "menu" ? "touch" : "default"} disabled>
-              {environmentLabel !== null
-                ? gt("Opens over SSH. Needs your key on {environment}", {
-                    environment: environmentLabel,
-                  })
-                : gt("Opens over SSH. Needs your key on this machine")}
-            </MenuItem>
-          )}
+          {itemOptions.includeRemoteHint ? remoteHintItem : null}
         </>
       )}
     </>
   );
+
+  if (presentation === "icon-menu") {
+    const iconMenuLabel = targetLabel
+      ? gt("Open {project} in editor", { project: targetLabel })
+      : gt("Open in editor");
+    return (
+      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+        <SharedTooltipTrigger
+          render={
+            <MenuTrigger
+              disabled={isHostEditorDenied}
+              render={
+                <ThreadDetailsControl
+                  size="sm"
+                  variant="ghost"
+                  part="icon"
+                  tone="muted"
+                  aria-label={iconMenuLabel}
+                  data-testid={triggerTestId}
+                />
+              }
+            />
+          }
+          label={iconMenuLabel}
+        >
+          <SquareArrowOutUpRightIcon aria-hidden="true" className="size-3.5" />
+        </SharedTooltipTrigger>
+        <MenuPopup align="end" side="bottom">
+          {targetLabel && unavailableReason === null && options.length > 0 ? (
+            <MenuGroup>
+              <MenuGroupLabel>{targetLabel}</MenuGroupLabel>
+              {renderEditorItems(openInCwd, { includeShortcut: false, includeRemoteHint: true })}
+            </MenuGroup>
+          ) : (
+            renderEditorItems(openInCwd, { includeShortcut: false, includeRemoteHint: true })
+          )}
+        </MenuPopup>
+      </Menu>
+    );
+  }
+
+  const editorItems = renderEditorItems(openInCwd, {
+    includeShortcut: true,
+    includeRemoteHint: true,
+  });
   if (presentation === "menu") {
     return (
       <>
@@ -256,6 +332,8 @@ export const OpenInPicker = memo(function OpenInPicker({
     );
   }
 
+  const hasSecondaryProjects =
+    (secondaryProjectTargets?.length ?? 0) > 0 && unavailableReason === null && options.length > 0;
   const primaryControlLabel = compact ? gt("Open file in preferred editor") : primaryLabel;
   const primaryControl = (
     <ThreadDetailsControl
@@ -343,7 +421,49 @@ export const OpenInPicker = memo(function OpenInPicker({
           {...(isPanel ? { anchor: panelAnchorRef } : {})}
           className={isPanel ? "w-(--anchor-width)" : undefined}
         >
-          {editorItems}
+          {hasSecondaryProjects ? (
+            <>
+              <MenuGroup>
+                {primaryProjectName ? <MenuGroupLabel>{primaryProjectName}</MenuGroupLabel> : null}
+                {renderEditorItems(openInCwd, { includeShortcut: true, includeRemoteHint: false })}
+              </MenuGroup>
+              <MenuSeparator />
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T>Other projects</T>
+                </MenuGroupLabel>
+                {secondaryProjectTargets?.map((target) => (
+                  <MenuSub key={target.id}>
+                    <MenuSubTrigger>
+                      {target.project ? (
+                        <ProjectFavicon project={target.project} className="size-3.5 shrink-0" />
+                      ) : (
+                        <FolderIcon
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                      )}
+                      <MenuItemLabel>{target.name}</MenuItemLabel>
+                    </MenuSubTrigger>
+                    <MenuSubPopup>
+                      {renderEditorItems(target.cwd, {
+                        includeShortcut: false,
+                        includeRemoteHint: false,
+                      })}
+                    </MenuSubPopup>
+                  </MenuSub>
+                ))}
+              </MenuGroup>
+              {remoteHintItem ? (
+                <>
+                  <MenuSeparator />
+                  {remoteHintItem}
+                </>
+              ) : null}
+            </>
+          ) : (
+            editorItems
+          )}
         </MenuPopup>
       </Menu>
     </ActionGroup>

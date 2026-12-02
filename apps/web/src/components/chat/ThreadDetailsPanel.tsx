@@ -23,7 +23,7 @@ import ProjectScriptsControl, {
 import { T, useGT } from "gt-react";
 import { useState, type ComponentProps } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
-import { OpenInPicker } from "./OpenInPicker";
+import { OpenInPicker, type OpenInProjectTarget } from "./OpenInPicker";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadManagedProjectsSection } from "./ThreadManagedProjectsSection";
@@ -124,6 +124,28 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     !isEphemeral && props.isServerThread && !isSubagentThread
       ? normalizeManagedProjectIds(thread?.managedProjectIds, props.projectId)
       : [];
+  const managedOpenInTargets: Array<OpenInProjectTarget> = managedProjectIds.flatMap(
+    (managedId) => {
+      const candidate = projects.find(
+        (entry) => entry.environmentId === props.environmentId && entry.id === managedId,
+      );
+      if (
+        candidate === undefined ||
+        candidate.workspaceRoot.trim().length === 0 ||
+        isScratchProject(candidate, serverConfig?.scratchWorkspaceRoot)
+      ) {
+        return [];
+      }
+      return [
+        {
+          id: candidate.id,
+          name: candidate.title,
+          cwd: candidate.workspaceRoot,
+          project: candidate,
+        },
+      ];
+    },
+  );
   const managedRepositories: Array<ThreadManagedRepository> = managedProjectIds.flatMap(
     (managedId) => {
       const candidate = projects.find(
@@ -286,6 +308,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                         openInCwd={props.gitCwd}
                         enableShortcut={props.openInShortcutEnabled}
                         displayMode="panel"
+                        primaryProjectName={props.activeProjectName}
+                        secondaryProjectTargets={managedOpenInTargets}
                       />
                     ) : null}
 
@@ -317,6 +341,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   environmentId={props.environmentId}
                   threadId={props.threadId}
                   projectId={props.projectId}
+                  availableEditors={props.availableEditors}
+                  keybindings={props.keybindings}
+                  showOpenInPicker={props.showOpenInPicker}
+                  primaryCwd={props.gitCwd}
                 />
               ) : null}
 

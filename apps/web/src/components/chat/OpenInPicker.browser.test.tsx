@@ -1,4 +1,9 @@
-import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@zerocode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  ProjectId,
+  type EditorId,
+} from "@zerocode/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@zerocode/shared/keybindings";
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -65,9 +70,10 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
   openRemoteEditorUrl: state.openUrl,
 }));
 
-import { OpenInPicker } from "./OpenInPicker";
+import { OpenInPicker, type OpenInProjectTarget } from "./OpenInPicker";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import {
+  OPEN_FAVORITE_EDITOR_ATTRIBUTE,
   registerOpenFavoriteEditorCommand,
   useOpenFavoriteEditorShortcut,
 } from "./OpenInPickerShortcut";
@@ -106,7 +112,21 @@ async function setup() {
   async function renderPicker(
     availableEditors: readonly EditorId[] = editors,
     panel = false,
-    { openInCwd = "/work/project", fileManagerAction = "open" as FileManagerAction } = {},
+    {
+      openInCwd = "/work/project",
+      fileManagerAction = "open" as FileManagerAction,
+      primaryProjectName,
+      secondaryProjectTargets,
+      presentation = "toolbar" as "toolbar" | "menu" | "icon-menu",
+      targetLabel,
+    }: {
+      openInCwd?: string | null;
+      fileManagerAction?: FileManagerAction;
+      primaryProjectName?: string;
+      secondaryProjectTargets?: readonly OpenInProjectTarget[];
+      presentation?: "toolbar" | "menu" | "icon-menu";
+      targetLabel?: string;
+    } = {},
   ) {
     await act(async () => {
       for (const listener of state.listeners) listener();
@@ -119,6 +139,10 @@ async function setup() {
           fileManagerAction={fileManagerAction}
           displayMode={panel ? "panel" : "toolbar"}
           compact={!panel}
+          presentation={presentation}
+          primaryProjectName={primaryProjectName}
+          secondaryProjectTargets={secondaryProjectTargets}
+          targetLabel={targetLabel}
         />
       );
       await screen.rerender(node);
@@ -420,5 +444,103 @@ describe("panel editor picker", () => {
 
     expect(state.run).not.toHaveBeenCalled();
     expect(state.setPreferred).not.toHaveBeenCalled();
+  });
+
+  it("opens a secondary Super Project target via the Other projects submenu while primary still opens the primary folder", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, click, menuItems } = fixture;
+    state.allowed.add(selected);
+    window.localStorage.setItem(lastEditorKey, JSON.stringify("vscode"));
+    const secondaryTargets: readonly OpenInProjectTarget[] = [
+      { id: ProjectId.make("proj-api"), name: "API Service", cwd: "/work/api" },
+      { id: ProjectId.make("proj-web"), name: "Web Client", cwd: "/work/web" },
+    ];
+    await renderPicker(panelEditors, true, {
+      openInCwd: "/work/primary",
+      primaryProjectName: "Primary App",
+      secondaryProjectTargets: secondaryTargets,
+    });
+
+    // Primary button still opens the primary project folder.
+    await click(byLabel("Open in VS Code"));
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId: selected,
+      input: { cwd: "/work/primary", editor: "vscode" },
+    });
+    state.run.mockClear();
+
+    // Opening Choose editor shows the Other projects submenus for managed projects.
+    await click(byLabel("Choose editor"));
+    let apiTrigger: HTMLElement | undefined;
+    await vi.waitFor(() => {
+      apiTrigger = [
+        ...document.querySelectorAll<HTMLElement>('[data-slot="menu-sub-trigger"]'),
+      ].find(
+        (candidate) =>
+          candidate.querySelector('[data-slot="menu-item-label"]')?.textContent === "API Service",
+      );
+      expect(apiTrigger).toBeDefined();
+    });
+    await click(apiTrigger!);
+
+    let subVsCode: HTMLElement | undefined;
+    await vi.waitFor(() => {
+      const subPopups = [
+        ...document.querySelectorAll<HTMLElement>('[data-slot="menu-sub-content"]'),
+      ];
+      const items = subPopups.flatMap((popup) => [
+        ...popup.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ]);
+      subVsCode = items.find(
+        (candidate) =>
+          candidate.querySelector('[data-slot="menu-item-label"]')?.textContent === "VS Code",
+      );
+      expect(subVsCode).toBeDefined();
+    });
+    await click(subVsCode!);
+
+    expect(state.run.mock.calls).toEqual([
+      [
+        {
+          environmentId: selected,
+          input: { cwd: "/work/api", editor: "vscode" },
+        },
+      ],
+    ]);
+    expect(menuItems().length).toBe(0);
+  });
+
+  it("opens a specific project in any editor via icon-menu presentation without claiming the favorite shortcut", async () => {
+    await using fixture = await setup();
+    const { renderPicker, byLabel, click, menuItems } = fixture;
+    state.allowed.add(selected);
+    await renderPicker(panelEditors, true, {
+      openInCwd: "/work/api",
+      presentation: "icon-menu",
+      targetLabel: "API Service",
+    });
+
+    const trigger = byLabel("Open API Service in editor");
+    expect(trigger.hasAttribute(OPEN_FAVORITE_EDITOR_ATTRIBUTE)).toBe(false);
+
+    await click(trigger);
+    let filesItem: HTMLElement | undefined;
+    await vi.waitFor(() => {
+      filesItem = menuItems().find(
+        (candidate) =>
+          candidate.querySelector('[data-slot="menu-item-label"]')?.textContent === "Files",
+      );
+      expect(filesItem).toBeDefined();
+    });
+    await click(filesItem!);
+
+    expect(state.run.mock.calls).toEqual([
+      [
+        {
+          environmentId: selected,
+          input: { cwd: "/work/api", editor: "file-manager" },
+        },
+      ],
+    ]);
   });
 });

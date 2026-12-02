@@ -8,8 +8,10 @@ import {
 import {
   AuthOrchestrationOperateScope,
   normalizeManagedProjectIds,
+  type EditorId,
   type EnvironmentId,
   type ProjectId,
+  type ResolvedKeybindingsConfig,
   type ThreadId,
 } from "@zerocode/contracts";
 import { msg, T, useGT } from "gt-react";
@@ -27,6 +29,7 @@ import { useUiStateStore } from "~/uiStateStore";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import {
@@ -39,10 +42,16 @@ import {
   openSuperProjectDissolveDialog,
 } from "./managedProjectsDialogState";
 
+const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
+
 interface ThreadManagedProjectsSectionProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
+  readonly availableEditors?: ReadonlyArray<EditorId> | undefined;
+  readonly keybindings?: ResolvedKeybindingsConfig | undefined;
+  readonly showOpenInPicker?: boolean | undefined;
+  readonly primaryCwd?: string | null | undefined;
 }
 
 export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSectionProps) {
@@ -129,6 +138,16 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
         : project.title
       : projectId;
     const workspaceRoot = project?.workspaceRoot ?? null;
+    const isScratch =
+      project !== null &&
+      (project.isScratch || isScratchProject(project, serverConfig?.scratchWorkspaceRoot));
+    const openInCwd = isPrimary ? (props.primaryCwd ?? workspaceRoot) : workspaceRoot;
+    const canShowOpenIn =
+      props.showOpenInPicker === true &&
+      props.availableEditors !== undefined &&
+      openInCwd !== null &&
+      openInCwd.trim().length > 0 &&
+      !isScratch;
     const projectGroup = projectGroupByMemberKey.get(`${props.environmentId}:${projectId}`) ?? null;
     const canFilter = projectGroup !== null && !projectGroup.archived;
     const isFiltered =
@@ -195,23 +214,40 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
             </span>
           ) : null}
         </SharedTooltipTrigger>
-        {!isPrimary && canOperate ? (
-          <SharedTooltipTrigger
-            render={
-              <ThreadDetailsControl
-                size="sm"
-                variant="ghost"
-                part="icon"
-                tone="muted"
-                disabled={detachingId !== null}
-                aria-label={gt("Remove {project} from thread", { project: displayName })}
-                onClick={() => void handleDetach(projectId)}
+        {canShowOpenIn || (!isPrimary && canOperate) ? (
+          <div className="flex shrink-0 items-center gap-0.5">
+            {canShowOpenIn && props.availableEditors ? (
+              <OpenInPicker
+                presentation="icon-menu"
+                displayMode="panel"
+                environmentId={props.environmentId}
+                keybindings={props.keybindings ?? EMPTY_KEYBINDINGS}
+                availableEditors={props.availableEditors}
+                openInCwd={openInCwd}
+                enableShortcut={false}
+                targetLabel={displayName}
+                triggerTestId="thread-details-managed-project-open-in"
               />
-            }
-            label={<T>Remove project from thread</T>}
-          >
-            <XIcon className="size-3.5" aria-hidden />
-          </SharedTooltipTrigger>
+            ) : null}
+            {!isPrimary && canOperate ? (
+              <SharedTooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    size="sm"
+                    variant="ghost"
+                    part="icon"
+                    tone="muted"
+                    disabled={detachingId !== null}
+                    aria-label={gt("Remove {project} from thread", { project: displayName })}
+                    onClick={() => void handleDetach(projectId)}
+                  />
+                }
+                label={<T>Remove project from thread</T>}
+              >
+                <XIcon className="size-3.5" aria-hidden />
+              </SharedTooltipTrigger>
+            ) : null}
+          </div>
         ) : null}
       </div>
     );
