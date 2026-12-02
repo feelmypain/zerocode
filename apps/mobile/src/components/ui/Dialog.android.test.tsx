@@ -25,6 +25,10 @@ vi.mock("@expo/ui/jetpack-compose", () => {
     FlowRow: Slot,
     Icon: () => null,
     OutlinedTextField: Object.assign(Slot, { Label: Slot, Placeholder: Slot }),
+    Shape: {
+      Rectangle: () => null,
+      RoundedCorner: () => null,
+    },
     Text: Slot,
     useNativeState: (value: unknown) => ({ get: () => value }),
   };

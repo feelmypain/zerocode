@@ -2,6 +2,7 @@ import { GlassView } from "expo-glass-effect";
 import { Pressable, View } from "react-native";
 import { withUniwind } from "uniwind";
 
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
 import { cn } from "../../lib/cn";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { AppText } from "./AppText";
@@ -24,6 +25,8 @@ export function Chip(props: {
   readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
 }) {
+  const uiStyleTokens = useOptionalUiStyleTokens();
+  const flatSurface = uiStyleTokens?.flatSurface ?? false;
   const small = props.size === "small";
   const layout = cn(
     "flex-row items-center gap-1.5 rounded-2xl px-3",
@@ -53,7 +56,7 @@ export function Chip(props: {
     </>
   );
   const body =
-    props.glass && NATIVE_LIQUID_GLASS_SUPPORTED ? (
+    props.glass && !flatSurface && NATIVE_LIQUID_GLASS_SUPPORTED ? (
       <ChipGlass
         isInteractive
         colorScheme={props.colorScheme}
@@ -67,7 +70,16 @@ export function Chip(props: {
         className={cn(
           layout,
           props.selected ? "bg-primary" : small ? "bg-grouped-card" : "bg-subtle",
+          flatSurface && (props.selected ? "border border-primary" : "border border-border"),
         )}
+        style={
+          uiStyleTokens?.flatSurface
+            ? {
+                borderRadius: uiStyleTokens.controlRadius,
+                borderWidth: uiStyleTokens.borderWidth,
+              }
+            : undefined
+        }
       >
         {content}
       </View>

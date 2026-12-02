@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
 import { cn } from "../../lib/cn";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { AppText as Text } from "./AppText";
@@ -21,6 +22,7 @@ export function SelectionRow(props: {
   readonly subtitle?: string;
   readonly title: string;
 }) {
+  const uiStyleTokens = useOptionalUiStyleTokens();
   const role = props.role ?? "radio";
   const row =
     Platform.OS === "android" ? (
@@ -90,13 +92,30 @@ export function SelectionRow(props: {
       </Pressable>
     );
   if (!props.isFirst && !props.isLast) return row;
+  const flatRadius = uiStyleTokens?.flatSurface ? uiStyleTokens.cardRadius : undefined;
   return (
     <View
       className={cn(
         "overflow-hidden",
-        props.isFirst && (Platform.OS === "android" ? "rounded-t-[28px]" : "rounded-t-2xl"),
-        props.isLast && (Platform.OS === "android" ? "rounded-b-[28px]" : "rounded-b-2xl"),
+        flatRadius === undefined &&
+          props.isFirst &&
+          (Platform.OS === "android" ? "rounded-t-[28px]" : "rounded-t-2xl"),
+        flatRadius === undefined &&
+          props.isLast &&
+          (Platform.OS === "android" ? "rounded-b-[28px]" : "rounded-b-2xl"),
       )}
+      style={
+        flatRadius !== undefined
+          ? {
+              ...(props.isFirst
+                ? { borderTopLeftRadius: flatRadius, borderTopRightRadius: flatRadius }
+                : undefined),
+              ...(props.isLast
+                ? { borderBottomLeftRadius: flatRadius, borderBottomRightRadius: flatRadius }
+                : undefined),
+            }
+          : undefined
+      }
     >
       {row}
     </View>

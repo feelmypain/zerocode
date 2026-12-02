@@ -46,13 +46,15 @@ export function GlassSurface({
   style,
   ...props
 }: GlassSurfaceProps) {
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, uiStyleTokens } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
-  const supportsGlass = Platform.OS === "ios" && isGlassEffectAPIAvailable();
-  const hasShadow = chrome !== "none" && Platform.OS !== "android";
+  const flatSurface = uiStyleTokens.flatSurface;
+  const supportsGlass = !flatSurface && Platform.OS === "ios" && isGlassEffectAPIAvailable();
+  const hasShadow = !flatSurface && chrome !== "none" && Platform.OS !== "android";
   const surfaceStyle: ViewStyle = {
-    borderRadius: MOBILE_SHAPE.glass,
+    borderRadius: flatSurface ? uiStyleTokens.cardRadius : MOBILE_SHAPE.glass,
     overflow: "hidden",
+    ...(flatSurface && chrome !== "none" ? { borderWidth: uiStyleTokens.borderWidth } : undefined),
     shadowColor: hasShadow ? "#000000" : "transparent",
     shadowOpacity: hasShadow ? (isDarkMode ? 0.22 : 0.08) : 0,
     shadowRadius: hasShadow ? 28 : 0,

@@ -11,7 +11,9 @@ import type {
 import { Pressable, ScrollView, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
 import { useHardwareBack } from "../../lib/backHandler";
+import { cn } from "../../lib/cn";
 import {
   deriveMenuHorizontalPlacement,
   deriveMenuVerticalPlacement,
@@ -153,6 +155,7 @@ function extractTriggerAccessibility(
 }
 
 export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
+  const uiStyleTokens = useOptionalUiStyleTokens();
   const { scale, menuWidth: desiredMenuWidth, menuItemHeight } = useAndroidControlSizing();
   const [anchor, setAnchor] = useState<AnchorSnapshot | null>(null);
   const [path, setPath] = useState<readonly MenuAction[]>([]);
@@ -316,11 +319,21 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
             ) : (
               <View
                 // No entering animation: it freezes this frame before the Compose host reports its size.
-                className="absolute overflow-hidden bg-card-alt shadow-md"
+                className={cn(
+                  "absolute overflow-hidden bg-card-alt",
+                  uiStyleTokens?.flatSurface ? "border border-border" : "shadow-md",
+                )}
                 style={{
                   left,
                   width: menuWidth,
-                  borderRadius: 4 * scale,
+                  borderRadius: uiStyleTokens?.flatSurface
+                    ? uiStyleTokens.controlRadius === 0
+                      ? 0
+                      : Math.min(uiStyleTokens.controlRadius, 4 * scale)
+                    : 4 * scale,
+                  ...(uiStyleTokens?.flatSurface
+                    ? { borderWidth: uiStyleTokens.borderWidth }
+                    : undefined),
                   ...verticalPlacement,
                 }}
               >

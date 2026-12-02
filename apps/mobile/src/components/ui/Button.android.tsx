@@ -14,13 +14,16 @@ import { defaultMinSize, fillMaxWidth, size } from "@expo/ui/jetpack-compose/mod
 import { View } from "react-native";
 
 import { useControlTheme } from "./useControlTheme";
+import { composeControlShape, composeFontFamily } from "./composeUiStyle.android";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
 import type { ButtonProps } from "./Button";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
 export function Button(props: ButtonProps) {
-  const { colors } = useControlTheme();
+  const { colors, uiStyleTokens } = useControlTheme();
   const typography = useScaledTextRole("footnote");
+  const fontFamily = composeFontFamily(uiStyleTokens);
+  const shape = composeControlShape(uiStyleTokens);
   const { scale, mediumIconSize } = useAndroidControlSizing();
   const tone = props.tone ?? "secondary";
   const Component =
@@ -70,6 +73,7 @@ export function Button(props: ButtonProps) {
           <Component
             enabled={!props.disabled && !props.loading}
             onClick={props.onPress}
+            shape={shape}
             modifiers={[
               defaultMinSize({ minHeight: 48 }),
               ...(props.fullWidth ? [fillMaxWidth()] : []),
@@ -106,7 +110,15 @@ export function Button(props: ButtonProps) {
                   <Box modifiers={[size(8 * scale, 1)]} />
                 </>
               ) : null}
-              <Text style={{ ...typography, fontWeight: "500" }}>{props.label}</Text>
+              <Text
+                style={{
+                  ...typography,
+                  fontWeight: "500",
+                  ...(fontFamily ? { fontFamily } : undefined),
+                }}
+              >
+                {props.label}
+              </Text>
             </Row>
           </Component>
         </NativeThemeHost>

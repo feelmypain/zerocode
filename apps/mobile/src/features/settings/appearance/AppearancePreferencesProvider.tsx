@@ -18,7 +18,12 @@ import {
   resolveAppearancePreferences,
   type ResolvedAppearance,
 } from "../../../lib/appearancePreferences";
+import { UiStyleContext, UiStyleTokensContext } from "../../../components/ui/uiStyleContext";
 import { resolveMobileUiStyleTokens, type MobileUiStyleTokens } from "../../../lib/designTokens";
+import {
+  resolveUiStyleScopedVariables,
+  resolveUiStyleThemeVariables,
+} from "../../../lib/uiStyleVariables";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -219,11 +224,19 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const themeId = themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
   const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
-  const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
-    themeIds,
-    systemColorPalettes,
+  const themeVariablesByAppearance = useMemo(
+    () => resolveThemeVariablesByAppearance(themeIds, systemColorPalettes),
+    [themeIds, systemColorPalettes],
   );
-  const themeVariables = themeVariablesByAppearance[themeAppearance];
+  const baseThemeVariables = themeVariablesByAppearance[themeAppearance];
+  const themeVariables = useMemo(
+    () => resolveUiStyleThemeVariables(baseThemeVariables, uiStyle, themeAppearance),
+    [baseThemeVariables, uiStyle, themeAppearance],
+  );
+  const scopedVariables = useMemo(
+    () => resolveUiStyleScopedVariables(baseThemeVariables, uiStyle, themeAppearance, Platform.OS),
+    [baseThemeVariables, uiStyle, themeAppearance],
+  );
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
   const { baseFontSize, codeFontSize, codeWordBreak, terminalFontSize } = preferences;
   const appearance = useMemo(
@@ -365,9 +378,13 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
 
   return (
     <AppearancePreferencesContext.Provider value={value}>
-      <ScopedTheme theme={activeThemeName}>
-        <ScopedVariables variables={themeVariables}>{props.children}</ScopedVariables>
-      </ScopedTheme>
+      <UiStyleContext.Provider value={uiStyle}>
+        <UiStyleTokensContext.Provider value={uiStyleTokens}>
+          <ScopedTheme theme={activeThemeName}>
+            <ScopedVariables variables={scopedVariables}>{props.children}</ScopedVariables>
+          </ScopedTheme>
+        </UiStyleTokensContext.Provider>
+      </UiStyleContext.Provider>
     </AppearancePreferencesContext.Provider>
   );
 }

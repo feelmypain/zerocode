@@ -1,6 +1,8 @@
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
+import { cn } from "../../lib/cn";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText } from "./AppText";
@@ -120,6 +122,7 @@ function InlineConfirmation({
 }: {
   readonly confirmation: NonNullable<SheetHeaderProps["confirm"]>;
 }) {
+  const uiStyleTokens = useOptionalUiStyleTokens();
   const confirmDisabled = confirmation.disabled || confirmation.loading;
   return (
     <Pressable
@@ -131,11 +134,12 @@ function InlineConfirmation({
       }}
       disabled={confirmDisabled}
       onPress={confirmation.onPress}
-      className={
-        confirmDisabled
-          ? "size-11 items-center justify-center rounded-full bg-subtle-strong"
-          : "size-11 items-center justify-center rounded-full bg-prominent-action"
-      }
+      className={cn(
+        "size-11 items-center justify-center",
+        !uiStyleTokens?.flatSurface && "rounded-full",
+        confirmDisabled ? "bg-subtle-strong" : "bg-prominent-action",
+      )}
+      style={uiStyleTokens?.flatSurface ? { borderRadius: uiStyleTokens.controlRadius } : undefined}
     >
       {confirmation.loading ? (
         <AppActivityIndicator colorClassName="accent-icon-subtle" />

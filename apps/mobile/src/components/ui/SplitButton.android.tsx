@@ -25,12 +25,14 @@ import { SymbolView } from "./AppSymbol";
 import { Button } from "./Button";
 import { MenuPopupItems } from "./MenuPopup.android";
 import { NativeThemeHost } from "./NativeThemeHost.android";
+import { composeFontFamily } from "./composeUiStyle.android";
 import type { SplitButtonProps } from "./SplitButton.types";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useControlTheme } from "./useControlTheme";
 
 export function SplitButton(props: SplitButtonProps) {
-  const { colors } = useControlTheme();
+  const { colors, uiStyleTokens } = useControlTheme();
+  const fontFamily = composeFontFamily(uiStyleTokens);
   const typography = useScaledTextRole("footnote");
   const { scale, iconSize, mediumIconSize, menuWidth } = useAndroidControlSizing();
   const [expanded, setExpanded] = useState(false);
@@ -82,7 +84,15 @@ export function SplitButton(props: SplitButtonProps) {
           <Box modifiers={[size(8 * scale, 1)]} />
         </>
       ) : null}
-      <Text style={{ ...typography, fontWeight: "500" }}>{props.label}</Text>
+      <Text
+        style={{
+          ...typography,
+          fontWeight: "500",
+          ...(fontFamily ? { fontFamily } : undefined),
+        }}
+      >
+        {props.label}
+      </Text>
     </Row>
   );
   return (
@@ -121,6 +131,8 @@ export function SplitButton(props: SplitButtonProps) {
               expanded={expanded && menuEnabled}
               onDismissRequest={() => setExpanded(false)}
               color={colors["--color-card-alt"]}
+              cornerRadius={uiStyleTokens.flatSurface ? uiStyleTokens.controlRadius : undefined}
+              shadowElevation={uiStyleTokens.flatSurface ? 0 : undefined}
             >
               <DropdownMenu.Trigger>
                 <Icon

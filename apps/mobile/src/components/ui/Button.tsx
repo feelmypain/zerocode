@@ -1,3 +1,4 @@
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { Pressable } from "react-native";
 import { AppActivityIndicator } from "./AppActivityIndicator";
@@ -26,6 +27,8 @@ const TONE_CLASS_NAMES = {
 } as const;
 
 export function Button(props: ButtonProps) {
+  const uiStyleTokens = useOptionalUiStyleTokens();
+  const flatSurface = uiStyleTokens?.flatSurface ?? false;
   const [containerClassName, labelClassName] = TONE_CLASS_NAMES[props.tone ?? "secondary"];
   const disabled = Boolean(props.disabled || props.loading);
   return (
@@ -37,11 +40,13 @@ export function Button(props: ButtonProps) {
       disabled={disabled}
       onPress={props.onPress}
       className={cn(
-        "flex-row items-center justify-center gap-2 rounded-full active:opacity-70",
+        "flex-row items-center justify-center gap-2 active:opacity-70",
+        !flatSurface && "rounded-full",
         props.size === "compact" ? "min-h-10 px-5" : "min-h-[44px] px-6 android:min-h-[48px]",
         props.fullWidth ? "w-full" : "self-start",
         disabled ? "bg-subtle-strong" : containerClassName,
       )}
+      style={uiStyleTokens?.flatSurface ? { borderRadius: uiStyleTokens.controlRadius } : undefined}
     >
       {props.loading ? (
         <AppActivityIndicator colorClassName="accent-foreground-muted" />
@@ -56,7 +61,8 @@ export function Button(props: ButtonProps) {
       ) : null}
       <AppText
         className={cn(
-          "min-w-0 shrink text-center font-zerocode-medium",
+          "min-w-0 shrink text-center",
+          uiStyleTokens?.preferMonospace ? "font-mono font-medium" : "font-zerocode-medium",
           disabled ? "text-foreground-muted" : labelClassName,
         )}
       >

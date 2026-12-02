@@ -2,6 +2,8 @@ import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable } from "react-native";
 
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
+import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { ListRowLayout, type ListRowContentProps } from "./ListRowLayout";
 import { ThemedSwitch } from "./ThemedSwitch";
@@ -17,6 +19,7 @@ export function ListToggleRow(
   },
 ) {
   const gt = useGT();
+  const uiStyleTokens = useOptionalUiStyleTokens();
   const [picked, setPicked] = useState(false);
   const pick = (value: boolean) => {
     setPicked(value);
@@ -40,7 +43,13 @@ export function ListToggleRow(
             accessibilityHint={props.description}
             accessibilityState={{ disabled: Boolean(props.disabled) }}
             disabled={props.disabled}
-            className="rounded-full bg-subtle px-3 py-2 active:opacity-70"
+            className={cn(
+              "bg-subtle px-3 py-2 active:opacity-70",
+              !uiStyleTokens?.flatSurface && "rounded-full",
+            )}
+            style={
+              uiStyleTokens?.flatSurface ? { borderRadius: uiStyleTokens.controlRadius } : undefined
+            }
             onPress={() => pick(!picked)}
           >
             <AppText className="text-sm font-zerocode-medium text-foreground">

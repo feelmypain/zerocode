@@ -1,6 +1,6 @@
 import { msg, useGT, useMessages } from "gt-react-native";
-import { memo, useId } from "react";
-import { Pressable, View } from "react-native";
+import { memo, useId, useMemo } from "react";
+import { Platform, Pressable, View } from "react-native";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { ScopedTheme, ScopedVariables } from "uniwind";
 
@@ -10,6 +10,7 @@ import { mixThemePreviewBase, THEME_PREVIEW_RENDER_SPECS } from "@zerocode/share
 import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
 import { resolveMobileUiStyleTokens, type MobileUiStyleTokens } from "../../../../lib/designTokens";
+import { resolveUiStylePreviewVariables } from "../../../../lib/uiStyleVariables";
 import {
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
@@ -364,42 +365,51 @@ function ModeCard(props: {
 }
 
 function UiStylePreview(props: { readonly styleId: UiStyle }) {
+  const { themeAppearance, themeVariablesByAppearance } = useAppearancePreferences();
+  const baseVariables = themeVariablesByAppearance[themeAppearance];
+  const previewVariables = useMemo(
+    () =>
+      resolveUiStylePreviewVariables(baseVariables, props.styleId, themeAppearance, Platform.OS),
+    [baseVariables, props.styleId, themeAppearance],
+  );
   const tokens = resolveMobileUiStyleTokens(props.styleId);
   const outerRadius = Math.min(tokens.controlRadius, 12);
   const innerRadius = tokens.controlRadius === 0 ? 0 : Math.max(4, tokens.controlRadius - 4);
   const barRadius = tokens.controlRadius === 0 ? 0 : 999;
 
   return (
-    <View
-      accessibilityElementsHidden
-      className="h-14 w-full justify-between border border-border bg-screen p-2"
-      style={{ borderRadius: outerRadius, borderWidth: tokens.borderWidth }}
-    >
-      <View className="flex-row items-center gap-1.5">
-        {tokens.preferMonospace ? (
-          <Text className="font-mono text-2xs font-bold leading-3 text-primary">{">"}</Text>
-        ) : (
-          <View className="size-1.5 bg-primary" style={{ borderRadius: barRadius }} />
-        )}
-        <View className="h-1.5 w-[56%] bg-foreground-muted" style={{ borderRadius: barRadius }} />
-      </View>
+    <ScopedVariables variables={previewVariables}>
       <View
-        className={cn(
-          "flex-row items-center justify-between gap-2 bg-grouped-card px-2 py-1.5",
-          tokens.borderWidth > 0 && "border border-border",
-        )}
-        style={{ borderRadius: innerRadius, borderWidth: tokens.borderWidth }}
+        accessibilityElementsHidden
+        className="h-14 w-full justify-between border border-border bg-screen p-2"
+        style={{ borderRadius: outerRadius, borderWidth: tokens.borderWidth }}
       >
-        <View className="h-1.5 w-[52%] bg-subtle-strong" style={{ borderRadius: barRadius }} />
+        <View className="flex-row items-center gap-1.5">
+          {tokens.preferMonospace ? (
+            <Text className="font-mono text-2xs font-bold leading-3 text-primary">{">"}</Text>
+          ) : (
+            <View className="size-1.5 bg-primary" style={{ borderRadius: barRadius }} />
+          )}
+          <View className="h-1.5 w-[56%] bg-foreground-muted" style={{ borderRadius: barRadius }} />
+        </View>
         <View
           className={cn(
-            "h-1.5 w-[24%]",
-            props.styleId === "minimalist" ? "bg-foreground-muted" : "bg-primary",
+            "flex-row items-center justify-between gap-2 bg-grouped-card px-2 py-1.5",
+            tokens.borderWidth > 0 && "border border-border",
           )}
-          style={{ borderRadius: barRadius }}
-        />
+          style={{ borderRadius: innerRadius, borderWidth: tokens.borderWidth }}
+        >
+          <View className="h-1.5 w-[52%] bg-subtle-strong" style={{ borderRadius: barRadius }} />
+          <View
+            className={cn(
+              "h-1.5 w-[24%]",
+              props.styleId === "minimalist" ? "bg-foreground-muted" : "bg-primary",
+            )}
+            style={{ borderRadius: barRadius }}
+          />
+        </View>
       </View>
-    </View>
+    </ScopedVariables>
   );
 }
 

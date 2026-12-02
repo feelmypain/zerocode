@@ -14,6 +14,8 @@ import { resolveScaledTextRole } from "../../lib/appearancePreferences";
 
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { resolveMobileUiStyleTokens } from "../../lib/designTokens";
+import { composeFontFamily } from "./composeUiStyle.android";
 import type { MenuPopupProps } from "./MenuPopup";
 import { isAppSymbolName, SymbolView, type AppSymbolName } from "./AppSymbol.android";
 
@@ -58,10 +60,21 @@ function MenuIcon(props: {
 export function MenuPopupItems(
   props: Pick<MenuPopupProps, "menuWidth" | "actions" | "title" | "parent" | "onPress" | "onBack">,
 ) {
-  const { appearance, themeVariables: colors } = useAppearancePreferences();
+  const {
+    appearance,
+    themeVariables: colors,
+    uiStyleTokens = resolveMobileUiStyleTokens(),
+  } = useAppearancePreferences();
   const { scale, menuItemHeight } = useAndroidControlSizing();
-  const body = resolveScaledTextRole("body", appearance.baseFontSize);
-  const caption = resolveScaledTextRole("caption", appearance.baseFontSize);
+  const fontFamily = composeFontFamily(uiStyleTokens);
+  const body = {
+    ...resolveScaledTextRole("body", appearance.baseFontSize),
+    ...(fontFamily ? { fontFamily } : undefined),
+  };
+  const caption = {
+    ...resolveScaledTextRole("caption", appearance.baseFontSize),
+    ...(fontFamily ? { fontFamily } : undefined),
+  };
   const foreground = colors["--color-foreground"];
   const muted = colors["--color-foreground-muted"];
   // A fixed native item height clips wrapped labels; a minimum lets each row grow.
@@ -151,7 +164,8 @@ export function MenuPopupItems(
 }
 
 export function MenuPopup(props: MenuPopupProps) {
-  const { themeVariables: colors } = useAppearancePreferences();
+  const { themeVariables: colors, uiStyleTokens = resolveMobileUiStyleTokens() } =
+    useAppearancePreferences();
   const items = <MenuPopupItems {...props} />;
   if (props.inline) {
     return (
@@ -175,7 +189,13 @@ export function MenuPopup(props: MenuPopupProps) {
         height: props.anchor.height,
       }}
     >
-      <DropdownMenu expanded onDismissRequest={props.onClose} color={colors["--color-card-alt"]}>
+      <DropdownMenu
+        expanded
+        onDismissRequest={props.onClose}
+        color={colors["--color-card-alt"]}
+        cornerRadius={uiStyleTokens.flatSurface ? uiStyleTokens.controlRadius : undefined}
+        shadowElevation={uiStyleTokens.flatSurface ? 0 : undefined}
+      >
         <DropdownMenu.Trigger>
           <Box modifiers={[size(props.anchor.width, props.anchor.height)]} />
         </DropdownMenu.Trigger>

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { FormSheet } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
 import { AppBar } from "./AppBar";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
@@ -11,12 +12,14 @@ export type { SheetProps } from "./Sheet.types";
 
 export function Sheet(props: SheetProps) {
   const containerStyle = useResolveClassNames("bg-header");
+  const uiStyleTokens = useOptionalUiStyleTokens();
   const [isOpen, setIsOpen] = useState(true);
   return (
     <FormSheet
       isOpen={isOpen}
       detents={[0.5, 0.9]}
       prefersGrabberVisible={false}
+      preferredCornerRadius={uiStyleTokens?.flatSurface ? uiStyleTokens.cardRadius : undefined}
       preventNativeDismiss={props.dismissDisabled}
       nativeContainerStyle={containerStyle}
       onDismiss={props.onClose}

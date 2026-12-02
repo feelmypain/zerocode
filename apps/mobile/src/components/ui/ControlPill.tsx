@@ -1,5 +1,6 @@
 import { type ComponentProps, type ReactNode, useRef } from "react";
 import { Platform, Pressable, View } from "react-native";
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
 import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
 import { AppText as Text } from "./AppText";
@@ -18,6 +19,8 @@ export function ControlPill(props: {
   readonly disabled?: boolean;
   readonly className?: string;
 }) {
+  const uiStyleTokens = useOptionalUiStyleTokens();
+  const flatSurface = uiStyleTokens?.flatSurface ?? false;
   const variant = props.variant ?? "circle";
   const { smallIconSize } = useAndroidControlSizing();
   const activatedOnPressInRef = useRef(false);
@@ -52,10 +55,11 @@ export function ControlPill(props: {
     variant === "circle" || variant === "danger" || (variant === "primary" && !props.label);
   const containerClassName = cn(
     isCircle
-      ? "h-[44px] w-[44px] items-center justify-center rounded-full android:h-[48px] android:w-[48px]"
+      ? "h-[44px] w-[44px] items-center justify-center android:h-[48px] android:w-[48px]"
       : variant === "primary"
-        ? "h-[44px] flex-row items-center justify-center gap-2 rounded-full px-5 android:h-[48px]"
-        : "h-[44px] flex-row items-center justify-center gap-2 rounded-full px-3.5 android:h-[48px]",
+        ? "h-[44px] flex-row items-center justify-center gap-2 px-5 android:h-[48px]"
+        : "h-[44px] flex-row items-center justify-center gap-2 px-3.5 android:h-[48px]",
+    !flatSurface && "rounded-full",
     variant === "primary"
       ? props.disabled
         ? "bg-subtle-strong"
@@ -126,6 +130,7 @@ export function ControlPill(props: {
       onPressOut={props.activateOnPressIn ? handlePressOut : undefined}
       disabled={props.disabled}
       className={containerClassName}
+      style={uiStyleTokens?.flatSurface ? { borderRadius: uiStyleTokens.controlRadius } : undefined}
     >
       {props.iconNode ? (
         <View className="h-4 w-4 items-center justify-center">{props.iconNode}</View>

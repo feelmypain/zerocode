@@ -47,8 +47,13 @@ export function Toast(props: ToastProps) {
 function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   const gt = useGT();
   const { fontScale } = useWindowDimensions();
-  const { colorScheme } = useControlTheme();
-  const borderRadius = Platform.OS === "ios" ? 28 : MOBILE_SHAPE.toast;
+  const { colorScheme, uiStyleTokens } = useControlTheme();
+  const flatSurface = uiStyleTokens.flatSurface;
+  const borderRadius = flatSurface
+    ? uiStyleTokens.cardRadius
+    : Platform.OS === "ios"
+      ? 28
+      : MOBILE_SHAPE.toast;
   // Explicit single-line notices reserve the action's width and truncate the text.
   const inlineAction = props.singleLine || (!props.description && fontScale < 1.5);
   const message =
@@ -69,9 +74,9 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   const surface = (
     <GlassSurface
       key={props.glassReady === false ? "entering" : "settled"}
-      chrome={Platform.OS === "ios" && colorScheme === "dark" ? "none" : undefined}
+      chrome={!flatSurface && Platform.OS === "ios" && colorScheme === "dark" ? "none" : undefined}
       tintColor={Platform.OS === "ios" ? null : undefined}
-      className={Platform.OS === "ios" ? "bg-transparent p-2" : "p-3"}
+      className={Platform.OS === "ios" ? (flatSurface ? "p-2" : "bg-transparent p-2") : "p-3"}
       style={{ borderRadius }}
     >
       <View
@@ -119,7 +124,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
       {action && !inlineAction ? <View className="mt-2 self-end">{action}</View> : null}
     </GlassSurface>
   );
-  return Platform.OS === "ios" ? (
+  return Platform.OS === "ios" && !flatSurface ? (
     <View
       style={{
         borderRadius,

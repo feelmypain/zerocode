@@ -1,6 +1,7 @@
 import { T, useGT } from "gt-react-native";
 import { Pressable, type StyleProp, type ViewStyle } from "react-native";
 
+import { useOptionalUiStyleTokens } from "./ui/uiStyleContext";
 import { cn } from "../lib/cn";
 import { AppText } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
@@ -13,19 +14,25 @@ export function NewThreadButton(props: {
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const gt = useGT();
+  const uiStyleTokens = useOptionalUiStyleTokens();
+  const flatSurface = uiStyleTokens?.flatSurface ?? false;
   return (
     <Pressable
       accessibilityLabel={gt("New thread")}
       accessibilityRole="button"
       onPress={props.onPress}
       className={cn(
-        "items-center justify-center bg-primary shadow-lg active:opacity-70",
+        "items-center justify-center bg-primary active:opacity-70",
+        !flatSurface && "shadow-lg",
         props.extended
-          ? "h-[56px] flex-row gap-[8px] rounded-[16px] px-[16px]"
-          : "size-[80px] rounded-[20px]",
+          ? cn("h-[56px] flex-row gap-[8px] px-[16px]", !flatSurface && "rounded-[16px]")
+          : cn("size-[80px]", !flatSurface && "rounded-[20px]"),
         props.className,
       )}
-      style={props.style}
+      style={[
+        uiStyleTokens?.flatSurface ? { borderRadius: uiStyleTokens.controlRadius } : undefined,
+        props.style,
+      ]}
     >
       <SymbolView
         name="square.and.pencil"

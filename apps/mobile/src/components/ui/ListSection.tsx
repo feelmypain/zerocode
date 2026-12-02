@@ -3,6 +3,7 @@ import { MOBILE_SHAPE } from "../../lib/designTokens";
 import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
 
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
 import { AppText as Text } from "./AppText";
 
 export function ListSection(props: {
@@ -14,10 +15,16 @@ export function ListSection(props: {
   readonly cardRadius?: number;
   readonly cardBorderWidth?: number;
 }) {
+  const uiStyleTokens = useOptionalUiStyleTokens();
   const borderRadius =
     props.cardRadius ??
-    (Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios);
-  const borderWidth = props.cardBorderWidth ?? 0;
+    (uiStyleTokens?.flatSurface
+      ? uiStyleTokens.cardRadius
+      : Platform.OS === "android"
+        ? MOBILE_SHAPE.group.android
+        : MOBILE_SHAPE.group.ios);
+  const borderWidth =
+    props.cardBorderWidth ?? (uiStyleTokens?.flatSurface ? uiStyleTokens.borderWidth : 0);
 
   return (
     <View className="gap-2">

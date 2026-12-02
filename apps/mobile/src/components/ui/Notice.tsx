@@ -2,6 +2,7 @@ import { useGT } from "gt-react-native";
 import { useEffect } from "react";
 import { AccessibilityInfo, Platform, Pressable, View } from "react-native";
 
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
@@ -17,6 +18,7 @@ export function Notice(props: {
   readonly dismissLabel?: string;
 }) {
   const gt = useGT();
+  const uiStyleTokens = useOptionalUiStyleTokens();
   const danger = props.tone === "danger";
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
   useEffect(() => {
@@ -70,7 +72,10 @@ export function Notice(props: {
   );
   if (props.floating && Platform.OS === "ios")
     return (
-      <GlassSurface className="p-4" style={{ borderRadius: 20 }}>
+      <GlassSurface
+        className="p-4"
+        style={{ borderRadius: uiStyleTokens?.flatSurface ? uiStyleTokens.cardRadius : 20 }}
+      >
         {content}
       </GlassSurface>
     );
@@ -81,6 +86,7 @@ export function Notice(props: {
         danger ? "border-danger-border bg-danger" : "border-border bg-card",
         props.floating && "p-4",
       )}
+      style={uiStyleTokens?.flatSurface ? { borderWidth: uiStyleTokens.borderWidth } : undefined}
     >
       {content}
     </View>

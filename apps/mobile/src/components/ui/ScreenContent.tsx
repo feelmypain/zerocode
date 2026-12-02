@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
+import { cn } from "../../lib/cn";
 
 const SURFACE_CLASS_NAMES = {
   sheet: "bg-sheet-solid",
@@ -29,6 +31,7 @@ export function ScreenContent({
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
+  const uiStyleTokens = useOptionalUiStyleTokens();
   if (Platform.OS !== "android") {
     return onLayout ? (
       <View className="flex-1" onLayout={onLayout}>
@@ -42,7 +45,11 @@ export function ScreenContent({
   return (
     <View className={fitToContents ? "shrink bg-header" : "flex-1 bg-header"}>
       <View
-        className={`overflow-hidden rounded-t-[28px] ${SURFACE_CLASS_NAMES[surface]}`}
+        className={cn(
+          "overflow-hidden",
+          !uiStyleTokens?.flatSurface && "rounded-t-[28px]",
+          SURFACE_CLASS_NAMES[surface],
+        )}
         collapsable={false}
         onLayout={onLayout}
         style={{
@@ -50,6 +57,12 @@ export function ScreenContent({
           flexGrow: fitToContents ? 0 : 1,
           flexBasis: fitToContents ? "auto" : 0,
           marginHorizontal: (insetHorizontal ?? layout.usesSplitView) ? 4 : 0,
+          ...(uiStyleTokens?.flatSurface
+            ? {
+                borderTopLeftRadius: uiStyleTokens.cardRadius,
+                borderTopRightRadius: uiStyleTokens.cardRadius,
+              }
+            : undefined),
         }}
       >
         {children}

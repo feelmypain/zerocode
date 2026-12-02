@@ -12,6 +12,8 @@ import { IconButton } from "./IconButton";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { splitAndroidHeaderActions } from "./headerMenu.android";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { cn } from "../../lib/cn";
+import { composeFontFamily } from "./composeUiStyle.android";
 import { useToolbarLayout } from "./useToolbarLayout";
 import { useControlTheme } from "./useControlTheme";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
@@ -53,9 +55,14 @@ export function AndroidScreenHeader(props: {
   readonly hideBottomBorder?: boolean;
 }) {
   const gt = useGT();
-  const { colors } = useControlTheme();
-  const titleTypography = useScaledTextRole("title");
-  const subtitleTypography = useScaledTextRole("label");
+  const { colors, uiStyleTokens } = useControlTheme();
+  const fontFamily = composeFontFamily(uiStyleTokens);
+  const baseTitleTypography = useScaledTextRole("title");
+  const baseSubtitleTypography = useScaledTextRole("label");
+  const titleTypography = fontFamily ? { ...baseTitleTypography, fontFamily } : baseTitleTypography;
+  const subtitleTypography = fontFamily
+    ? { ...baseSubtitleTypography, fontFamily }
+    : baseSubtitleTypography;
   const inFormSheet = use(RoutedFormSheetContext);
   const { paddingTop, paddingBottom } = useToolbarLayout(props.embedded || inFormSheet);
   const [headerWidth, setHeaderWidth] = useState(0);
@@ -136,7 +143,15 @@ export function AndroidScreenHeader(props: {
                     accessibilityLabel={subtitleBadge.accessibilityLabel ?? subtitleBadge.label}
                     hitSlop={8}
                     onPress={subtitleBadge.onPress}
-                    className="shrink-0 rounded-full bg-subtle px-1.5 py-0.5 active:opacity-60"
+                    className={cn(
+                      "shrink-0 bg-subtle px-1.5 py-0.5 active:opacity-60",
+                      !uiStyleTokens.flatSurface && "rounded-full",
+                    )}
+                    style={
+                      uiStyleTokens.flatSurface
+                        ? { borderRadius: uiStyleTokens.controlRadius === 0 ? 0 : 6 }
+                        : undefined
+                    }
                   >
                     <Text
                       className="font-zerocode-medium text-header-foreground"

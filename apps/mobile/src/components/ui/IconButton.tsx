@@ -1,3 +1,4 @@
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
 import type { IconButtonProps } from "./IconButton.types";
 import { cn } from "../../lib/cn";
 import { Pressable } from "react-native";
@@ -6,12 +7,14 @@ import { SymbolView } from "./AppSymbol";
 
 const VARIANT_CLASS_NAMES = {
   standard: ["", "accent-foreground"],
-  primary: ["rounded-full bg-primary", "accent-primary-foreground"],
-  danger: ["rounded-full bg-danger", "accent-danger-foreground"],
-  tonal: ["rounded-full bg-secondary", "accent-secondary-foreground"],
+  primary: ["bg-primary", "accent-primary-foreground"],
+  danger: ["bg-danger", "accent-danger-foreground"],
+  tonal: ["bg-secondary", "accent-secondary-foreground"],
 } as const;
 
 export function IconButton(props: IconButtonProps) {
+  const uiStyleTokens = useOptionalUiStyleTokens();
+  const flatSurface = uiStyleTokens?.flatSurface ?? false;
   const variant = props.variant ?? "standard";
   const [containerClassName, iconTintClassName] = VARIANT_CLASS_NAMES[variant];
   return (
@@ -23,10 +26,14 @@ export function IconButton(props: IconButtonProps) {
       accessibilityState={{ disabled: Boolean(props.disabled), selected: props.selected }}
       className={cn(
         "size-12 items-center justify-center",
-        props.disabled && variant !== "standard"
-          ? "rounded-full bg-subtle-strong"
-          : containerClassName,
+        variant !== "standard" && !flatSurface && "rounded-full",
+        props.disabled && variant !== "standard" ? "bg-subtle-strong" : containerClassName,
       )}
+      style={
+        variant !== "standard" && uiStyleTokens?.flatSurface
+          ? { borderRadius: uiStyleTokens.controlRadius }
+          : undefined
+      }
     >
       <SymbolView
         name={props.icon}

@@ -3,7 +3,6 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ListSection } from "../../../components/ui/ListSection";
-import { useOptionalAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 
 /**
  * Set while the Settings list is a split view's sidebar, naming the page open beside it. Like the
@@ -15,15 +14,8 @@ export const SettingsSidebarContext = createContext<{ readonly selected: string 
 
 export function SettingsSection(props: ComponentProps<typeof ListSection>) {
   const sidebarContext = use(SettingsSidebarContext);
-  const uiStyleTokens = useOptionalAppearancePreferences()?.uiStyleTokens;
   if (!sidebarContext) {
-    return (
-      <ListSection
-        cardRadius={uiStyleTokens?.flatSurface ? uiStyleTokens.cardRadius : undefined}
-        cardBorderWidth={uiStyleTokens?.flatSurface ? uiStyleTokens.borderWidth : undefined}
-        {...props}
-      />
-    );
+    return <ListSection {...props} />;
   }
   return (
     <View className="gap-1">

@@ -14,6 +14,8 @@ import { verticalScroll } from "@expo/ui/jetpack-compose/modifiers";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { resolveMobileUiStyleTokens } from "../../lib/designTokens";
+import { composeControlShape, composeFontFamily } from "./composeUiStyle.android";
 
 import { msg, useGT } from "gt-react-native";
 import { useSyncExternalStore } from "react";
@@ -154,10 +156,16 @@ export function Host() {
 
 function DialogPresentation(props: DialogPresentationProps) {
   const gt = useGT();
-  const { themeVariables: colors } = useAppearancePreferences();
-  const titleTypography = useScaledTextRole("title");
-  const bodyTypography = useScaledTextRole("footnote");
-  const inputTypography = useScaledTextRole("body");
+  const { themeVariables: colors, uiStyleTokens = resolveMobileUiStyleTokens() } =
+    useAppearancePreferences();
+  const fontFamily = composeFontFamily(uiStyleTokens);
+  const controlShape = composeControlShape(uiStyleTokens);
+  const baseTitleTypography = useScaledTextRole("title");
+  const baseBodyTypography = useScaledTextRole("footnote");
+  const baseInputTypography = useScaledTextRole("body");
+  const titleTypography = fontFamily ? { ...baseTitleTypography, fontFamily } : baseTitleTypography;
+  const bodyTypography = fontFamily ? { ...baseBodyTypography, fontFamily } : baseBodyTypography;
+  const inputTypography = fontFamily ? { ...baseInputTypography, fontFamily } : baseInputTypography;
   const inputState = useNativeState(props.inputInitialValue ?? "");
   const inputSelection = useNativeState({ start: 0, end: props.inputInitialValue?.length ?? 0 });
   const confirm = () => {
@@ -183,6 +191,7 @@ function DialogPresentation(props: DialogPresentationProps) {
       <Component
         key={index}
         onClick={() => (props.alertActions ? props.onAlertAction?.(action) : action.onPress?.())}
+        shape={controlShape}
         colors={{
           containerColor: isDestructive
             ? destructiveFill
@@ -238,6 +247,7 @@ function DialogPresentation(props: DialogPresentationProps) {
                 singleLine
                 value={inputState}
                 selection={inputSelection}
+                shape={controlShape}
                 textStyle={inputTypography}
                 keyboardOptions={{ imeAction: "done" }}
                 keyboardActions={{

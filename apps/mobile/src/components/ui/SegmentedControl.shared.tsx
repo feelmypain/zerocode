@@ -7,6 +7,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { cn } from "../../lib/cn";
 import { segmentedControlColors } from "./segmentedControlColors";
 import { AppText } from "./AppText";
 import { useControlTheme } from "./useControlTheme";
@@ -17,7 +18,10 @@ export type { SegmentedControlProps } from "./SegmentedControl.types";
 export function SegmentedControl<Value extends string | number>(
   props: SegmentedControlProps<Value>,
 ) {
-  const { colorScheme, colors, themeId } = useControlTheme();
+  const { colorScheme, colors, themeId, uiStyleTokens } = useControlTheme();
+  const flatSurface = uiStyleTokens.flatSurface;
+  const trackRadius = flatSurface ? uiStyleTokens.controlRadius : undefined;
+  const segmentRadius = flatSurface ? Math.max(0, uiStyleTokens.controlRadius - 2) : undefined;
   const [layout, setLayout] = useState({ width: 0, height: 0 });
   const { width } = layout;
   const reduceMotion = useReducedMotion();
@@ -45,19 +49,30 @@ export function SegmentedControl<Value extends string | number>(
     <View collapsable={false} className={props.className}>
       <View
         onLayout={(event) => setLayout(event.nativeEvent.layout)}
-        className="flex-row rounded-full p-[3px]"
+        className={cn("flex-row p-[3px]", !flatSurface && "rounded-full")}
         style={{
           minHeight,
           backgroundColor: trackColor,
+          ...(flatSurface
+            ? {
+                borderRadius: trackRadius,
+                borderWidth: uiStyleTokens.borderWidth,
+                borderColor: colors["--color-border"],
+              }
+            : undefined),
         }}
       >
         {selectedIndex >= 0 && width > 0 ? (
           <Animated.View
             pointerEvents="none"
-            className="absolute bottom-[3px] start-[3px] top-[3px] rounded-full"
+            className={cn(
+              "absolute bottom-[3px] start-[3px] top-[3px]",
+              !flatSurface && "rounded-full",
+            )}
             style={[
               {
                 backgroundColor: selectedColor,
+                ...(flatSurface ? { borderRadius: segmentRadius } : undefined),
               },
               selectionStyle,
             ]}
@@ -72,8 +87,14 @@ export function SegmentedControl<Value extends string | number>(
               accessibilityLabel={option.accessibilityLabel ?? option.label}
               accessibilityState={{ selected }}
               onPress={() => props.onSelect(option.value)}
-              className="flex-1 items-center justify-center rounded-full px-2 py-1 active:opacity-70"
-              style={{ minHeight: minHeight - 6 }}
+              className={cn(
+                "flex-1 items-center justify-center px-2 py-1 active:opacity-70",
+                !flatSurface && "rounded-full",
+              )}
+              style={{
+                minHeight: minHeight - 6,
+                ...(flatSurface ? { borderRadius: segmentRadius } : undefined),
+              }}
             >
               <AppText
                 textRole="footnote"

@@ -9,11 +9,13 @@ import { size } from "@expo/ui/jetpack-compose/modifiers";
 import { View } from "react-native";
 
 import { useControlTheme } from "./useControlTheme";
+import { composeControlShape } from "./composeUiStyle.android";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { SymbolView } from "./AppSymbol";
 
 export function IconButton(props: IconButtonProps) {
-  const { colors } = useControlTheme();
+  const { colors, uiStyleTokens } = useControlTheme();
+  const shape = composeControlShape(uiStyleTokens);
   const { iconSize, buttonSize } = useAndroidControlSizing();
   const variant = props.variant ?? "standard";
   const Component =
@@ -57,6 +59,7 @@ export function IconButton(props: IconButtonProps) {
           <Component
             onClick={props.onPress}
             enabled={!props.disabled}
+            shape={shape}
             modifiers={[size(buttonSize, buttonSize)]}
             colors={
               variant === "standard"

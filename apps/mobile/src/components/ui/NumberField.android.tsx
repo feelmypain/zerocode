@@ -1,12 +1,15 @@
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
+import { useOptionalUiStyleTokens } from "./uiStyleContext";
+import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { IconButton } from "./IconButton";
 import type { NumberFieldProps } from "./NumberField.types";
 
 export function NumberField(props: NumberFieldProps) {
   const gt = useGT();
+  const uiStyleTokens = useOptionalUiStyleTokens();
   const adjust = (amount: number) => {
     if (props.disabled) return;
     const next = Math.max(props.min, Math.min(props.max, props.value + amount));
@@ -17,8 +20,16 @@ export function NumberField(props: NumberFieldProps) {
     <View className="shrink-0 flex-row items-center">
       <View
         pointerEvents="none"
-        className="absolute inset-x-0 rounded-full bg-subtle"
-        style={{ height: 32 }}
+        className={cn(
+          "absolute inset-x-0 bg-subtle",
+          !uiStyleTokens?.flatSurface && "rounded-full",
+        )}
+        style={{
+          height: 32,
+          ...(uiStyleTokens?.flatSurface
+            ? { borderRadius: uiStyleTokens.controlRadius }
+            : undefined),
+        }}
       />
       <IconButton
         icon="minus"
