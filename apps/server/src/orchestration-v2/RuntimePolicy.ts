@@ -185,6 +185,7 @@ export const layerFromProjectStore: Layer.Layer<
             ...(input.thread.managedProjectIds?.length
               ? { managedProjectIds: input.thread.managedProjectIds }
               : {}),
+            includeConfigIndex: true,
           })
           .pipe(
             Effect.catch((cause) =>

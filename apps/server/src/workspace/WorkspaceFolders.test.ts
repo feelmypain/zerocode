@@ -503,6 +503,8 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           primaryRoot,
           worktreeRoot,
           path.join(managedGitRoot, ".git"),
+          path.join(managedGitRoot, ".agents", "skills", "deploy"),
+          path.join(managedGitRoot, ".claude", "agents"),
           managedGitExtra,
           managedPlainRoot,
           path.join(deletedRoot, ".git"),
@@ -510,6 +512,15 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         ]) {
           yield* fileSystem.makeDirectory(dir, { recursive: true });
         }
+        yield* fileSystem.writeFileString(path.join(managedGitRoot, "AGENTS.md"), "# Managed\n");
+        yield* fileSystem.writeFileString(
+          path.join(managedGitRoot, ".agents", "skills", "deploy", "SKILL.md"),
+          "# Deploy\n",
+        );
+        yield* fileSystem.writeFileString(
+          path.join(managedGitRoot, ".claude", "agents", "reviewer.md"),
+          "# Reviewer\n",
+        );
         const gitAlias = path.join(managedGitRoot, ".");
 
         const managedGitId = ProjectId.make("project:managed-git");
@@ -634,6 +645,46 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             ],
             extraRoots: [managedPlainRoot],
           });
+
+          const withConfigIndex = yield* workspaceFolders.forThread({
+            projectId,
+            worktreePath: null,
+            managedProjectIds: [managedGitId, managedPlainId],
+            includeConfigIndex: true,
+          });
+          assert.deepEqual(withConfigIndex, {
+            folders: [
+              {
+                name: "Shared Name",
+                path: managedGitRoot,
+                isGitRepository: true,
+                projectId: managedGitId,
+                config: {
+                  instructions: ["AGENTS.md"],
+                  skills: [".agents/skills/deploy/SKILL.md"],
+                  agents: [".claude/agents/reviewer.md"],
+                },
+              },
+              {
+                name: "extra",
+                path: managedGitExtra,
+                isGitRepository: false,
+                projectId: managedGitId,
+              },
+              {
+                name: "Shared Name (2)",
+                path: managedPlainRoot,
+                isGitRepository: false,
+                projectId: managedPlainId,
+              },
+            ],
+            extraRoots: [managedGitRoot, managedGitExtra, managedPlainRoot],
+          });
+          // Folders without config files omit the `config` property entirely.
+          assert.notProperty(withConfigIndex.folders[1]!, "config");
+          assert.notProperty(withConfigIndex.folders[2]!, "config");
+          // Default calls without `includeConfigIndex` leave `config` unset even when files exist.
+          assert.notProperty(result.folders[0]!, "config");
         }).pipe(Effect.provide(layer));
       }),
   );
@@ -679,6 +730,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           worktreeRoot,
           path.join(managedGitRoot, ".git"),
           path.join(managedGitRoot, "child-repo", ".git"),
+          path.join(managedGitRoot, ".agents", "skills", "deploy"),
           managedGitExtra,
           managedPlainRoot,
           path.join(deletedRoot, ".git"),
@@ -686,6 +738,11 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         ]) {
           yield* fileSystem.makeDirectory(dir, { recursive: true });
         }
+        yield* fileSystem.writeFileString(path.join(managedGitRoot, "AGENTS.md"), "# Parity\n");
+        yield* fileSystem.writeFileString(
+          path.join(managedGitRoot, ".agents", "skills", "deploy", "SKILL.md"),
+          "# Deploy\n",
+        );
         if (symlinksSupported) {
           yield* fileSystem.symlink(outside, path.join(root, "linked"));
           yield* fileSystem.symlink(root, path.join(root, "self"));
@@ -810,6 +867,12 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             worktreePath: null,
             managedProjectIds,
           });
+          const forThreadManagedWithConfig = yield* workspaceFolders.forThread({
+            projectId,
+            worktreePath: null,
+            managedProjectIds,
+            includeConfigIndex: true,
+          });
           const forThreadWorktreeManaged = yield* workspaceFolders.forThread({
             projectId,
             worktreePath: worktreeRoot,
@@ -821,6 +884,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             listResult,
             forThreadPrimary,
             forThreadManaged,
+            forThreadManagedWithConfig,
             forThreadWorktreeManaged,
           };
         }).pipe(Effect.provide(layer));
@@ -844,6 +908,17 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             assert.isFalse(
               nativeResults.scanResult.folders.some((f) => f.path === path.join(root, "sub")),
             );
+            const managedWithoutConfig = nativeResults.forThreadManaged.folders.find(
+              (f) => f.path === managedGitRoot,
+            );
+            const managedWithConfig = nativeResults.forThreadManagedWithConfig.folders.find(
+              (f) => f.path === managedGitRoot,
+            );
+            assert.isUndefined(managedWithoutConfig?.config);
+            assert.deepEqual(managedWithConfig?.config, {
+              instructions: ["AGENTS.md"],
+              skills: [".agents/skills/deploy/SKILL.md"],
+            });
           }),
           Effect.sync(() => {
             stopNativeGitWorkspace();

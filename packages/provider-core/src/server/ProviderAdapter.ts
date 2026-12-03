@@ -48,6 +48,14 @@ import type {
   ProviderSelectionTransitionPlan,
 } from "./selectionTransition.ts";
 
+export const ProviderAdapterV2RuntimeWorkspaceFolderConfig = Schema.Struct({
+  instructions: Schema.optional(Schema.Array(Schema.String)),
+  skills: Schema.optional(Schema.Array(Schema.String)),
+  agents: Schema.optional(Schema.Array(Schema.String)),
+});
+export type ProviderAdapterV2RuntimeWorkspaceFolderConfig =
+  typeof ProviderAdapterV2RuntimeWorkspaceFolderConfig.Type;
+
 /** The folders of a multi-folder thread besides `cwd`. Single-folder threads omit it. */
 export const ProviderAdapterV2RuntimeWorkspace = Schema.Struct({
   folders: Schema.Array(
@@ -56,6 +64,7 @@ export const ProviderAdapterV2RuntimeWorkspace = Schema.Struct({
       path: Schema.String,
       isGitRepository: Schema.Boolean,
       projectId: Schema.optional(ProjectId),
+      config: Schema.optional(ProviderAdapterV2RuntimeWorkspaceFolderConfig),
     }),
   ),
   /** Folder paths outside `cwd`. Adapters grant them as writable roots where the provider can. */

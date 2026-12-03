@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@zerocode/provider-core/server/driver";
+import { buildWorkspaceInstructions } from "@zerocode/provider-core/server/runtimeInstructions";
 import { acpPermissionDisposition } from "@zerocode/provider-acp/server/clientPolicy";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -257,6 +258,57 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     }),
   );
 });
+
+it.effect(
+  "requests folder config indexes and preserves them through runtime policy into workspace instructions",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const managedId = ProjectId.make("project:managed-configs");
+      const receivedInputs: Array<
+        Parameters<WorkspaceFolders.WorkspaceFolders["Service"]["forThread"]>[0]
+      > = [];
+      const expectedConfig = {
+        instructions: ["AGENTS.md", ".cursor/rules/"],
+        skills: [".agents/skills/deploy/SKILL.md"],
+        agents: [".claude/agents/reviewer.md"],
+      };
+      const configWorkspaceLayer = Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+        forThread: (input) => {
+          receivedInputs.push(input);
+          return Effect.succeed({
+            folders: [
+              {
+                name: "managed",
+                path: "/managed-root",
+                isGitRepository: true,
+                projectId: managedId,
+                ...(input.includeConfigIndex === true ? { config: expectedConfig } : {}),
+              },
+            ],
+            extraRoots: ["/managed-root"],
+          });
+        },
+      });
+
+      const resolved = yield* Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        return yield* policy.resolve({
+          thread: makeThread({ now, worktreePath: null, managedProjectIds: [managedId] }),
+          modelSelection,
+        });
+      }).pipe(Effect.provide(layerWithPolicy(undefined, configWorkspaceLayer)));
+
+      assert.equal(receivedInputs.length, 1);
+      assert.isTrue(receivedInputs[0]!.includeConfigIndex);
+      assert.deepEqual(resolved.workspace?.folders[0]?.config, expectedConfig);
+
+      const instructions = buildWorkspaceInstructions(resolved);
+      assert.include(instructions, "instructions: AGENTS.md, .cursor/rules/");
+      assert.include(instructions, "skills: .agents/skills/deploy/SKILL.md");
+      assert.include(instructions, "agents: .claude/agents/reviewer.md");
+    }),
+);
 
 it.layer(layerTaskFolderPolicy)("RuntimePolicyV2 in a task folder", (it) => {
   it.effect("reaches the task folder's worktrees, never the checkouts they were made from", () =>

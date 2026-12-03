@@ -29,6 +29,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { classifyFoldersEffect, scanWorkspaceFoldersEffect } from "../vcs/nativeGitWorkspace.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
+import { discoverFolderConfig, type ThreadFolderConfig } from "./WorkspaceFolderConfigs.ts";
 
 /** A tracked folder a thread works in, besides its own cwd. */
 export interface ThreadFolder {
@@ -39,6 +40,8 @@ export interface ThreadFolder {
   readonly projectId?: ProjectId;
   /** The folder `path` is a checkout of. Absent when `path` is that folder. */
   readonly repositoryPath?: string;
+  /** Discovered agent instruction files, skills, and subagent definitions in this folder. */
+  readonly config?: ThreadFolderConfig;
 }
 
 export interface ThreadWorkspace {
@@ -62,6 +65,7 @@ export class WorkspaceFolders extends Context.Service<
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
       readonly managedProjectIds?: ReadonlyArray<ProjectId> | undefined;
+      readonly includeConfigIndex?: boolean | undefined;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
@@ -694,9 +698,31 @@ const make = Effect.gen(function* () {
     return { folders, extraRoots };
   });
 
-  const forThread: WorkspaceFolders["Service"]["forThread"] = Effect.fn(
-    "WorkspaceFolders.forThread",
-  )(function* (input) {
+  // Untraced: per-folder config enrichment inside WorkspaceFolders.forThread's span.
+  const attachConfigIndex = Effect.fnUntraced(function* (
+    workspace: ThreadWorkspace,
+  ): Effect.fn.Return<ThreadWorkspace> {
+    if (workspace.folders.length === 0) return workspace;
+    const folders = yield* Effect.forEach(
+      workspace.folders,
+      Effect.fnUntraced(function* (folder) {
+        const config = yield* discoverFolderConfig(folder.path).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+        return config === undefined ? folder : { ...folder, config };
+      }),
+      { concurrency: DETECTION_CONCURRENCY },
+    );
+    return { ...workspace, folders };
+  });
+
+  // Untraced: folder resolution helper inside WorkspaceFolders.forThread's span.
+  const resolveThreadWorkspace = Effect.fnUntraced(function* (input: {
+    readonly projectId: ProjectId;
+    readonly worktreePath: string | null;
+    readonly managedProjectIds?: ReadonlyArray<ProjectId> | undefined;
+  }): Effect.fn.Return<ThreadWorkspace, WorkspaceFoldersError> {
     const managedIds = normalizeManagedProjectIds(input.managedProjectIds, input.projectId);
     if (input.worktreePath !== null) {
       const taskFolder = yield* taskFolders
@@ -800,6 +826,16 @@ const make = Effect.gen(function* () {
       primaryRealPaths,
       managedProjectIds: managedIds,
     });
+  });
+
+  const forThread: WorkspaceFolders["Service"]["forThread"] = Effect.fn(
+    "WorkspaceFolders.forThread",
+  )(function* (input) {
+    const workspace = yield* resolveThreadWorkspace(input);
+    if (input.includeConfigIndex !== true || workspace.folders.length === 0) {
+      return workspace;
+    }
+    return yield* attachConfigIndex(workspace);
   });
 
   const submodules: WorkspaceFolders["Service"]["submodules"] = Effect.fn(
