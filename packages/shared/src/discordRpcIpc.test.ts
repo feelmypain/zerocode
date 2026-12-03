@@ -178,6 +178,7 @@ describe("discordRpcIpc", () => {
     const enabledSettings = {
       ...DEFAULT_DISCORD_RPC_SETTINGS,
       enabled: true,
+      showProjectName: true,
       clientId: "123456789012345678",
     };
     controller.sync(enabledSettings, SAMPLE_CONTEXT);
@@ -327,13 +328,69 @@ describe("discordRpcIpc", () => {
     expect(attemptedPaths).toEqual([liveSocketPath]);
   });
 
-  it("reports missing_client_id when enabled without an Application ID", () => {
+  it("uses the built-in ZeroCode Application ID in the handshake when clientId is blank", async () => {
+    const socketPath = makeTempSocketPath();
+    let handshakePayload: unknown = null;
+    let serverSocket: NodeNet.Socket | null = null;
+    let resolveHandshake!: () => void;
+    const handshakeReceived = new Promise<void>((resolve) => {
+      resolveHandshake = resolve;
+    });
+
+    const server = NodeNet.createServer((socket) => {
+      serverSocket = socket;
+      const parser = new DiscordIpcFrameParser();
+      socket.on("data", (chunk: Buffer) => {
+        for (const frame of parser.push(chunk)) {
+          if (frame.op === DISCORD_IPC_OP_HANDSHAKE) {
+            handshakePayload = frame.payload;
+            socket.write(
+              encodeDiscordIpcFrame(DISCORD_IPC_OP_FRAME, {
+                cmd: "DISPATCH",
+                evt: "READY",
+                data: { user: { id: "1", username: "zc", global_name: "ZeroCode User" } },
+              }),
+            );
+            resolveHandshake();
+          }
+        }
+      });
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, () => resolve());
+    });
+    cleanupFns.push(async () => {
+      serverSocket?.destroy();
+      await new Promise<void>((done) => server.close(() => done()));
+      if (!IS_WINDOWS_HOST && NodeFS.existsSync(socketPath)) {
+        NodeFS.unlinkSync(socketPath);
+      }
+    });
+
+    const controller = new DiscordRpcController({
+      transport: "desktop",
+      socketCandidates: [{ slot: 0, path: socketPath }],
+      debounceMs: 0,
+    });
+    cleanupFns.push(() => controller.dispose());
+
+    controller.sync(
+      { ...DEFAULT_DISCORD_RPC_SETTINGS, enabled: true, clientId: "" },
+      SAMPLE_CONTEXT,
+    );
+    await handshakeReceived;
+    expect(handshakePayload).toEqual({ v: 1, client_id: "1578109025998868490" });
+  });
+
+  it("reports missing_client_id when enabled with an invalid custom Application ID", () => {
     const controller = new DiscordRpcController({
       transport: "server",
       socketCandidates: [],
     });
     const status = controller.sync(
-      { ...DEFAULT_DISCORD_RPC_SETTINGS, enabled: true, clientId: "" },
+      { ...DEFAULT_DISCORD_RPC_SETTINGS, enabled: true, clientId: "invalid" },
       SAMPLE_CONTEXT,
     );
     expect(status.connectionState).toBe("missing_client_id");

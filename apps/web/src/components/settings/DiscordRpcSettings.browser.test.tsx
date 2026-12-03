@@ -48,26 +48,40 @@ function renderDiscordRpcSettings() {
 }
 
 describe("DiscordRpcSettings", () => {
-  it("toggles Discord Rich Presence on and off and persists to ClientSettings", async () => {
+  it("starts enabled in Stealth mode, toggles on/off, and validates custom Application ID overrides", async () => {
     using _cleanup = setup();
     await using screen = await renderDiscordRpcSettings();
 
     const enableSwitch = screen.getByRole("switch", { name: "Enable Discord Rich Presence" });
+    await expect.element(enableSwitch).toHaveAttribute("aria-checked", "true");
+    await expect
+      .element(screen.getByText(/Using ZeroCode's built-in Discord app\. No setup required\./))
+      .toBeVisible();
+    await expect.element(screen.getByText("Discord not detected")).toBeVisible();
+
+    const clientIdInput = screen.getByRole("textbox", { name: "Discord Application ID" });
+    await userEvent.fill(clientIdInput, "abc");
+    await expect.element(clientIdInput).toHaveAttribute("aria-invalid", "true");
+    await expect.element(screen.getByText("Invalid Application ID")).toBeVisible();
+
+    await userEvent.fill(clientIdInput, "123456789012345678");
+    await expect.element(clientIdInput).not.toHaveAttribute("aria-invalid", "true");
+    await expect.element(screen.getByText(/Using custom Discord Application ID\./)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Use built-in app" }));
+    await expect.element(clientIdInput).toHaveValue("");
+
+    await userEvent.click(enableSwitch);
+
     await expect.element(enableSwitch).toHaveAttribute("aria-checked", "false");
     await expect.element(screen.getByText("Disabled")).toBeVisible();
+    expect(getClientSettings().discordRpc.enabled).toBe(false);
+    await vi.waitFor(() => expect(readBrowserClientSettings()?.discordRpc.enabled).toBe(false));
 
     await userEvent.click(enableSwitch);
 
     await expect.element(enableSwitch).toHaveAttribute("aria-checked", "true");
-    await expect.element(screen.getByText("Application ID required")).toBeVisible();
     expect(getClientSettings().discordRpc.enabled).toBe(true);
     await vi.waitFor(() => expect(readBrowserClientSettings()?.discordRpc.enabled).toBe(true));
-
-    await userEvent.click(enableSwitch);
-
-    await expect.element(enableSwitch).toHaveAttribute("aria-checked", "false");
-    expect(getClientSettings().discordRpc.enabled).toBe(false);
-    await vi.waitFor(() => expect(readBrowserClientSettings()?.discordRpc.enabled).toBe(false));
   });
 
   it("switches privacy presets and transitions to Custom when toggling a granular switch", async () => {
@@ -82,12 +96,19 @@ describe("DiscordRpcSettings", () => {
     const stealthRadio = screen.getByRole("radio", { name: /Stealth/ });
     const customRadio = screen.getByRole("radio", { name: /Custom/ });
 
-    // Default Balanced shows project + Super Project, hides branch & thread title.
+    // Default Stealth hides project, provider, model, and status.
+    await expect.element(stealthRadio).toHaveAttribute("aria-checked", "true");
+    await expect.element(screen.getByText("Coding with AI agents")).toBeVisible();
+    await expect.element(screen.getByText("Using ZeroCode")).toBeVisible();
+
+    // Balanced shows project + Super Project, hides branch & thread title.
+    await userEvent.click(balancedRadio);
     await expect.element(balancedRadio).toHaveAttribute("aria-checked", "true");
     await expect.element(screen.getByText(/ZeroCode · Super Project \(3 repos\)/)).toBeVisible();
     await expect
       .element(screen.getByText(/Implement Discord Rich Presence/))
       .not.toBeInTheDocument();
+    expect(getClientSettings().discordRpc.privacyPreset).toBe("balanced");
 
     // Full reveals thread title and Git branch in the preview immediately.
     await userEvent.click(fullRadio);
@@ -96,7 +117,7 @@ describe("DiscordRpcSettings", () => {
     await expect.element(screen.getByText(/on feat\/discord-rpc/)).toBeVisible();
     expect(getClientSettings().discordRpc.privacyPreset).toBe("full");
 
-    // Stealth hides project, provider, model, and status.
+    // Switching back to Stealth hides everything again.
     await userEvent.click(stealthRadio);
     await expect.element(stealthRadio).toHaveAttribute("aria-checked", "true");
     await expect.element(screen.getByText("Coding with AI agents")).toBeVisible();
@@ -117,6 +138,7 @@ describe("DiscordRpcSettings", () => {
     using _cleanup = setup();
     await using screen = await renderDiscordRpcSettings();
 
+    await userEvent.click(screen.getByRole("radio", { name: /Balanced/ }));
     await userEvent.click(screen.getByRole("tab", { name: "Private project" }));
     // Before adding a rule, the sample private project name is exposed.
     await expect.element(screen.getByText(/client-acme/)).toBeVisible();
@@ -136,6 +158,7 @@ describe("DiscordRpcSettings", () => {
     using _cleanup = setup();
     await using screen = await renderDiscordRpcSettings();
 
+    await userEvent.click(screen.getByRole("radio", { name: /Balanced/ }));
     await userEvent.click(screen.getByRole("tab", { name: "Working" }));
 
     // Switch Details line to Custom template.

@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
+  isValidDiscordRpcClientId,
   resolveEffectiveDiscordRpcClientId,
   type DiscordRpcPresenceContext,
   type DiscordRpcSettings,
@@ -302,7 +303,9 @@ export function DiscordRpcPreviewCard({ settings }: { readonly settings: Discord
     if (status.connectionState === "missing_client_id" || effectiveClientId.length === 0) {
       return {
         variant: "warning" as const,
-        label: gt("Application ID required"),
+        label: !isValidDiscordRpcClientId(settings.clientId)
+          ? gt("Invalid Application ID")
+          : gt("Application ID required"),
       };
     }
     if (status.connectionState === "error") {

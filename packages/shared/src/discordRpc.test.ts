@@ -1,6 +1,8 @@
 import {
   DEFAULT_DISCORD_RPC_SETTINGS,
   DEFAULT_DISCORD_RPC_STATUS,
+  isValidDiscordRpcClientId,
+  resolveEffectiveDiscordRpcClientId,
   type DiscordRpcPresenceContext,
 } from "@zerocode/contracts/discord-rpc";
 import { describe, expect, it } from "vite-plus/test";
@@ -38,17 +40,39 @@ const SAMPLE_CONTEXT: DiscordRpcPresenceContext = {
 
 describe("discordRpc privacy and activity formatting", () => {
   it("returns invisible null activity when disabled", () => {
-    const result = buildDiscordRpcActivity(DEFAULT_DISCORD_RPC_SETTINGS, SAMPLE_CONTEXT);
+    const result = buildDiscordRpcActivity(
+      { ...DEFAULT_DISCORD_RPC_SETTINGS, enabled: false },
+      SAMPLE_CONTEXT,
+    );
     expect(result.visible).toBe(false);
     expect(result.activity).toBeNull();
     expect(result.visibleFields).toEqual([]);
     expect(result.redactedFields).toEqual([]);
   });
 
-  it("applies balanced privacy preset by default and computes both visible and redacted audit fields", () => {
-    const settings = { ...DEFAULT_DISCORD_RPC_SETTINGS, enabled: true };
-    const result = buildDiscordRpcActivity(settings, SAMPLE_CONTEXT);
+  it("enables stealth privacy preset by default and computes balanced preset audit fields", () => {
+    expect(DEFAULT_DISCORD_RPC_SETTINGS.enabled).toBe(true);
+    expect(DEFAULT_DISCORD_RPC_SETTINGS.privacyPreset).toBe("stealth");
+    expect(inferDiscordRpcPrivacyPreset(DEFAULT_DISCORD_RPC_SETTINGS)).toBe("stealth");
 
+    const stealthResult = buildDiscordRpcActivity(DEFAULT_DISCORD_RPC_SETTINGS, SAMPLE_CONTEXT);
+    expect(stealthResult.visible).toBe(true);
+    expect(stealthResult.activity?.type).toBe(0);
+    expect(stealthResult.activity?.details).toBe("Coding with AI agents");
+    expect(stealthResult.activity?.state).toBe("Using ZeroCode");
+    expect(stealthResult.activity?.startTimestampSec).toBe(1_700_000_000);
+    expect(stealthResult.visibleFields).toEqual(["timestamp"]);
+    expect(stealthResult.redactedFields).toEqual([
+      "project",
+      "thread",
+      "branch",
+      "provider",
+      "model",
+      "status",
+    ]);
+
+    const balanced = applyDiscordRpcPrivacyPreset(DEFAULT_DISCORD_RPC_SETTINGS, "balanced");
+    const result = buildDiscordRpcActivity(balanced, SAMPLE_CONTEXT);
     expect(result.visible).toBe(true);
     expect(result.activity?.type).toBe(0);
     expect(result.activity?.details).toBe("Working on acme-billing");
@@ -153,7 +177,7 @@ describe("discordRpc privacy and activity formatting", () => {
 
     const shownResult = buildDiscordRpcActivity(
       {
-        ...DEFAULT_DISCORD_RPC_SETTINGS,
+        ...applyDiscordRpcPrivacyPreset(DEFAULT_DISCORD_RPC_SETTINGS, "balanced"),
         enabled: true,
         hideWhenIdle: false,
         idleText: "Stepped away",
@@ -175,7 +199,7 @@ describe("discordRpc privacy and activity formatting", () => {
     ).toBe("ZeroCode");
 
     const settings = {
-      ...DEFAULT_DISCORD_RPC_SETTINGS,
+      ...applyDiscordRpcPrivacyPreset(DEFAULT_DISCORD_RPC_SETTINGS, "balanced"),
       enabled: true,
       showGitBranch: false,
       showModelName: false,
@@ -192,7 +216,7 @@ describe("discordRpc privacy and activity formatting", () => {
   it("respects timestamp modes, Super Project repo counts, activity types, and HTTPS-only buttons", () => {
     const result = buildDiscordRpcActivity(
       {
-        ...DEFAULT_DISCORD_RPC_SETTINGS,
+        ...applyDiscordRpcPrivacyPreset(DEFAULT_DISCORD_RPC_SETTINGS, "balanced"),
         enabled: true,
         activityType: "watching",
         timestampMode: "turn",
@@ -235,7 +259,10 @@ describe("discordRpc privacy and activity formatting", () => {
   });
 
   it("supports composable activity enrichers and structural equality comparisons", () => {
-    const settings = { ...DEFAULT_DISCORD_RPC_SETTINGS, enabled: true };
+    const settings = {
+      ...applyDiscordRpcPrivacyPreset(DEFAULT_DISCORD_RPC_SETTINGS, "balanced"),
+      enabled: true,
+    };
     const enriched = buildDiscordRpcActivity(settings, SAMPLE_CONTEXT, {
       enrichers: [
         (activity, meta) => ({
@@ -263,5 +290,16 @@ describe("discordRpc privacy and activity formatting", () => {
     expect(
       areDiscordRpcStatusesEqual(statusA, { ...statusA, activeActivity: enriched.activity }),
     ).toBe(false);
+  });
+
+  it("uses the built-in ZeroCode Discord Application ID by default and supports custom overrides", () => {
+    expect(DEFAULT_DISCORD_RPC_SETTINGS.clientId).toBe("");
+    expect(resolveEffectiveDiscordRpcClientId("")).toBe("1578109025998868490");
+    expect(resolveEffectiveDiscordRpcClientId("   ")).toBe("1578109025998868490");
+    expect(resolveEffectiveDiscordRpcClientId("987654321098765432")).toBe("987654321098765432");
+    expect(resolveEffectiveDiscordRpcClientId("invalid-id")).toBe("");
+    expect(isValidDiscordRpcClientId("")).toBe(true);
+    expect(isValidDiscordRpcClientId("987654321098765432")).toBe(true);
+    expect(isValidDiscordRpcClientId("invalid-id")).toBe(false);
   });
 });

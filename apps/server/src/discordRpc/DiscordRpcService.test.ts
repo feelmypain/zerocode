@@ -83,7 +83,7 @@ describe("DiscordRpcService", () => {
         expect(reconnectedWhileDisabled.connectionState).toBe("disabled");
 
         const missingClientId = yield* service.sync({
-          settings: { ...DEFAULT_DISCORD_RPC_SETTINGS, enabled: true, clientId: "" },
+          settings: { ...DEFAULT_DISCORD_RPC_SETTINGS, enabled: true, clientId: "invalid" },
           context: SAMPLE_CONTEXT,
         });
         expect(missingClientId.connectionState).toBe("missing_client_id");

@@ -67,7 +67,7 @@ describe("DesktopDiscordRpc", () => {
         settings: {
           ...DEFAULT_DISCORD_RPC_SETTINGS,
           enabled: true,
-          clientId: "",
+          clientId: "invalid",
         },
         context: SAMPLE_CONTEXT,
       });
@@ -103,7 +103,7 @@ describe("DesktopDiscordRpc", () => {
         settings: {
           ...DEFAULT_DISCORD_RPC_SETTINGS,
           enabled: true,
-          clientId: "",
+          clientId: "invalid",
         },
         context: SAMPLE_CONTEXT,
       });
@@ -167,7 +167,7 @@ describe("DesktopDiscordRpc", () => {
         settings: {
           ...DEFAULT_DISCORD_RPC_SETTINGS,
           enabled: true,
-          clientId: "",
+          clientId: "invalid",
         },
         context: SAMPLE_CONTEXT,
       });

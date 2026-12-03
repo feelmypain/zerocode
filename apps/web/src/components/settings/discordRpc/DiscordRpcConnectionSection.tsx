@@ -38,6 +38,8 @@ export function DiscordRpcConnectionSection({
 
   const isDirty = !Equal.equals(settings, DEFAULT_DISCORD_RPC_SETTINGS);
   const effectiveClientId = resolveEffectiveDiscordRpcClientId(settings.clientId);
+  const hasBuiltInClientId = resolveEffectiveDiscordRpcClientId("").length > 0;
+  const hasCustomClientId = settings.clientId.trim().length > 0;
   const clientIdInvalid = !isValidDiscordRpcClientId(settings.clientId);
 
   return (
@@ -72,14 +74,38 @@ export function DiscordRpcConnectionSection({
       <SettingsRow
         {...setting("discord-rpc-client-id")}
         description={gt(
-          "Snowflake Application ID from your Discord Developer Portal app used for Rich Presence.",
+          "Leave blank to use ZeroCode's built-in Discord app, or enter a custom Application ID to override it.",
         )}
         status={
           clientIdInvalid ? (
             <span className="text-destructive-foreground">
-              <T>Enter a valid 17–20 digit Discord Application ID.</T>
+              <T>
+                Enter a valid 17–20 digit Discord Application ID, or leave blank to use ZeroCode's
+                built-in app.
+              </T>
             </span>
-          ) : effectiveClientId.length === 0 ? (
+          ) : hasCustomClientId ? (
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <T>Using custom Discord Application ID.</T>
+              {hasBuiltInClientId ? (
+                <InlineButton onClick={() => onPatch({ clientId: "" })}>
+                  <T>Use built-in app</T>
+                </InlineButton>
+              ) : null}
+            </span>
+          ) : effectiveClientId.length > 0 ? (
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <T>Using ZeroCode's built-in Discord app. No setup required.</T>
+              <InlineButton
+                onClick={() =>
+                  void ensureLocalApi().shell.openExternal(DISCORD_DEVELOPER_PORTAL_URL)
+                }
+              >
+                <T>Open Developer Portal</T>
+                <ExternalLinkIcon className="size-3" />
+              </InlineButton>
+            </span>
+          ) : (
             <span className="inline-flex flex-wrap items-center gap-1.5">
               <T>Create an app in the Discord Developer Portal and paste its Application ID.</T>
               <InlineButton
@@ -91,7 +117,7 @@ export function DiscordRpcConnectionSection({
                 <ExternalLinkIcon className="size-3" />
               </InlineButton>
             </span>
-          ) : undefined
+          )
         }
         control={
           <div className="w-full sm:w-56">
@@ -101,7 +127,7 @@ export function DiscordRpcConnectionSection({
               maxLength={32}
               aria-label={gt("Discord Application ID")}
               aria-invalid={clientIdInvalid || undefined}
-              placeholder="1234567890123456789"
+              placeholder={hasBuiltInClientId ? gt("Built-in ZeroCode app") : "1234567890123456789"}
               value={settings.clientId}
               onChange={(event) => onPatch({ clientId: event.target.value.slice(0, 32) })}
             />

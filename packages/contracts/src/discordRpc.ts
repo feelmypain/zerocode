@@ -1,11 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-/**
- * Optional built-in Discord Application ID. Leave empty until an official ZeroCode
- * Discord application is registered; users can always configure or override one in Settings.
- */
-const DEFAULT_DISCORD_RPC_CLIENT_ID = "";
+/** Built-in ZeroCode Discord Application ID used when the user does not set a custom override. */
+const DEFAULT_DISCORD_RPC_CLIENT_ID = "1578109025998868490";
 
 export const DISCORD_RPC_ACTIVITY_TYPES = [
   "playing",
@@ -63,23 +60,23 @@ export const DiscordRpcIdleTimeoutMinutes = Schema.Int.check(
 export type DiscordRpcIdleTimeoutMinutes = typeof DiscordRpcIdleTimeoutMinutes.Type;
 
 export const DiscordRpcSettings = Schema.Struct({
-  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   clientId: Schema.String.check(Schema.isMaxLength(32)).pipe(
-    Schema.withDecodingDefault(Effect.succeed(DEFAULT_DISCORD_RPC_CLIENT_ID)),
+    Schema.withDecodingDefault(Effect.succeed("")),
   ),
   activityType: DiscordRpcActivityType.pipe(
     Schema.withDecodingDefault(Effect.succeed("playing" as const)),
   ),
   privacyPreset: DiscordRpcPrivacyPreset.pipe(
-    Schema.withDecodingDefault(Effect.succeed("balanced" as const)),
+    Schema.withDecodingDefault(Effect.succeed("stealth" as const)),
   ),
-  showProjectName: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  showProjectName: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showThreadTitle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showGitBranch: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  showProviderName: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  showModelName: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  showAgentStatus: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  showSuperProjectCount: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  showProviderName: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  showModelName: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  showAgentStatus: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  showSuperProjectCount: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   hideInPrivateProjects: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   hiddenProjectNames: Schema.Array(Schema.String.check(Schema.isMaxLength(128)))
     .check(Schema.isMaxLength(MAX_DISCORD_RPC_HIDDEN_PROJECTS))
@@ -87,7 +84,7 @@ export const DiscordRpcSettings = Schema.Struct({
   hiddenProjectPlaceholder: Schema.String.check(Schema.isMaxLength(64)).pipe(
     Schema.withDecodingDefault(Effect.succeed("Private project")),
   ),
-  hideWhenIdle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  hideWhenIdle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   hideInEphemeralThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   detailsMode: DiscordRpcTextMode.pipe(Schema.withDecodingDefault(Effect.succeed("auto" as const))),
   customDetailsTemplate: Schema.String.check(Schema.isMaxLength(MAX_DISCORD_RPC_TEXT_LENGTH)).pipe(
@@ -226,8 +223,10 @@ export function isValidDiscordRpcClientId(clientId: string): boolean {
 
 export function resolveEffectiveDiscordRpcClientId(clientId: string): string {
   const trimmed = clientId.trim();
-  if (DISCORD_RPC_CLIENT_ID_PATTERN.test(trimmed)) return trimmed;
-  return DISCORD_RPC_CLIENT_ID_PATTERN.test(DEFAULT_DISCORD_RPC_CLIENT_ID)
-    ? DEFAULT_DISCORD_RPC_CLIENT_ID
-    : "";
+  if (trimmed.length === 0) {
+    return DISCORD_RPC_CLIENT_ID_PATTERN.test(DEFAULT_DISCORD_RPC_CLIENT_ID)
+      ? DEFAULT_DISCORD_RPC_CLIENT_ID
+      : "";
+  }
+  return DISCORD_RPC_CLIENT_ID_PATTERN.test(trimmed) ? trimmed : "";
 }
