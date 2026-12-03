@@ -820,7 +820,7 @@ describe("sidebar thread menu", () => {
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
     await toggle.click();
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.container.querySelector('[data-testid="sidebar-managed-projects"]')).toBeNull();
+    await expect.element(screen.getByTestId("sidebar-managed-projects")).not.toBeInTheDocument();
     expect(useUiStateStore.getState().collapsedSuperProjectThreadKeys).toContain(
       `${environmentId}:${thread.id}`,
     );

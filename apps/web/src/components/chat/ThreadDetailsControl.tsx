@@ -16,7 +16,7 @@ import {
   THREAD_DETAILS_PANEL_SELECT_LABEL_CLASS,
   THREAD_DETAILS_PANEL_SELECT_ICON_CLASS,
 } from "./threadDetailsPanelStyles";
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 
 const parts = {
   row: THREAD_DETAILS_PANEL_ROW_CLASS,
@@ -118,7 +118,6 @@ export function ThreadDetailsMoreButton({
   remaining: number;
   onToggle: () => void;
 }) {
-  const Icon = expanded ? ChevronUpIcon : ChevronDownIcon;
   return (
     <ThreadDetailsControl
       variant="ghost"
@@ -128,7 +127,13 @@ export function ThreadDetailsMoreButton({
       tone="muted"
       className="w-full active:scale-100"
     >
-      <Icon aria-hidden className="size-4 shrink-0" />
+      <ChevronDownIcon
+        aria-hidden
+        className={cn(
+          "size-4 shrink-0 transition-transform duration-240 ease-drawer motion-reduce:transition-none",
+          expanded && "rotate-180",
+        )}
+      />
       {expanded ? (
         <T>Show less</T>
       ) : (

@@ -75,6 +75,26 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
+vi.mock("react-native-reanimated", () => {
+  const chainable = {
+    duration: () => chainable,
+    easing: () => chainable,
+    reduceMotion: () => chainable,
+  };
+  return {
+    default: {
+      View: mockState.Slot,
+    },
+    Easing: { bezier: () => () => 0 },
+    FadeIn: chainable,
+    FadeOut: chainable,
+    LinearTransition: chainable,
+    ReduceMotion: { System: "system" },
+    useAnimatedStyle: () => ({}),
+    useSharedValue: (initial: number) => ({ value: initial, set: () => {} }),
+    withTiming: (value: number) => value,
+  };
+});
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ goBack: mockState.goBack }),
 }));

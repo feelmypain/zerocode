@@ -58,6 +58,32 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
+vi.mock("react-native-reanimated", () => {
+  const chainable = {
+    duration: () => chainable,
+    easing: () => chainable,
+    reduceMotion: () => chainable,
+  };
+  return {
+    default: {
+      View: ({
+        children,
+        accessibilityLabel,
+      }: {
+        readonly children?: ReactNode;
+        readonly accessibilityLabel?: string;
+      }) => <div aria-label={accessibilityLabel}>{children}</div>,
+    },
+    Easing: { bezier: () => () => 0 },
+    FadeIn: chainable,
+    FadeOut: chainable,
+    LinearTransition: chainable,
+    ReduceMotion: { System: "system" },
+    useAnimatedStyle: () => ({}),
+    useSharedValue: (initial: number) => ({ value: initial, set: () => {} }),
+    withTiming: (value: number) => value,
+  };
+});
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => new Set(),
 }));

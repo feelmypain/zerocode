@@ -163,6 +163,7 @@ import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -947,6 +948,9 @@ function SidebarAddManagedProjectPopover(props: {
   );
 }
 
+const SUPER_PROJECT_DISCLOSURE_CONTENT_CLASS =
+  "transition-transform duration-240 ease-drawer motion-reduce:transition-none [[data-starting-style]>&]:-translate-y-1.5 [[data-ending-style]>&]:-translate-y-1 [[data-open][data-ending-style]>&]:translate-y-0";
+
 const SUPER_PROJECT_MEMBER_DOT_CLASS: Record<SuperProjectMemberStatusDot, string> = {
   attention: "bg-warning",
   failed: "bg-error",
@@ -1094,7 +1098,7 @@ function SidebarManagedProjectsList(props: {
       data-testid="sidebar-managed-projects"
       onPointerDown={(event) => event.stopPropagation()}
       className={cn(
-        "mt-0.5 mb-1 ml-4 flex flex-col gap-0.5 rounded-md border border-transparent border-l-sidebar-border/60 py-0.5 pl-2 pr-0.5 transition-colors group-data-[super-project-detaching=true]/super-drop:border-dashed group-data-[super-project-detaching=true]/super-drop:border-l-destructive/60 group-data-[super-project-drop-over=add]/super-drop:border-dashed group-data-[super-project-drop-over=add]/super-drop:border-primary group-data-[super-project-drop-over=add]/super-drop:bg-primary/8 group-data-[super-project-drop-over=move]/super-drop:border-dashed group-data-[super-project-drop-over=move]/super-drop:border-primary group-data-[super-project-drop-over=move]/super-drop:bg-primary/8",
+        "ml-4 flex flex-col gap-0.5 rounded-md border border-transparent border-l-sidebar-border/60 py-0.5 pl-2 pr-0.5 transition-colors group-data-[super-project-detaching=true]/super-drop:border-dashed group-data-[super-project-detaching=true]/super-drop:border-l-destructive/60 group-data-[super-project-drop-over=add]/super-drop:border-dashed group-data-[super-project-drop-over=add]/super-drop:border-primary group-data-[super-project-drop-over=add]/super-drop:bg-primary/8 group-data-[super-project-drop-over=move]/super-drop:border-dashed group-data-[super-project-drop-over=move]/super-drop:border-primary group-data-[super-project-drop-over=move]/super-drop:bg-primary/8",
         props.inFolder && "ml-8",
       )}
     >
@@ -1210,7 +1214,7 @@ function SidebarManagedProjectsList(props: {
                 <ChevronRightIcon
                   aria-hidden
                   className={cn(
-                    "size-3 shrink-0 text-sidebar-muted-foreground/75 transition-transform",
+                    "size-3 shrink-0 text-sidebar-muted-foreground/75 transition-transform duration-240 ease-drawer motion-reduce:transition-none",
                     expanded && "rotate-90",
                   )}
                 />
@@ -1312,114 +1316,118 @@ function SidebarManagedProjectsList(props: {
                 </span>
               ) : null}
             </div>
-            {expanded ? (
-              <div
-                data-testid="sidebar-managed-project-threads"
-                data-managed-project-id={projectId}
-                className="ml-3.5 mt-0.5 mb-0.5 flex flex-col gap-0.5 border-l border-sidebar-border/50 pl-2"
-              >
-                {childThreads.length === 0 ? (
-                  <div className="flex h-6 items-center justify-between gap-2 px-1.5 text-2xs text-sidebar-muted-foreground/75">
-                    <span className="truncate">
-                      <T>No chats yet</T>
-                    </span>
-                    {canStartChildThread && project ? (
-                      <button
-                        type="button"
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          props.onNewThreadInProject?.(
-                            scopeProjectRef(project.environmentId, project.id),
-                          );
-                        }}
-                        className="shrink-0 cursor-pointer font-medium text-primary hover:underline"
-                      >
-                        <T>New thread</T>
-                      </button>
-                    ) : null}
-                  </div>
-                ) : (
-                  childThreadsWithVisited.map((childThread) => {
-                    const childRef = scopeThreadRef(childThread.environmentId, childThread.id);
-                    const childKey = scopedThreadKey(childRef);
-                    const isChildActive = props.activeRouteThreadKey === childKey;
-                    const isChildSettled = childThread.settledOverride === "settled";
-                    const childStatus = resolveSuperProjectChildThreadStatus(
-                      childThread,
-                      snoozeNow,
-                    );
-                    return (
-                      <button
-                        key={childKey}
-                        type="button"
-                        data-testid="sidebar-managed-project-thread-row"
-                        data-thread-key={childKey}
-                        aria-current={isChildActive ? "page" : undefined}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          props.onThreadActivate(childRef);
-                        }}
-                        onContextMenu={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          props.onThreadContextMenu(
-                            childRef,
-                            { x: event.clientX, y: event.clientY },
-                            contextMenuSourceOf(event),
-                          );
-                        }}
-                        className={cn(
-                          "flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-1.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                          isChildActive
-                            ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
-                            : isChildSettled
-                              ? "text-sidebar-muted-foreground/70 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                              : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                        )}
-                      >
-                        <span
-                          className="min-w-0 flex-1 truncate"
-                          dir={textDirection(childThread.title)}
-                        >
-                          {childThread.title}
+            <Collapsible open={expanded}>
+              <CollapsiblePanel>
+                <div className={cn("py-0.5", SUPER_PROJECT_DISCLOSURE_CONTENT_CLASS)}>
+                  <div
+                    data-testid="sidebar-managed-project-threads"
+                    data-managed-project-id={projectId}
+                    className="ml-3.5 flex flex-col gap-0.5 border-l border-sidebar-border/50 pl-2"
+                  >
+                    {childThreads.length === 0 ? (
+                      <div className="flex h-6 items-center justify-between gap-2 px-1.5 text-2xs text-sidebar-muted-foreground/75">
+                        <span className="truncate">
+                          <T>No chats yet</T>
                         </span>
-                        {childStatus ? (
-                          <span
-                            data-testid="sidebar-managed-project-thread-status"
-                            data-status={childStatus}
+                        {canStartChildThread && project ? (
+                          <button
+                            type="button"
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              props.onNewThreadInProject?.(
+                                scopeProjectRef(project.environmentId, project.id),
+                              );
+                            }}
+                            className="shrink-0 cursor-pointer font-medium text-primary hover:underline"
+                          >
+                            <T>New thread</T>
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : (
+                      childThreadsWithVisited.map((childThread) => {
+                        const childRef = scopeThreadRef(childThread.environmentId, childThread.id);
+                        const childKey = scopedThreadKey(childRef);
+                        const isChildActive = props.activeRouteThreadKey === childKey;
+                        const isChildSettled = childThread.settledOverride === "settled";
+                        const childStatus = resolveSuperProjectChildThreadStatus(
+                          childThread,
+                          snoozeNow,
+                        );
+                        return (
+                          <button
+                            key={childKey}
+                            type="button"
+                            data-testid="sidebar-managed-project-thread-row"
+                            data-thread-key={childKey}
+                            aria-current={isChildActive ? "page" : undefined}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              props.onThreadActivate(childRef);
+                            }}
+                            onContextMenu={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              props.onThreadContextMenu(
+                                childRef,
+                                { x: event.clientX, y: event.clientY },
+                                contextMenuSourceOf(event),
+                              );
+                            }}
                             className={cn(
-                              "inline-flex shrink-0 items-center gap-1 text-2xs font-medium",
-                              SUPER_PROJECT_CHILD_STATUS_STYLE[childStatus].text,
+                              "flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-1.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                              isChildActive
+                                ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
+                                : isChildSettled
+                                  ? "text-sidebar-muted-foreground/70 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                                  : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                             )}
                           >
                             <span
-                              aria-hidden
-                              className={cn(
-                                "size-1.5 rounded-full",
-                                SUPER_PROJECT_CHILD_STATUS_STYLE[childStatus].dot,
-                              )}
-                            />
-                            {messages(SUPER_PROJECT_CHILD_STATUS_LABEL[childStatus])}
-                          </span>
-                        ) : (
-                          <span className="shrink-0 text-2xs tabular-nums text-secondary-label">
-                            <RelativeTimeLabel
-                              timestamp={
-                                isChildSettled
-                                  ? resolveSettledThreadTimestamp(childThread)
-                                  : resolveThreadActivityTimestamp(childThread)
-                              }
-                            />
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            ) : null}
+                              className="min-w-0 flex-1 truncate"
+                              dir={textDirection(childThread.title)}
+                            >
+                              {childThread.title}
+                            </span>
+                            {childStatus ? (
+                              <span
+                                data-testid="sidebar-managed-project-thread-status"
+                                data-status={childStatus}
+                                className={cn(
+                                  "inline-flex shrink-0 items-center gap-1 text-2xs font-medium",
+                                  SUPER_PROJECT_CHILD_STATUS_STYLE[childStatus].text,
+                                )}
+                              >
+                                <span
+                                  aria-hidden
+                                  className={cn(
+                                    "size-1.5 rounded-full",
+                                    SUPER_PROJECT_CHILD_STATUS_STYLE[childStatus].dot,
+                                  )}
+                                />
+                                {messages(SUPER_PROJECT_CHILD_STATUS_LABEL[childStatus])}
+                              </span>
+                            ) : (
+                              <span className="shrink-0 text-2xs tabular-nums text-secondary-label">
+                                <RelativeTimeLabel
+                                  timestamp={
+                                    isChildSettled
+                                      ? resolveSettledThreadTimestamp(childThread)
+                                      : resolveThreadActivityTimestamp(childThread)
+                                  }
+                                />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </CollapsiblePanel>
+            </Collapsible>
           </div>
         );
       })}
@@ -1591,7 +1599,7 @@ function SidebarSuperProjectToggle(props: {
       <ChevronRightIcon
         aria-hidden
         className={cn(
-          "size-3 shrink-0 text-muted-foreground/80 transition-transform",
+          "size-3 shrink-0 text-muted-foreground/80 transition-transform duration-240 ease-drawer motion-reduce:transition-none",
           !props.collapsed && "rotate-90",
         )}
       />
@@ -2628,27 +2636,33 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
-        {isSuperProject && !isSuperProjectsCollapsed ? (
-          <SidebarManagedProjectsList
-            threadRef={threadRef}
-            threadKey={threadKey}
-            primaryProjectId={thread.projectId}
-            managedProjectIds={thread.managedProjectIds}
-            isKeptSuperProject={props.isKeptSuperProject === true}
-            canMovePrimaryProject={props.canMovePrimaryProject === true}
-            canOperate={canOperateThread}
-            inFolder={inFolder}
-            activeRouteThreadKey={activeRouteThreadKey}
-            onThreadActivate={onThreadActivate}
-            onThreadContextMenu={onContextMenu}
-            onAttachManagedProject={onAttachManagedProject}
-            onDetachManagedProject={onDetachManagedProject}
-            onManageProjects={onManageProjects}
-            onNewThreadInProject={onNewThreadInProject}
-            onManagedProjectContextMenu={onManagedProjectContextMenu}
-            onSuperProjectMemberDragStart={onSuperProjectMemberDragStart}
-            onDeleteKeptSuperProject={onDeleteKeptSuperProject}
-          />
+        {isSuperProject ? (
+          <Collapsible open={!isSuperProjectsCollapsed}>
+            <CollapsiblePanel>
+              <div className={cn("pt-0.5 pb-1", SUPER_PROJECT_DISCLOSURE_CONTENT_CLASS)}>
+                <SidebarManagedProjectsList
+                  threadRef={threadRef}
+                  threadKey={threadKey}
+                  primaryProjectId={thread.projectId}
+                  managedProjectIds={thread.managedProjectIds}
+                  isKeptSuperProject={props.isKeptSuperProject === true}
+                  canMovePrimaryProject={props.canMovePrimaryProject === true}
+                  canOperate={canOperateThread}
+                  inFolder={inFolder}
+                  activeRouteThreadKey={activeRouteThreadKey}
+                  onThreadActivate={onThreadActivate}
+                  onThreadContextMenu={onContextMenu}
+                  onAttachManagedProject={onAttachManagedProject}
+                  onDetachManagedProject={onDetachManagedProject}
+                  onManageProjects={onManageProjects}
+                  onNewThreadInProject={onNewThreadInProject}
+                  onManagedProjectContextMenu={onManagedProjectContextMenu}
+                  onSuperProjectMemberDragStart={onSuperProjectMemberDragStart}
+                  onDeleteKeptSuperProject={onDeleteKeptSuperProject}
+                />
+              </div>
+            </CollapsiblePanel>
+          </Collapsible>
         ) : null}
       </li>
     );
@@ -2934,27 +2948,33 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
-      {isSuperProject && !isSuperProjectsCollapsed ? (
-        <SidebarManagedProjectsList
-          threadRef={threadRef}
-          threadKey={threadKey}
-          primaryProjectId={thread.projectId}
-          managedProjectIds={thread.managedProjectIds}
-          isKeptSuperProject={props.isKeptSuperProject === true}
-          canMovePrimaryProject={props.canMovePrimaryProject === true}
-          canOperate={canOperateThread}
-          inFolder={false}
-          activeRouteThreadKey={activeRouteThreadKey}
-          onThreadActivate={onThreadActivate}
-          onThreadContextMenu={onContextMenu}
-          onAttachManagedProject={onAttachManagedProject}
-          onDetachManagedProject={onDetachManagedProject}
-          onManageProjects={onManageProjects}
-          onNewThreadInProject={onNewThreadInProject}
-          onManagedProjectContextMenu={onManagedProjectContextMenu}
-          onSuperProjectMemberDragStart={onSuperProjectMemberDragStart}
-          onDeleteKeptSuperProject={onDeleteKeptSuperProject}
-        />
+      {isSuperProject ? (
+        <Collapsible open={!isSuperProjectsCollapsed}>
+          <CollapsiblePanel>
+            <div className={cn("pt-0.5 pb-1", SUPER_PROJECT_DISCLOSURE_CONTENT_CLASS)}>
+              <SidebarManagedProjectsList
+                threadRef={threadRef}
+                threadKey={threadKey}
+                primaryProjectId={thread.projectId}
+                managedProjectIds={thread.managedProjectIds}
+                isKeptSuperProject={props.isKeptSuperProject === true}
+                canMovePrimaryProject={props.canMovePrimaryProject === true}
+                canOperate={canOperateThread}
+                inFolder={false}
+                activeRouteThreadKey={activeRouteThreadKey}
+                onThreadActivate={onThreadActivate}
+                onThreadContextMenu={onContextMenu}
+                onAttachManagedProject={onAttachManagedProject}
+                onDetachManagedProject={onDetachManagedProject}
+                onManageProjects={onManageProjects}
+                onNewThreadInProject={onNewThreadInProject}
+                onManagedProjectContextMenu={onManagedProjectContextMenu}
+                onSuperProjectMemberDragStart={onSuperProjectMemberDragStart}
+                onDeleteKeptSuperProject={onDeleteKeptSuperProject}
+              />
+            </div>
+          </CollapsiblePanel>
+        </Collapsible>
       ) : null}
     </li>
   );

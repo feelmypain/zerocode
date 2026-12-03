@@ -27,6 +27,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { useUiStateStore } from "~/uiStateStore";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { OpenInPicker } from "./OpenInPicker";
@@ -355,21 +356,30 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
         ) : undefined
       }
     >
-      <div className="flex flex-col gap-0.5" data-testid="thread-details-managed-projects-list">
-        {renderProjectRow(props.projectId, true)}
-        {visibleManagedIds.map((managedId) => renderProjectRow(managedId, false))}
+      <div className="flex flex-col" data-testid="thread-details-managed-projects-list">
+        <div className="flex flex-col gap-0.5">
+          {renderProjectRow(props.projectId, true)}
+          {visibleManagedIds.map((managedId) => renderProjectRow(managedId, false))}
+        </div>
         {overflowManagedIds.length > 0 ? (
           <>
-            {showAllManaged ? (
-              <div data-thread-details-managed-projects-overflow className="flex flex-col gap-0.5">
-                {overflowManagedIds.map((managedId) => renderProjectRow(managedId, false))}
-              </div>
-            ) : null}
-            <ThreadDetailsMoreButton
-              expanded={showAllManaged}
-              remaining={overflowManagedIds.length}
-              onToggle={() => setExpandedThreadKey(showAllManaged ? null : threadKey)}
-            />
+            <Collapsible open={showAllManaged}>
+              <CollapsiblePanel>
+                <div
+                  data-thread-details-managed-projects-overflow
+                  className="flex flex-col gap-0.5 pt-0.5 transition-transform duration-240 ease-drawer motion-reduce:transition-none [[data-starting-style]>&]:-translate-y-1.5 [[data-ending-style]>&]:-translate-y-1 [[data-open][data-ending-style]>&]:translate-y-0"
+                >
+                  {overflowManagedIds.map((managedId) => renderProjectRow(managedId, false))}
+                </div>
+              </CollapsiblePanel>
+            </Collapsible>
+            <div className="pt-0.5">
+              <ThreadDetailsMoreButton
+                expanded={showAllManaged}
+                remaining={overflowManagedIds.length}
+                onToggle={() => setExpandedThreadKey(showAllManaged ? null : threadKey)}
+              />
+            </div>
           </>
         ) : null}
       </div>

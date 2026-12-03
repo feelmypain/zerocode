@@ -24,8 +24,9 @@ import {
 import { foldSearchQuery } from "@zerocode/shared/paletteSearch";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { AppBar } from "../../components/ui/AppBar";
@@ -98,6 +99,12 @@ export interface ManagedProjectCandidateGroups {
 }
 
 import { canThreadManageProjects } from "./thread-managed-projects-eligibility";
+import {
+  SUPER_PROJECT_CHEVRON_TIMING,
+  SUPER_PROJECT_DISCLOSURE_ENTER,
+  SUPER_PROJECT_DISCLOSURE_EXIT,
+  SUPER_PROJECT_DISCLOSURE_LAYOUT,
+} from "./threadListAnimations";
 
 export { canThreadManageProjects };
 
@@ -272,6 +279,36 @@ function OpenOnHostMenu(props: {
         </Text>
       </View>
     </Menu>
+  );
+}
+
+function ManagedProjectsOverflowChevron(props: { readonly expanded: boolean }) {
+  const rotation = useSharedValue(props.expanded ? 180 : 0);
+
+  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- drives the chevron's Reanimated rotation value when the expanded state changes
+  useLayoutEffect(() => {
+    rotation.set(withTiming(props.expanded ? 180 : 0, SUPER_PROJECT_CHEVRON_TIMING));
+  }, [props.expanded, rotation]);
+
+  const rotationStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rotation.value}deg` }],
+  }));
+
+  return (
+    <Animated.View
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      pointerEvents="none"
+      style={[{ width: 12, height: 12 }, rotationStyle]}
+    >
+      <SymbolView
+        name="chevron.down"
+        size={12}
+        tintColorClassName="accent-icon-muted"
+        type="monochrome"
+      />
+    </Animated.View>
   );
 }
 
@@ -479,10 +516,9 @@ export function ThreadManagedProjectsView(props: {
   });
   const hasSearch = query.trim().length > 0;
   const showAllAttached = hasSearch || expandedThreadKey === threadKey;
-  const visibleAttached = showAllAttached
-    ? attached
-    : attached.slice(0, THREAD_MANAGED_PROJECTS_VISIBLE);
-  const overflowAttachedCount = Math.max(0, attached.length - THREAD_MANAGED_PROJECTS_VISIBLE);
+  const initialAttached = hasSearch ? attached : attached.slice(0, THREAD_MANAGED_PROJECTS_VISIBLE);
+  const overflowAttached = hasSearch ? [] : attached.slice(THREAD_MANAGED_PROJECTS_VISIBLE);
+  const overflowAttachedCount = overflowAttached.length;
 
   const handleOpenInEditor = async (cwd: string, editor: EditorId, targetTitle: string) => {
     if (!canShowOpenIn) return;
@@ -659,7 +695,7 @@ export function ThreadManagedProjectsView(props: {
           ) : null}
 
           {attached.length > 0 ? (
-            <View className="mb-5">
+            <Animated.View layout={SUPER_PROJECT_DISCLOSURE_LAYOUT} className="mb-5">
               <View className="flex-row items-center justify-between px-1 pb-2">
                 <Text className="text-sm font-zerocode-medium text-foreground-muted">
                   {gt("Attached ({count})", { count: selectedIds.length })}
@@ -677,7 +713,7 @@ export function ThreadManagedProjectsView(props: {
                   </Pressable>
                 ) : null}
               </View>
-              {visibleAttached.map((candidate, index) => {
+              {initialAttached.map((candidate, index) => {
                 const candidateOpenInCwd = candidate.project?.workspaceRoot?.trim() || null;
                 const candidateIsScratch =
                   candidate.project !== null &&
@@ -691,7 +727,7 @@ export function ThreadManagedProjectsView(props: {
                     candidate={candidate}
                     disabled={!canEdit}
                     isFirst={index === 0}
-                    isLast={index === visibleAttached.length - 1 && !showOverflowRow}
+                    isLast={index === initialAttached.length - 1 && !showOverflowRow}
                     onPress={() => handleToggle(candidate.projectId)}
                     openInHost={
                       canShowOpenIn && !candidateIsScratch && candidateOpenInCwd !== null
@@ -706,37 +742,74 @@ export function ThreadManagedProjectsView(props: {
                   />
                 );
               })}
-              {!hasSearch && overflowAttachedCount > 0 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    showAllAttached
-                      ? gt("Show less")
-                      : gt("Show {count} more", { count: overflowAttachedCount })
-                  }
-                  onPress={() => setExpandedThreadKey(showAllAttached ? null : threadKey)}
-                  className={cn(
-                    "min-h-12 flex-row items-center justify-center gap-1.5 bg-grouped-card px-4 py-3 active:bg-subtle",
-                    Platform.OS === "android" ? "rounded-b-[28px]" : "rounded-b-2xl",
-                  )}
+              {showAllAttached && overflowAttached.length > 0 ? (
+                <Animated.View
+                  entering={SUPER_PROJECT_DISCLOSURE_ENTER}
+                  exiting={SUPER_PROJECT_DISCLOSURE_EXIT}
+                  layout={SUPER_PROJECT_DISCLOSURE_LAYOUT}
                 >
-                  <SymbolView
-                    name={showAllAttached ? "chevron.up" : "chevron.down"}
-                    size={12}
-                    tintColorClassName="accent-icon-muted"
-                    type="monochrome"
-                  />
-                  <Text className="text-sm font-zerocode-medium text-foreground-muted">
-                    {showAllAttached
-                      ? gt("Show less")
-                      : gt("Show {count} more", { count: overflowAttachedCount })}
-                  </Text>
-                </Pressable>
+                  {overflowAttached.map((candidate) => {
+                    const candidateOpenInCwd = candidate.project?.workspaceRoot?.trim() || null;
+                    const candidateIsScratch =
+                      candidate.project !== null &&
+                      (candidate.project.isScratch === true ||
+                        isScratchProject(candidate.project, scratchWorkspaceRoot));
+                    return (
+                      <ProjectCandidateRow
+                        key={candidate.projectId}
+                        environmentId={props.environmentId}
+                        candidate={candidate}
+                        disabled={!canEdit}
+                        isFirst={false}
+                        isLast={false}
+                        onPress={() => handleToggle(candidate.projectId)}
+                        openInHost={
+                          canShowOpenIn && !candidateIsScratch && candidateOpenInCwd !== null
+                            ? {
+                                availableEditors,
+                                fileManagerKind,
+                                onSelectEditor: (editor) =>
+                                  void handleOpenInEditor(
+                                    candidateOpenInCwd,
+                                    editor,
+                                    candidate.title,
+                                  ),
+                              }
+                            : undefined
+                        }
+                      />
+                    );
+                  })}
+                </Animated.View>
               ) : null}
-            </View>
+              {!hasSearch && overflowAttachedCount > 0 ? (
+                <Animated.View layout={SUPER_PROJECT_DISCLOSURE_LAYOUT}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showAllAttached
+                        ? gt("Show less")
+                        : gt("Show {count} more", { count: overflowAttachedCount })
+                    }
+                    onPress={() => setExpandedThreadKey(showAllAttached ? null : threadKey)}
+                    className={cn(
+                      "min-h-12 flex-row items-center justify-center gap-1.5 bg-grouped-card px-4 py-3 active:bg-subtle",
+                      Platform.OS === "android" ? "rounded-b-[28px]" : "rounded-b-2xl",
+                    )}
+                  >
+                    <ManagedProjectsOverflowChevron expanded={showAllAttached} />
+                    <Text className="text-sm font-zerocode-medium text-foreground-muted">
+                      {showAllAttached
+                        ? gt("Show less")
+                        : gt("Show {count} more", { count: overflowAttachedCount })}
+                    </Text>
+                  </Pressable>
+                </Animated.View>
+              ) : null}
+            </Animated.View>
           ) : null}
 
-          <View>
+          <Animated.View layout={SUPER_PROJECT_DISCLOSURE_LAYOUT}>
             <Text className="px-1 pb-2 text-sm font-zerocode-medium text-foreground-muted">
               <T>Available projects</T>
             </Text>
@@ -765,7 +838,7 @@ export function ThreadManagedProjectsView(props: {
                 </Text>
               </View>
             )}
-          </View>
+          </Animated.View>
         </NativeScrollView>
       </ScreenContent>
       {toastState ? (
