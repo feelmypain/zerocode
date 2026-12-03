@@ -3,8 +3,8 @@ import {
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
+  isTryCloudflareHost,
 } from "@zerocode/shared/hostClassification";
-import { isTryCloudflareHost } from "@zerocode/shared/quickTunnel";
 import type { DesktopSshEnvironmentTarget } from "@zerocode/contracts/ipc";
 import * as Option from "effect/Option";
 

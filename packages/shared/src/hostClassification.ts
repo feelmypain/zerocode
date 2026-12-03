@@ -79,12 +79,22 @@ export const isLocalLoopbackHost = (host: string): boolean => {
   return parseIpv4Address(normalized)?.[0] === 127;
 };
 
+const TRY_CLOUDFLARE_HOST_SUFFIX = ".trycloudflare.com";
+
 /** MagicDNS or fd7a:115c:a1e0::/48 identifies Tailscale; shared 100.64.0.0/10 addresses alone do not. */
 export const isTailnetHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
   if (normalized.endsWith(".ts.net")) return true;
   const ipv6 = parseIpv6Address(normalized);
   return ipv6 !== null && ipv6PrefixMatches(ipv6, [0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 0], 48);
+};
+
+export const isTryCloudflareHost = (host: string): boolean => {
+  const normalized = normalizeHostname(host);
+  return (
+    normalized.endsWith(TRY_CLOUDFLARE_HOST_SUFFIX) &&
+    normalized.length > TRY_CLOUDFLARE_HOST_SUFFIX.length
+  );
 };
 
 export const isSharedAddressSpaceHost = (host: string): boolean => {

@@ -6,11 +6,11 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import { describe, expect, it } from "@effect/vitest";
 
+import { isTryCloudflareHost } from "./hostClassification.ts";
 import {
   buildCloudflareQuickTunnelArgs,
   extractQuickTunnelDiagnostic,
   extractTryCloudflareUrl,
-  isTryCloudflareHost,
   resolveCloudflaredForQuickTunnel,
   startCloudflareQuickTunnel,
 } from "./quickTunnel.ts";

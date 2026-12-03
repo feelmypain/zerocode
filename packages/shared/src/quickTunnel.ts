@@ -9,23 +9,14 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { normalizeHostname } from "./hostClassification.ts";
+import { isTryCloudflareHost } from "./hostClassification.ts";
 import * as RelayClient from "./relayClient.ts";
 
-const TRY_CLOUDFLARE_HOST_SUFFIX = ".trycloudflare.com";
 const TRY_CLOUDFLARE_URL_PATTERN =
   /https:\/\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com)(?:\/[^\s|"'`<>]*)?/iu;
 const QUICK_TUNNEL_STARTUP_TIMEOUT = Duration.seconds(30);
 const QUICK_TUNNEL_FORCE_KILL_AFTER = Duration.seconds(5);
 const MAX_DIAGNOSTIC_LINES = 8;
-
-export function isTryCloudflareHost(hostname: string): boolean {
-  const normalized = normalizeHostname(hostname);
-  return (
-    normalized.endsWith(TRY_CLOUDFLARE_HOST_SUFFIX) &&
-    normalized.length > TRY_CLOUDFLARE_HOST_SUFFIX.length
-  );
-}
 
 /**
  * Extracts a `https://<slug>.trycloudflare.com/` base URL from `cloudflared` output.

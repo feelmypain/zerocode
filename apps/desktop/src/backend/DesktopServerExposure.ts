@@ -2,7 +2,7 @@ import {
   createAdvertisedEndpoint,
   type CreateAdvertisedEndpointInput,
 } from "@zerocode/shared/advertisedEndpoint";
-import { isTryCloudflareHost } from "@zerocode/shared/quickTunnel";
+import { isTryCloudflareHost } from "@zerocode/shared/hostClassification";
 import type { AdvertisedEndpoint, AdvertisedEndpointProvider } from "@zerocode/contracts/auth";
 import {
   DesktopServerExposureModeSchema,
