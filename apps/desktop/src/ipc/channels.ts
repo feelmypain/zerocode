@@ -149,3 +149,8 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+
+export const DISCORD_RPC_GET_STATE_CHANNEL = "desktop:discord-rpc-get-state";
+export const DISCORD_RPC_SYNC_CHANNEL = "desktop:discord-rpc-sync";
+export const DISCORD_RPC_RECONNECT_CHANNEL = "desktop:discord-rpc-reconnect";
+export const DISCORD_RPC_STATE_CHANGE_CHANNEL = "desktop:discord-rpc-state-change";

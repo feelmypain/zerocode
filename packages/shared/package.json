@@ -682,6 +682,14 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./discordRpc": {
+      "types": "./src/discordRpc.ts",
+      "import": "./src/discordRpc.ts"
+    },
+    "./discordRpcIpc": {
+      "types": "./src/discordRpcIpc.ts",
+      "import": "./src/discordRpcIpc.ts"
     }
   },
   "scripts": {

@@ -86,6 +86,10 @@
     "./project": {
       "types": "./src/entries/project.ts",
       "import": "./src/entries/project.ts"
+    },
+    "./discord-rpc": {
+      "types": "./src/discordRpc.ts",
+      "import": "./src/discordRpc.ts"
     }
   },
   "scripts": {

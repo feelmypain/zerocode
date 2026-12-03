@@ -583,4 +583,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
     },
   },
+  discordRpc: {
+    getState: () => ipcRenderer.invoke(IpcChannels.DISCORD_RPC_GET_STATE_CHANNEL),
+    sync: (input) => ipcRenderer.invoke(IpcChannels.DISCORD_RPC_SYNC_CHANNEL, input),
+    reconnect: () => ipcRenderer.invoke(IpcChannels.DISCORD_RPC_RECONNECT_CHANNEL),
+    onStateChange: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, state: unknown) => {
+        if (typeof state !== "object" || state === null) return;
+        listener(state as Parameters<typeof listener>[0]);
+      };
+      ipcRenderer.on(IpcChannels.DISCORD_RPC_STATE_CHANGE_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IpcChannels.DISCORD_RPC_STATE_CHANGE_CHANNEL, wrappedListener);
+      };
+    },
+  },
 } satisfies DesktopBridge);

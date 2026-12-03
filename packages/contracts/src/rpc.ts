@@ -93,6 +93,7 @@ import {
   EnvironmentAuthorizationError,
 } from "./auth.ts";
 import { ClientActivityReportInput } from "./background.ts";
+import { DiscordRpcStatus, DiscordRpcSyncInput } from "./discordRpc.ts";
 import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
@@ -639,6 +640,9 @@ export const WS_METHODS = {
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
+  serverGetDiscordRpcState: "server.getDiscordRpcState",
+  serverSyncDiscordRpc: "server.syncDiscordRpc",
+  serverReconnectDiscordRpc: "server.reconnectDiscordRpc",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
@@ -1170,6 +1174,24 @@ const WsServerRetryResourceTelemetryRpc = Rpc.make(WS_METHODS.serverRetryResourc
 const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint, {
   payload: OtlpEndpointCheckInput,
   success: OtlpEndpointCheckResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetDiscordRpcStateRpc = Rpc.make(WS_METHODS.serverGetDiscordRpcState, {
+  payload: Schema.Struct({}),
+  success: DiscordRpcStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerSyncDiscordRpcRpc = Rpc.make(WS_METHODS.serverSyncDiscordRpc, {
+  payload: DiscordRpcSyncInput,
+  success: DiscordRpcStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerReconnectDiscordRpcRpc = Rpc.make(WS_METHODS.serverReconnectDiscordRpc, {
+  payload: Schema.Struct({}),
+  success: DiscordRpcStatus,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2573,6 +2595,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
+  WsServerGetDiscordRpcStateRpc,
+  WsServerSyncDiscordRpcRpc,
+  WsServerReconnectDiscordRpcRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,

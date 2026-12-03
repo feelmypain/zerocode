@@ -34,3 +34,4 @@ export * from "./scheduledTask.ts";
 export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./providerReplay.ts";
+export * from "./discordRpc.ts";

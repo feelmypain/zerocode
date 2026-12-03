@@ -671,6 +671,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.enableAgentBrowserAccess !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess
       ? [gt("Agent browser access")]
       : []),
+    ...(!Equal.equals(settings.discordRpc, DEFAULT_UNIFIED_SETTINGS.discordRpc)
+      ? [gt("Discord Rich Presence")]
+      : []),
   ];
 
   const restoreDefaults = async () => {
@@ -807,6 +810,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       browserAutoShowFloatingPreview: DEFAULT_UNIFIED_SETTINGS.browserAutoShowFloatingPreview,
       pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
+      discordRpc: DEFAULT_UNIFIED_SETTINGS.discordRpc,
     });
     onRestored?.();
   };

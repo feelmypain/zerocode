@@ -2091,6 +2091,26 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
     }),
+    getDiscordRpcState: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:discord-rpc:get-state",
+      tag: WS_METHODS.serverGetDiscordRpcState,
+    }),
+    syncDiscordRpc: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:discord-rpc:sync",
+      tag: WS_METHODS.serverSyncDiscordRpc,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    reconnectDiscordRpc: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:discord-rpc:reconnect",
+      tag: WS_METHODS.serverReconnectDiscordRpc,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",
       tag: WS_METHODS.serverCheckSecretSource,

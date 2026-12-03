@@ -54,6 +54,7 @@ import { remoteSshDeviceHosts } from "../device/localSshDeviceHost.ts";
 import * as ProcessDiagnostics from "../diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "../diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "../diagnostics/TraceDiagnostics.ts";
+import * as DiscordRpcService from "../discordRpc/DiscordRpcService.ts";
 import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "../environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -287,6 +288,7 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
     const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
     const secretCheck = yield* SecretCheck.SecretCheck;
     const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
+    const discordRpc = yield* DiscordRpcService.DiscordRpcService;
     const textGenerators = yield* TextGenerators.TextGenerators;
     const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
     const sessions = yield* SessionStore.SessionStore;
@@ -990,6 +992,9 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
       [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
       [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
       [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
+      [WS_METHODS.serverGetDiscordRpcState]: (_input) => discordRpc.getState(),
+      [WS_METHODS.serverSyncDiscordRpc]: (input) => discordRpc.sync(input),
+      [WS_METHODS.serverReconnectDiscordRpc]: (_input) => discordRpc.reconnect(),
       [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
       [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
       [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),

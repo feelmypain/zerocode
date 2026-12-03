@@ -27,6 +27,7 @@ export type SettingsPath =
   | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
+  | "/settings/discord-rpc"
   | "/settings/providers"
   | "/settings/threads"
   | "/settings/browser"
@@ -103,6 +104,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
+  "/settings/discord-rpc": msg("Discord RPC"),
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
@@ -148,6 +150,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/keybindings",
       "/settings/voice",
       "/settings/snap-shot",
+      "/settings/discord-rpc",
     ],
   },
   {
@@ -1121,6 +1124,150 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "snap-shot-enabled",
   },
   {
+    id: "discord-rpc-enabled",
+    title: msg("Enable Discord Rich Presence"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc rich presence status profile activity gaming playing")],
+  },
+  {
+    id: "discord-rpc-client-id",
+    title: msg("Discord Application ID"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc client id application developer portal snowflake")],
+  },
+  {
+    id: "discord-rpc-activity-type",
+    title: msg("Activity type"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc playing listening watching competing status verb")],
+  },
+  {
+    id: "discord-rpc-privacy-preset",
+    title: msg("Privacy preset"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy full balanced stealth custom redaction hide")],
+  },
+  {
+    id: "discord-rpc-show-project-name",
+    title: msg("Show project name"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy repo repository name hide")],
+  },
+  {
+    id: "discord-rpc-show-thread-title",
+    title: msg("Show thread title"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy chat conversation title hide")],
+  },
+  {
+    id: "discord-rpc-show-git-branch",
+    title: msg("Show Git branch"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy git branch name hide")],
+  },
+  {
+    id: "discord-rpc-show-provider-name",
+    title: msg("Show AI provider"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy provider claude codex cursor agent")],
+  },
+  {
+    id: "discord-rpc-show-model-name",
+    title: msg("Show model name"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy model llm gpt claude")],
+  },
+  {
+    id: "discord-rpc-show-agent-status",
+    title: msg("Show agent activity status"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy working waiting idle browsing status")],
+  },
+  {
+    id: "discord-rpc-show-super-project-count",
+    title: msg("Show Super Project repo count"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy super project managed repositories count")],
+  },
+  {
+    id: "discord-rpc-hide-in-private-projects",
+    title: msg("Mask private projects"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy confidential nda secret project redact mask")],
+  },
+  {
+    id: "discord-rpc-hide-ephemeral",
+    title: msg("Mask ephemeral chats"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy temporary ephemeral thread redact mask")],
+  },
+  {
+    id: "discord-rpc-hide-when-idle",
+    title: msg("Hide presence when idle"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy away afk idle clear hide")],
+  },
+  {
+    id: "discord-rpc-hidden-projects",
+    title: msg("Hidden projects"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy blocklist private project wildcard glob mask")],
+  },
+  {
+    id: "discord-rpc-hidden-placeholder",
+    title: msg("Private project placeholder"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc privacy masked label replacement text")],
+  },
+  {
+    id: "discord-rpc-details-mode",
+    title: msg("Details line"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc display custom template variables details top line")],
+  },
+  {
+    id: "discord-rpc-state-mode",
+    title: msg("State line"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc display custom template variables state second line")],
+  },
+  {
+    id: "discord-rpc-idle-text",
+    title: msg("Idle status text"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc display idle away message text")],
+  },
+  {
+    id: "discord-rpc-timestamp-mode",
+    title: msg("Elapsed time"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc timestamp timer duration session thread turn")],
+  },
+  {
+    id: "discord-rpc-idle-timeout",
+    title: msg("Idle timeout"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc inactivity afk minutes timeout")],
+  },
+  {
+    id: "discord-rpc-large-image",
+    title: msg("Large image"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc asset artwork icon url tooltip")],
+  },
+  {
+    id: "discord-rpc-small-image",
+    title: msg("Small badge image"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc asset small icon badge overlay tooltip")],
+  },
+  {
+    id: "discord-rpc-buttons",
+    title: msg("Profile buttons"),
+    to: "/settings/discord-rpc",
+    searchTerms: [msg("discord rpc buttons link url https profile cta")],
+  },
+  {
     id: "providers",
     title: msg("Providers"),
     to: "/settings/providers",
@@ -1579,6 +1726,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/chat": null,
   "/settings/diffs": null,
   "/settings/snap-shot": null,
+  "/settings/discord-rpc": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/threads": null,

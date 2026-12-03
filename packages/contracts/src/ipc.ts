@@ -14,6 +14,7 @@ import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
+import type { DiscordRpcStatus, DiscordRpcSyncInput } from "./discordRpc.ts";
 import type { EditorId } from "./editor.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
@@ -1250,6 +1251,13 @@ export interface DesktopBridge {
     supportedLocales: () => Promise<readonly string[]>;
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
+  };
+  /** Local Discord Rich Presence IPC bridge owned by the Electron main process. */
+  discordRpc?: {
+    getState: () => Promise<DiscordRpcStatus>;
+    sync: (input: DiscordRpcSyncInput) => Promise<DiscordRpcStatus>;
+    reconnect: () => Promise<DiscordRpcStatus>;
+    onStateChange: (listener: (state: DiscordRpcStatus) => void) => () => void;
   };
 }
 
