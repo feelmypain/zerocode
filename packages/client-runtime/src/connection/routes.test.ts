@@ -81,6 +81,12 @@ describe("connection routes", () => {
     expect(connectionRouteLabel(direct("ts-serve", "https://box.tail1234.ts.net/"))).toBe(
       "Tailscale HTTPS",
     );
+    expect(connectionRouteKind(direct("cf-quick", "https://demo-fox.trycloudflare.com/"))).toBe(
+      "public",
+    );
+    expect(connectionRouteLabel(direct("cf-quick", "https://demo-fox.trycloudflare.com/"))).toBe(
+      "Cloudflare Quick Tunnel",
+    );
     expect(connectionRouteLabel(RELAY)).toBe("ZeroCode Connect");
   });
 

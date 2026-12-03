@@ -690,6 +690,10 @@
     "./discordRpcIpc": {
       "types": "./src/discordRpcIpc.ts",
       "import": "./src/discordRpcIpc.ts"
+    },
+    "./quickTunnel": {
+      "types": "./src/quickTunnel.ts",
+      "import": "./src/quickTunnel.ts"
     }
   },
   "scripts": {

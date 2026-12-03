@@ -1,5 +1,12 @@
 /** Vite proxies the backend, so only the web port needs a share mapping. */
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { formatHostForUrl } from "@zerocode/shared/hostClassification";
+import {
+  resolveCloudflaredForQuickTunnel,
+  startCloudflareQuickTunnel,
+} from "@zerocode/shared/quickTunnel";
+import * as RelayClient from "@zerocode/shared/relayClient";
 import {
   buildTailscaleHttpsBaseUrl,
   disableTailscaleServe,
@@ -11,8 +18,13 @@ import {
   type TailscaleStderrDiagnostic,
 } from "@zerocode/tailscale";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { FetchHttpClient } from "effect/http";
 import type { ChildProcessSpawner } from "effect/process";
+
+export type DevShareProvider = "tailscale" | "cloudflare";
 
 /** Log fixed diagnostics; tailscale stderr can contain auth keys and node names. */
 const DIAGNOSTIC_EXPLANATIONS: Record<TailscaleStderrDiagnostic, string | undefined> = {
@@ -97,11 +109,35 @@ export class DevServePortTakenError extends Schema.TaggedError<DevServePortTaken
   }
 }
 
+export class CloudflareQuickTunnelShareError extends Schema.TaggedError<CloudflareQuickTunnelShareError>()(
+  "CloudflareQuickTunnelShareError",
+  {
+    stage: Schema.Literals(["resolve", "start", "timeout"]),
+    explanation: Schema.optional(Schema.String),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    const base =
+      this.stage === "resolve"
+        ? "could not resolve or install cloudflared"
+        : this.stage === "timeout"
+          ? "timed out waiting for try.cloudflare.com tunnel URL"
+          : "could not start Cloudflare Quick Tunnel";
+    return this.explanation ? `${base}: ${this.explanation}` : base;
+  }
+
+  get hint(): string {
+    return "Check your network connection or drop --share and open the printed localhost URL.";
+  }
+}
+
 export type DevShareError =
   | TailscaleUnavailableError
   | TailnetNameMissingError
   | DevServeFailedError
-  | DevServePortTakenError;
+  | DevServePortTakenError
+  | CloudflareQuickTunnelShareError;
 
 /** Finalizer cleanup must be uninterruptible or cancellation can leave stale mappings. */
 export const unshareDevServer = (
@@ -212,3 +248,71 @@ export const shareDevServer = Effect.fn("devShare.shareDevServer")(function* (in
     host: status.magicDnsName,
   } satisfies DevShareResult;
 });
+
+/**
+ * Publishes `webPort` (or `localTarget` under `--built`) over HTTPS via a scoped
+ * Cloudflare Quick Tunnel (`https://*.trycloudflare.com/`). Closing the caller's
+ * Scope terminates `cloudflared` automatically.
+ */
+export const shareDevServerWithCloudflare = Effect.fn("devShare.shareDevServerWithCloudflare")(
+  function* (input: {
+    readonly webPort: number;
+    readonly localTarget?: { readonly port: number; readonly host: string };
+    readonly baseDir: string;
+  }) {
+    const target = input.localTarget ?? { port: input.webPort, host: "localhost" };
+    const targetUrl = `http://${formatHostForUrl(target.host)}:${String(target.port)}`;
+    const existingRelayClient = yield* Effect.serviceOption(RelayClient.RelayClient);
+    const resolved = yield* (
+      Option.isSome(existingRelayClient)
+        ? resolveCloudflaredForQuickTunnel({ autoInstall: true }).pipe(
+            Effect.provideService(RelayClient.RelayClient, existingRelayClient.value),
+          )
+        : resolveCloudflaredForQuickTunnel({ autoInstall: true }).pipe(
+            Effect.provide(
+              RelayClient.layerCloudflared({ baseDir: input.baseDir }).pipe(
+                Layer.provide(NodeCrypto.layer),
+                Layer.provide(FetchHttpClient.layer),
+              ),
+            ),
+          )
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new CloudflareQuickTunnelShareError({
+            stage: "resolve",
+            explanation: cause.message,
+            cause,
+          }),
+      ),
+    );
+    const tunnel = yield* startCloudflareQuickTunnel({
+      executablePath: resolved.executablePath,
+      targetUrl,
+    }).pipe(
+      Effect.catchTags({
+        QuickTunnelStartError: (cause) =>
+          Effect.fail(
+            new CloudflareQuickTunnelShareError({
+              stage: "start",
+              explanation: cause.message,
+              cause,
+            }),
+          ),
+        QuickTunnelTimeoutError: (cause) =>
+          Effect.fail(
+            new CloudflareQuickTunnelShareError({
+              stage: "timeout",
+              explanation: cause.message,
+              cause,
+            }),
+          ),
+      }),
+    );
+
+    return {
+      url: tunnel.url,
+      host: tunnel.host,
+    } satisfies DevShareResult;
+  },
+);

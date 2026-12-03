@@ -87,6 +87,12 @@ const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
   Flag.withDescription("HTTPS port for Tailscale Serve when --tailscale-serve is enabled."),
   Flag.optional,
 );
+const cloudflareTunnelFlag = Flag.Boolean("cloudflare-tunnel").pipe(
+  Flag.withDescription(
+    "Expose this backend over HTTPS via a temporary Cloudflare Quick Tunnel (try.cloudflare.com; equivalent to ZEROCODE_CLOUDFLARE_TUNNEL).",
+  ),
+  Flag.optional,
+);
 const lanFlag = Flag.Boolean("lan").pipe(
   Flag.withDescription(
     "Accept connections from your local network and tailnet, not only this machine (equivalent to ZEROCODE_LAN).",
@@ -105,7 +111,9 @@ export const traceMaxFilesConfig = Config.Int("ZEROCODE_TRACE_MAX_FILES").pipe(
 const EnvServerConfig = Config.all({
   logLevel: Config.LogLevel("ZEROCODE_LOG_LEVEL").pipe(Config.withDefault("Info")),
   traceMinLevel: Config.LogLevel("ZEROCODE_TRACE_MIN_LEVEL").pipe(Config.withDefault("Info")),
-  traceTimingEnabled: Config.Boolean("ZEROCODE_TRACE_TIMING_ENABLED").pipe(Config.withDefault(true)),
+  traceTimingEnabled: Config.Boolean("ZEROCODE_TRACE_TIMING_ENABLED").pipe(
+    Config.withDefault(true),
+  ),
   traceFile: traceFileConfig,
   traceMaxBytes: Config.Int("ZEROCODE_TRACE_MAX_BYTES").pipe(Config.withDefault(10 * 1024 * 1024)),
   traceMaxFiles: traceMaxFilesConfig,
@@ -138,7 +146,10 @@ const EnvServerConfig = Config.all({
   ),
   port: Config.Port("ZEROCODE_PORT").pipe(Config.option, Config.map(Option.getOrUndefined)),
   host: Config.String("ZEROCODE_HOST").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  zeroCodeHome: Config.String("ZEROCODE_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  zeroCodeHome: Config.String("ZEROCODE_HOME").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
   devUrl: Config.URL("VITE_DEV_SERVER_URL").pipe(Config.option, Config.map(Option.getOrUndefined)),
   devAllowedOrigins: Config.String("ZEROCODE_DEV_ALLOWED_ORIGINS").pipe(
     Config.withDefault(""),
@@ -170,6 +181,10 @@ const EnvServerConfig = Config.all({
     Config.map(Option.getOrUndefined),
   ),
   tailscaleServePort: Config.Port("ZEROCODE_TAILSCALE_SERVE_PORT").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
+  cloudflareQuickTunnelEnabled: Config.Boolean("ZEROCODE_CLOUDFLARE_TUNNEL").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
@@ -209,6 +224,7 @@ export interface CliServerFlags {
   readonly logWebSocketEvents: Option.Option<boolean>;
   readonly tailscaleServeEnabled: Option.Option<boolean>;
   readonly tailscaleServePort: Option.Option<number>;
+  readonly cloudflareQuickTunnelEnabled?: Option.Option<boolean>;
   readonly lan: Option.Option<boolean>;
 }
 
@@ -244,6 +260,7 @@ export const sharedServerCommandFlags = {
   logWebSocketEvents: logWebSocketEventsFlag,
   tailscaleServeEnabled: tailscaleServeFlag,
   tailscaleServePort: tailscaleServePortFlag,
+  cloudflareQuickTunnelEnabled: cloudflareTunnelFlag,
   lan: lanFlag,
 } as const;
 
@@ -293,6 +310,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     logWebSocketEvents: flags.logWebSocketEvents ?? Option.none(),
     tailscaleServeEnabled: flags.tailscaleServeEnabled ?? Option.none(),
     tailscaleServePort: flags.tailscaleServePort ?? Option.none(),
+    cloudflareQuickTunnelEnabled: flags.cloudflareQuickTunnelEnabled ?? Option.none(),
     lan: flags.lan ?? Option.none(),
   } satisfies CliServerFlags;
   const bootstrapFd = Option.getOrUndefined(normalizedFlags.bootstrapFd) ?? env.bootstrapFd;
@@ -415,6 +433,21 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ),
     () => 443,
   );
+  const cloudflareQuickTunnelEnabled = Option.getOrElse(
+    resolveOptionPrecedence(
+      normalizedFlags.cloudflareQuickTunnelEnabled,
+      Option.fromUndefinedOr(env.cloudflareQuickTunnelEnabled),
+      Option.fromUndefinedOr(bootstrap?.cloudflareQuickTunnelEnabled),
+    ),
+    () => false,
+  );
+  if (tailscaleServeEnabled && cloudflareQuickTunnelEnabled) {
+    return yield* new CliError.UserError({
+      cause: "tailscale-serve-and-cloudflare-tunnel",
+      userMessage:
+        "Cannot enable both Tailscale Serve (--tailscale-serve) and Cloudflare Quick Tunnel (--cloudflare-tunnel) at the same time. Choose one HTTPS tunnel provider.",
+    });
+  }
   const staticDir = devUrl ? undefined : yield* ServerConfig.resolveStaticDir();
   const explicitHost = resolveOptionPrecedence(
     normalizedFlags.host,
@@ -538,6 +571,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     logWebSocketEvents,
     tailscaleServeEnabled,
     tailscaleServePort,
+    cloudflareQuickTunnelEnabled,
   };
 
   return config;
@@ -562,6 +596,7 @@ export const resolveCliAuthConfig = (
       logWebSocketEvents: Option.none(),
       tailscaleServeEnabled: Option.none(),
       tailscaleServePort: Option.none(),
+      cloudflareQuickTunnelEnabled: Option.none(),
       lan: Option.none(),
     },
     cliLogLevel,

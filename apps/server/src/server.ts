@@ -197,6 +197,7 @@ import * as CloudLink from "./cloud/CloudLink.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
 import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
 import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
+import * as QuickTunnelService from "./cloud/QuickTunnelService.ts";
 import * as RelayClientLedger from "./cloud/RelayClientLedger.ts";
 import {
   MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER,
@@ -385,6 +386,7 @@ const layerHttpServer = Layer.unwrap(
       authPolicy: EnvironmentAuthPolicy.resolveServerAuthPolicy(config),
       host: config.host,
       tailscaleServeEnabled: config.tailscaleServeEnabled,
+      cloudflareQuickTunnelEnabled: config.cloudflareQuickTunnelEnabled,
       privateNetworkOnly: config.privateNetworkOnly,
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
@@ -593,19 +595,25 @@ const layerAuth = EnvironmentAuth.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
 );
 
+const layerRelayClientLedger = Layer.unwrap(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    return RelayClientLedger.layer({ stateDir: config.stateDir });
+  }),
+);
+
+const layerQuickTunnel = QuickTunnelService.layer.pipe(
+  Layer.provide(ManagedPolicy.layer),
+  Layer.provide(layerRelayClient),
+  Layer.provide(layerRelayClientLedger),
+);
+
 const layerCloudManagedEndpointRuntime = Layer.mergeAll(
   layerRelayClient,
   CloudManagedEndpointRuntime.layer.pipe(
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(layerRelayClient),
-    Layer.provide(
-      Layer.unwrap(
-        Effect.gen(function* () {
-          const config = yield* ServerConfig.ServerConfig;
-          return RelayClientLedger.layer({ stateDir: config.stateDir });
-        }),
-      ),
-    ),
+    Layer.provide(layerRelayClientLedger),
   ),
 );
 
@@ -876,6 +884,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(ExternalLauncher.layer),
   Layer.provideMerge(RemoteOpenTargets.layer),
   Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
+  Layer.provideMerge(layerQuickTunnel),
   Layer.provideMerge(ServerLifecycleEvents.layer),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
   // fetch interval goes in context here, before the first build captures it.
@@ -984,6 +993,7 @@ const layerMakeServer = Layer.unwrap(
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
     const runtimeStateParked = yield* Deferred.make<void>();
     const tailscaleParked = yield* Deferred.make<void>();
+    const quickTunnelParked = yield* Deferred.make<void>();
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
@@ -1030,19 +1040,57 @@ const layerMakeServer = Layer.unwrap(
         }
 
         const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
-        const state = yield* makePersistedServerRuntimeState({
+        const quickTunnel = yield* QuickTunnelService.QuickTunnelService;
+        const baseState = yield* makePersistedServerRuntimeState({
           config,
           port: address.port,
           serviceManaged: launcher.managed,
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
         });
-        yield* ownership
-          .publish(state)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to persist server runtime state", { cause }),
-            ),
-          );
+        const publishRuntimeState = (quickTunnelUrl: string | null) =>
+          ownership
+            .publish({
+              ...baseState,
+              ...(quickTunnelUrl !== null ? { quickTunnelUrl } : {}),
+            })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to persist server runtime state", { cause }),
+              ),
+            );
+        const initialQuickTunnel = yield* quickTunnel.getState();
+        const initialUrl = initialQuickTunnel.status === "running" ? initialQuickTunnel.url : null;
+        yield* publishRuntimeState(initialUrl);
+        yield* Stream.concat(
+          Stream.make(initialUrl),
+          quickTunnel.changes.pipe(
+            Stream.map((state) => (state.status === "running" ? state.url : null)),
+          ),
+        ).pipe(
+          Stream.changes,
+          Stream.drop(1),
+          Stream.runForEach(publishRuntimeState),
+          Effect.forkScoped,
+        );
+      }),
+    );
+    const layerQuickTunnelStartup = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const quickTunnel = yield* QuickTunnelService.QuickTunnelService;
+        yield* ServerActivation.forkParked(
+          Effect.gen(function* () {
+            const server = yield* HttpServer.HttpServer;
+            const address = server.address;
+            if (typeof address === "string" || !("port" in address)) {
+              return;
+            }
+            const localPort = address.port;
+            const localHost = loopbackUrlHostForAddress(address);
+            yield* quickTunnel.configureTarget({ host: localHost, port: localPort });
+            yield* quickTunnel.startIfConfigured();
+          }),
+        );
+        yield* Deferred.succeed(quickTunnelParked, undefined).pipe(Effect.orDie);
       }),
     );
     const tailscaleServeRootHolder = (target: { readonly host: string; readonly port: number }) =>
@@ -1413,6 +1461,7 @@ const layerMakeServer = Layer.unwrap(
       awaitAuxiliaryParked: Effect.all(
         [
           Deferred.await(runtimeStateParked),
+          Deferred.await(quickTunnelParked),
           Deferred.await(cloudLinkParked),
           Deferred.await(routesReady),
           ...(config.tailscaleServeEnabled ? [Deferred.await(tailscaleParked)] : []),
@@ -1435,6 +1484,7 @@ const layerMakeServer = Layer.unwrap(
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
       layerTailscaleServe,
+      layerQuickTunnelStartup,
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,
     );

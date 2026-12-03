@@ -5,6 +5,8 @@ import {
   type AuthEnvironmentScope,
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
+  type ServerDirectEndpoint,
+  type ServerQuickTunnelState,
   WsRpcGroup,
 } from "@zerocode/contracts";
 import * as Duration from "effect/Duration";
@@ -187,12 +189,28 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
+const reconcileQuickTunnelEndpoint = (
+  endpoints: ReadonlyArray<ServerDirectEndpoint>,
+  quickTunnel: ServerQuickTunnelState | undefined,
+): ReadonlyArray<ServerDirectEndpoint> => {
+  const withoutQuickTunnel = endpoints.filter((endpoint) => endpoint.kind !== "quick-tunnel");
+  return quickTunnel?.status === "running" && quickTunnel.url !== null
+    ? [...withoutQuickTunnel, { kind: "quick-tunnel", httpBaseUrl: quickTunnel.url }]
+    : withoutQuickTunnel;
+};
+
+interface QuickTunnelConfigUpdate {
+  readonly quickTunnel: ServerQuickTunnelState;
+  readonly directEndpoints?: ReadonlyArray<ServerDirectEndpoint>;
+}
+
 export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  quickTunnelUpdates: Stream.Stream<QuickTunnelConfigUpdate> = Stream.empty,
 ) => {
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
     Stream.filter(
@@ -225,9 +243,16 @@ export const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
+  const liveQuickTunnel = quickTunnelUpdates.pipe(
+    Stream.map((update) => ({ type: "quickTunnelUpdated" as const, update })),
+  );
+
   return Stream.merge(
     liveUpdates,
-    Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+    Stream.merge(
+      lateEditorConfig,
+      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, liveQuickTunnel)),
+    ),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
@@ -248,10 +273,32 @@ export const withLateConfigDiscovery = <E, R>(
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "directEndpointsResolved": {
-            if (JSON.stringify(current.directEndpoints ?? []) === JSON.stringify(event.endpoints)) {
+            const nextEndpoints = reconcileQuickTunnelEndpoint(
+              event.endpoints,
+              current.quickTunnel,
+            );
+            if (JSON.stringify(current.directEndpoints ?? []) === JSON.stringify(nextEndpoints)) {
               return [current, []];
             }
-            const next = { ...current, directEndpoints: event.endpoints };
+            const next = { ...current, directEndpoints: nextEndpoints };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "quickTunnelUpdated": {
+            const nextEndpoints = reconcileQuickTunnelEndpoint(
+              event.update.directEndpoints ?? current.directEndpoints ?? [],
+              event.update.quickTunnel,
+            );
+            if (
+              JSON.stringify(current.quickTunnel) === JSON.stringify(event.update.quickTunnel) &&
+              JSON.stringify(current.directEndpoints ?? []) === JSON.stringify(nextEndpoints)
+            ) {
+              return [current, []];
+            }
+            const next = {
+              ...current,
+              quickTunnel: event.update.quickTunnel,
+              directEndpoints: nextEndpoints,
+            };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":

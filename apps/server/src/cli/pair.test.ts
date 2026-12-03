@@ -40,6 +40,9 @@ import {
 import { resolveHostCliCommand } from "./invocation.ts";
 import {
   DevServerNotProxiableError,
+  QuickTunnelEnvironmentMismatchError,
+  QuickTunnelNotRunningError,
+  QuickTunnelUnreachableError,
   resolveTailscaleLocalTarget,
   ServePortOccupiedError,
   TailscaleServeTargetRefusedError,
@@ -711,6 +714,149 @@ describe("zerocode pair", () => {
       assert.include(String(error), "sudo tailscale set --operator=$USER");
       assert.notInclude(String(error), "by hand to see why");
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("rejects passing both --tailscale and --cloudflare at once", () =>
+    Effect.gen(function* () {
+      const error = yield* provideCliTestLayers(
+        runCli(["pair", "--tailscale", "--cloudflare"]).pipe(Effect.flip),
+      );
+      assert.include(String(error), "Cannot pass both --tailscale and --cloudflare");
+    }),
+  );
+
+  it.effect("refuses --cloudflare when managed policy disallows remote clients", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "zerocode-pair-cf-policy-"),
+        );
+        const policyPath = NodePath.join(baseDir, "policy.json");
+        NodeFS.writeFileSync(
+          policyPath,
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: { clients: ["desktop", "local-browser"] },
+          }),
+        );
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: Number(new URL(origin).port),
+            quickTunnelUrl: "https://amber-fox-12.trycloudflare.com/",
+          }),
+        });
+
+        const error = yield* provideCliTestLayers(
+          runCli(["pair", "--base-dir", baseDir, "--cloudflare"]).pipe(
+            Effect.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({ env: { ZEROCODE_DEV_MANAGED_POLICY_PATH: policyPath } }),
+              ),
+            ),
+            Effect.flip,
+          ),
+        );
+
+        assert.include(
+          String(error),
+          "Example Corp's policy does not allow remote clients, so Cloudflare Quick Tunnel cannot be used for pairing.",
+        );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "fails with QuickTunnelNotRunningError when --cloudflare has no active tunnel URL",
+    () =>
+      withDescriptorServer((origin) =>
+        Effect.gen(function* () {
+          const baseDir = NodeFS.mkdtempSync(
+            NodePath.join(NodeOS.tmpdir(), "zerocode-pair-cf-missing-"),
+          );
+          yield* persistServerRuntimeState({
+            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+            state: yield* makePersistedServerRuntimeState({
+              config: { host: "127.0.0.1", devUrl: undefined },
+              port: Number(new URL(origin).port),
+            }),
+          });
+
+          const error = yield* provideCliTestLayers(
+            runCli(["pair", "--base-dir", baseDir, "--cloudflare"]).pipe(Effect.flip),
+          );
+
+          assert.instanceOf(error, QuickTunnelNotRunningError);
+          assert.include(error.message, "--cloudflare-tunnel");
+          assert.include(error.message, "Settings → Sharing & access");
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("verifies the tunnel descriptor and prints a QR pairing URL for --cloudflare", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const fetch = yield* FetchHttpClient.Fetch;
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "zerocode-pair-cf-ok-"));
+        const quickTunnelUrl = "https://bright-otter-17.trycloudflare.com/";
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: Number(new URL(origin).port),
+            quickTunnelUrl,
+          }),
+        });
+
+        const output = yield* captureStdout(
+          runCli(["pair", "--base-dir", baseDir, "--cloudflare"]).pipe(
+            Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+              if (String(input).startsWith(origin)) return fetch(input, init);
+              assert.equal(
+                String(input),
+                "https://bright-otter-17.trycloudflare.com/.well-known/zerocode/environment",
+              );
+              return Response.json(testDescriptor);
+            }),
+          ),
+        );
+
+        assert.include(
+          output,
+          "Pairing URL: https://bright-otter-17.trycloudflare.com/pair#token=",
+        );
+        const token = /#token=([A-Z2-9]+)/.exec(output)?.[1];
+        assert.isString(token);
+        assert.include(
+          output,
+          `App link: ${buildPairingAppLink(`https://bright-otter-17.trycloudflare.com/pair#token=${token}`)}`,
+        );
+
+        const mismatch = yield* provideCliTestLayers(
+          runCli(["pair", "--base-dir", baseDir, "--cloudflare"]).pipe(
+            Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+              if (String(input).startsWith(origin)) return fetch(input, init);
+              return Response.json({ ...testDescriptor, environmentId: "other-environment" });
+            }),
+            Effect.flip,
+          ),
+        );
+        assert.instanceOf(mismatch, QuickTunnelEnvironmentMismatchError);
+
+        const unreachable = yield* provideCliTestLayers(
+          runCli(["pair", "--base-dir", baseDir, "--cloudflare"]).pipe(
+            Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+              if (String(input).startsWith(origin)) return fetch(input, init);
+              return new Response(null, { status: 503 });
+            }),
+            Effect.flip,
+          ),
+        );
+        assert.instanceOf(unreachable, QuickTunnelUnreachableError);
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
 

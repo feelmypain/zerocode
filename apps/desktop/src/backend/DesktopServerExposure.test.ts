@@ -202,39 +202,69 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
-  it.effect("starts local-only, Serve off, when a managed policy keeps clients local", () =>
-    withHarness(
-      lanNetworkInterfaces,
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* settings.setServerExposureMode("network-accessible");
-        yield* settings.setTailscaleServe({ enabled: true, port: Option.none() });
+  it.effect(
+    "starts local-only, Serve and Quick Tunnel off, when a managed policy keeps clients local",
+    () =>
+      withHarness(
+        lanNetworkInterfaces,
+        Effect.gen(function* () {
+          const environment = yield* DesktopEnvironment.DesktopEnvironment;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+          yield* settings.setServerExposureMode("network-accessible");
+          yield* settings.setTailscaleServe({ enabled: true, port: Option.none() });
+          yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+          yield* fileSystem.writeFileString(
+            environment.path.join(environment.stateDir, "server-runtime.json"),
+            JSON.stringify({
+              version: 1,
+              pid: process.pid,
+              port: 4173,
+              origin: "http://127.0.0.1:4173",
+              startedAt: "2026-01-01T00:00:00.000Z",
+              quickTunnelUrl: "https://policy-blocked.trycloudflare.com/",
+            }),
+          );
 
-        const state = yield* serverExposure.configureFromSettings({ port: 4173 });
-        assert.equal(state.mode, "local-only");
-        const backendConfig = yield* serverExposure.backendConfig;
-        assert.equal(backendConfig.bindHost, "127.0.0.1");
-        assert.isFalse(backendConfig.tailscaleServeEnabled);
-        // Choosing them again while the policy applies does not widen the backend either.
-        yield* serverExposure.setMode("network-accessible");
-        yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
-        assert.equal((yield* serverExposure.backendConfig).bindHost, "127.0.0.1");
-        assert.isFalse((yield* serverExposure.backendConfig).tailscaleServeEnabled);
-        // The saved choice returns once the policy allows it.
-        const saved = yield* settings.get;
-        assert.equal(saved.serverExposureMode, "network-accessible");
-        assert.isTrue(saved.tailscaleServeEnabled);
-      }),
-      {},
-      undefined,
-      undefined,
-      DesktopManagedPolicy.layerTest({
-        schemaVersion: 1,
-        organization: "Example Corp",
-        limits: { clients: ["desktop"] },
-      }),
-    ),
+          const state = yield* serverExposure.configureFromSettings({ port: 4173 });
+          assert.equal(state.mode, "local-only");
+          assert.isFalse(state.tailscaleServeEnabled);
+          assert.isFalse(state.cloudflareQuickTunnelEnabled);
+          const backendConfig = yield* serverExposure.backendConfig;
+          assert.equal(backendConfig.bindHost, "127.0.0.1");
+          assert.isFalse(backendConfig.tailscaleServeEnabled);
+          assert.isFalse(backendConfig.cloudflareQuickTunnelEnabled);
+          // Choosing them again while the policy applies does not widen the backend either.
+          yield* serverExposure.setMode("network-accessible");
+          yield* serverExposure.setTailscaleServeEnabled({ enabled: true });
+          const cloudflareChange = yield* serverExposure.setCloudflareQuickTunnelEnabled({
+            enabled: true,
+          });
+          assert.isFalse(cloudflareChange.requiresRelaunch);
+          assert.isFalse(cloudflareChange.state.cloudflareQuickTunnelEnabled);
+          assert.equal((yield* serverExposure.backendConfig).bindHost, "127.0.0.1");
+          assert.isFalse((yield* serverExposure.backendConfig).tailscaleServeEnabled);
+          assert.isFalse((yield* serverExposure.backendConfig).cloudflareQuickTunnelEnabled);
+          assert.deepEqual(
+            (yield* serverExposure.getAdvertisedEndpoints).map((endpoint) => endpoint.httpBaseUrl),
+            ["http://127.0.0.1:4173/"],
+          );
+          // The saved choice returns once the policy allows it.
+          const saved = yield* settings.get;
+          assert.equal(saved.serverExposureMode, "network-accessible");
+          assert.isFalse(saved.tailscaleServeEnabled);
+          assert.isTrue(saved.cloudflareQuickTunnelEnabled);
+        }),
+        {},
+        undefined,
+        undefined,
+        DesktopManagedPolicy.layerTest({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { clients: ["desktop"] },
+        }),
+      ),
   );
 
   it.effect("persists network-accessible mode and updates backend binding state", () =>
@@ -255,6 +285,7 @@ describe("DesktopServerExposure", () => {
           advertisedHost: "192.168.1.20",
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,
+          cloudflareQuickTunnelEnabled: false,
         });
 
         const backendConfig = yield* serverExposure.backendConfig;
@@ -516,5 +547,143 @@ describe("DesktopServerExposure", () => {
         ZEROCODE_DESKTOP_HTTPS_ENDPOINTS: "https://public.example.test",
       },
     ),
+  );
+
+  it.effect(
+    "toggles Cloudflare Quick Tunnel without relaunch unless tearing down Tailscale Serve",
+    () =>
+      withHarness(
+        emptyNetworkInterfaces,
+        Effect.gen(function* () {
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+
+          yield* settings.load;
+          yield* serverExposure.configureFromSettings({ port: 4173 });
+
+          const enabled = yield* serverExposure.setCloudflareQuickTunnelEnabled({ enabled: true });
+          assert.isFalse(enabled.requiresRelaunch);
+          assert.isTrue(enabled.state.cloudflareQuickTunnelEnabled);
+          assert.isFalse(enabled.state.tailscaleServeEnabled);
+          assert.isTrue((yield* serverExposure.backendConfig).cloudflareQuickTunnelEnabled);
+          assert.isTrue((yield* settings.get).cloudflareQuickTunnelEnabled);
+
+          const disabled = yield* serverExposure.setCloudflareQuickTunnelEnabled({
+            enabled: false,
+          });
+          assert.isFalse(disabled.requiresRelaunch);
+          assert.isFalse(disabled.state.cloudflareQuickTunnelEnabled);
+          assert.isFalse((yield* serverExposure.backendConfig).cloudflareQuickTunnelEnabled);
+          assert.isFalse((yield* settings.get).cloudflareQuickTunnelEnabled);
+
+          // Enable Tailscale Serve, then switch to Cloudflare Quick Tunnel -> relaunch required.
+          const tailscaleOn = yield* serverExposure.setTailscaleServeEnabled({
+            enabled: true,
+            port: 8443,
+          });
+          assert.isTrue(tailscaleOn.requiresRelaunch);
+          assert.isTrue(tailscaleOn.state.tailscaleServeEnabled);
+          assert.isFalse(tailscaleOn.state.cloudflareQuickTunnelEnabled);
+
+          const switchedToCloudflare = yield* serverExposure.setCloudflareQuickTunnelEnabled({
+            enabled: true,
+          });
+          assert.isTrue(switchedToCloudflare.requiresRelaunch);
+          assert.isTrue(switchedToCloudflare.state.cloudflareQuickTunnelEnabled);
+          assert.isFalse(switchedToCloudflare.state.tailscaleServeEnabled);
+          assert.isTrue((yield* serverExposure.backendConfig).cloudflareQuickTunnelEnabled);
+          assert.isFalse((yield* serverExposure.backendConfig).tailscaleServeEnabled);
+
+          // Switching back from Cloudflare Quick Tunnel to Tailscale Serve clears Cloudflare and relaunches.
+          const switchedBackToTailscale = yield* serverExposure.setTailscaleServeEnabled({
+            enabled: true,
+          });
+          assert.isTrue(switchedBackToTailscale.requiresRelaunch);
+          assert.isTrue(switchedBackToTailscale.state.tailscaleServeEnabled);
+          assert.isFalse(switchedBackToTailscale.state.cloudflareQuickTunnelEnabled);
+          assert.isFalse((yield* serverExposure.backendConfig).cloudflareQuickTunnelEnabled);
+          assert.isFalse((yield* settings.get).cloudflareQuickTunnelEnabled);
+        }),
+      ),
+  );
+
+  it.effect(
+    "advertises a live Cloudflare Quick Tunnel URL from server-runtime.json and ignores stale or invalid records",
+    () => {
+      let tailscaleSpawns = 0;
+      return withHarness(
+        emptyNetworkInterfaces,
+        Effect.gen(function* () {
+          const environment = yield* DesktopEnvironment.DesktopEnvironment;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          const runtimePath = environment.path.join(environment.stateDir, "server-runtime.json");
+
+          yield* serverExposure.configureFromSettings({ port: 4173 });
+          yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+          yield* fileSystem.writeFileString(
+            runtimePath,
+            JSON.stringify({
+              version: 1,
+              pid: process.pid,
+              port: 4173,
+              origin: "http://127.0.0.1:4173",
+              startedAt: "2026-01-01T00:00:00.000Z",
+              quickTunnelUrl: "https://quick-demo.trycloudflare.com/",
+            }),
+          );
+
+          const endpoints = yield* serverExposure.getAdvertisedEndpoints;
+          assert.equal(tailscaleSpawns, 0);
+          assert.equal(endpoints.length, 2);
+          assert.deepEqual(endpoints[1], {
+            id: "cloudflare-quick-tunnel:https://quick-demo.trycloudflare.com/",
+            label: "Cloudflare Quick Tunnel",
+            provider: {
+              id: "cloudflare-quick-tunnel",
+              label: "Cloudflare Quick Tunnel",
+              kind: "tunnel",
+              isAddon: true,
+            },
+            httpBaseUrl: "https://quick-demo.trycloudflare.com/",
+            wsBaseUrl: "wss://quick-demo.trycloudflare.com/",
+            reachability: "public",
+            compatibility: {
+              hostedHttpsApp: "compatible",
+              desktopApp: "compatible",
+            },
+            source: "desktop-addon",
+            status: "available",
+            description: "Temporary HTTPS endpoint served by Cloudflare Quick Tunnel.",
+          });
+
+          for (const rawContent of [
+            JSON.stringify({ pid: 0, quickTunnelUrl: "https://stale.trycloudflare.com/" }),
+            JSON.stringify({
+              pid: process.pid,
+              quickTunnelUrl: "http://insecure.trycloudflare.com/",
+            }),
+            JSON.stringify({
+              pid: process.pid,
+              quickTunnelUrl: "https://not-cloudflare.example.com/",
+            }),
+            JSON.stringify({ pid: process.pid, quickTunnelUrl: "https://trycloudflare.com/" }),
+            JSON.stringify({ pid: process.pid, quickTunnelUrl: null }),
+            "{invalid-json",
+          ]) {
+            yield* fileSystem.writeFileString(runtimePath, rawContent);
+            const filtered = yield* serverExposure.getAdvertisedEndpoints;
+            assert.deepEqual(
+              filtered.map((endpoint) => endpoint.httpBaseUrl),
+              ["http://127.0.0.1:4173/"],
+            );
+          }
+        }),
+        {},
+        layerMockSpawner("{}", () => {
+          tailscaleSpawns += 1;
+        }),
+      );
+    },
   );
 });

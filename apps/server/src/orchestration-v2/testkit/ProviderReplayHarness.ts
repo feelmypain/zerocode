@@ -145,6 +145,7 @@ export function makeReplayServerConfig(
       startupPresentation: "browser",
       tailscaleServeEnabled: false,
       tailscaleServePort: 443,
+      cloudflareQuickTunnelEnabled: false,
       desktopBootstrapToken: undefined,
       autoBootstrapProjectFromCwd: false,
       logWebSocketEvents: false,

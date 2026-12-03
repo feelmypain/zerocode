@@ -17,6 +17,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it } from "vite-plus/test";
 
+import * as QuickTunnelService from "../cloud/QuickTunnelService.ts";
 import * as ServerConfig from "../config.ts";
 import * as DirectEndpoints from "./DirectEndpoints.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
@@ -379,6 +380,7 @@ const resolveWithServe = (probeStatus: number) =>
         Layer.provide(
           Layer.mergeAll(
             layerServeConfig(),
+            QuickTunnelService.layerTest,
             layerTailscaleUp,
             layerServeProbe(probeStatus),
             NodeFileSystem.layer,
@@ -410,6 +412,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
           Effect.provide(
             Layer.mergeAll(
               layerServeConfig("192.168.1.10"),
+              QuickTunnelService.layerTest,
               NodeFileSystem.layer,
               layerTailscaleUp,
               Layer.succeed(
@@ -457,5 +460,78 @@ describe("DirectEndpoints Tailscale Serve", () => {
     Effect.gen(function* () {
       expect(yield* resolveWithServe(502)).toEqual([]);
     }),
+  );
+
+  effectIt.effect(
+    "includes the quick-tunnel endpoint only while QuickTunnelService is running",
+    () =>
+      Effect.gen(function* () {
+        const quickTunnelState = yield* Ref.make({
+          enabled: true,
+          status: "running" as const,
+          url: "https://amber-fox-12.trycloudflare.com/",
+          error: null,
+        } as {
+          readonly enabled: boolean;
+          readonly status: "disabled" | "starting" | "running" | "error";
+          readonly url: string | null;
+          readonly error: string | null;
+        });
+        const quickTunnelLayer = Layer.succeed(
+          QuickTunnelService.QuickTunnelService,
+          QuickTunnelService.QuickTunnelService.of({
+            getState: () => Ref.get(quickTunnelState),
+            setEnabled: () => Ref.get(quickTunnelState),
+            changes: Stream.empty,
+            configureTarget: () => Effect.void,
+            startIfConfigured: () => Effect.void,
+          }),
+        );
+        const configLayer = Layer.effect(
+          ServerConfig.ServerConfig,
+          Effect.map(ServerConfig.ServerConfig, (config) => ({
+            ...config,
+            host: "127.0.0.1",
+            port: 3773,
+            tailscaleServeEnabled: false,
+          })),
+        ).pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "zerocode-direct-qt-" })),
+          Layer.provide(NodeServices.layer),
+          Layer.merge(
+            Layer.succeed(ServerEnvironment.ServerEnvironment, {
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("serve-test")),
+              getDescriptor: Effect.die("unused"),
+            }),
+          ),
+        );
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              configLayer,
+              quickTunnelLayer,
+              NodeFileSystem.layer,
+              layerTailscaleUp,
+              layerServeProbe(200),
+            ),
+          ),
+        );
+
+        expect(yield* service.resolveAvailable()).toEqual([
+          { kind: "quick-tunnel", httpBaseUrl: "https://amber-fox-12.trycloudflare.com/" },
+        ]);
+        expect(yield* service.resolve()).toEqual([
+          { kind: "quick-tunnel", httpBaseUrl: "https://amber-fox-12.trycloudflare.com/" },
+        ]);
+
+        yield* Ref.set(quickTunnelState, {
+          enabled: false,
+          status: "disabled",
+          url: null,
+          error: null,
+        });
+        expect(yield* service.resolveAvailable()).toEqual([]);
+        expect(yield* service.resolve()).toEqual([]);
+      }),
   );
 });

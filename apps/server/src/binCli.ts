@@ -184,6 +184,7 @@ const ROOT_BOOLEAN_FLAGS = new Set([
   "log-websocket-events",
   "log-ws-events",
   "tailscale-serve",
+  "cloudflare-tunnel",
   "lan",
 ]);
 const ROOT_NEGATED_BOOLEAN_FLAGS = new Set([
@@ -191,6 +192,7 @@ const ROOT_NEGATED_BOOLEAN_FLAGS = new Set([
   "no-auto-bootstrap-project-from-cwd",
   "no-log-websocket-events",
   "no-tailscale-serve",
+  "no-cloudflare-tunnel",
   "no-lan",
 ]);
 

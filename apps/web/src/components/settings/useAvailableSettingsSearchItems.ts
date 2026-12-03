@@ -10,7 +10,7 @@ import { desktopWslStateAtom } from "~/state/desktopWslState";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, useEnvironmentsWithScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
 import {
@@ -56,6 +56,10 @@ export function useAvailableSettingsSearchItems() {
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const canMaintain = useEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope);
+  const maintainableEnvironmentIds = useEnvironmentsWithScope(
+    environments,
+    AuthEnvironmentMaintainScope,
+  );
   const hasPeerLinkHost = usePeerLinkHosts().length > 0;
   const cloudLinkState = usePrimaryCloudLinkState().data;
   // Same fallback as the Connections row: older servers imply a tunnel from `linked`.
@@ -64,6 +68,13 @@ export function useAvailableSettingsSearchItems() {
     (cloudLinkState?.managedTunnelActive ?? cloudLinkState?.linked ?? false) === true;
   const localEnvironmentDisabled = isLocalEnvironmentDisabled() === true;
   const canManageLocalBackend = !localEnvironmentDisabled && canMaintain;
+  const canManageQuickTunnel =
+    canManageLocalBackend ||
+    environments.some(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        maintainableEnvironmentIds.has(environment.environmentId),
+    );
   const desktopWsl = useEnvironmentQuery(
     isElectron && canManageLocalBackend ? desktopWslStateAtom : null,
     useMessages(),
@@ -78,6 +89,7 @@ export function useAvailableSettingsSearchItems() {
     hasEnvironment,
     hasProviderSettingsEnvironment,
     canManageLocalBackend,
+    canManageQuickTunnel,
     isWslSettingsRowVisible: wslSettingsRowVisible,
     hasThreadAutoSettlement,
     managedTunnelActive,

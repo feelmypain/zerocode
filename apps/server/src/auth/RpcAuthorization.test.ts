@@ -94,6 +94,15 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });
 
+  it("lets readers inspect quick tunnel state and requires maintain scope to toggle it", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverGetQuickTunnelState)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverSetQuickTunnelEnabled)).toBe(
+      AuthEnvironmentMaintainScope,
+    );
+  });
+
   it("rejects unknown RPC method names", () => {
     for (const method of ["server.notRegistered", "toString", "constructor"]) {
       expect(() => requiredScopeForRpcMethod(method)).toThrow(

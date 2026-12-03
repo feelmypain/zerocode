@@ -93,6 +93,7 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DiscordRpcService from "./discordRpc/DiscordRpcService.ts";
+import * as QuickTunnelService from "./cloud/QuickTunnelService.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -275,6 +276,61 @@ it.effect("resends a reveal kind and remote targets that outlast the snapshot ti
       assert.equal(remote.config.shellRevealInFileManagerKind, "file-explorer");
     }
   }),
+);
+
+it.effect(
+  "publishes quick tunnel state transitions and reconciles quick-tunnel direct endpoints",
+  () =>
+    Effect.gen(function* () {
+      const initialQuickTunnel = {
+        enabled: false,
+        status: "disabled" as const,
+        url: null,
+        error: null,
+      };
+      const runningQuickTunnel = {
+        enabled: true,
+        status: "running" as const,
+        url: "https://silver-pine-12.trycloudflare.com/",
+        error: null,
+      };
+      const lanEndpoint = { kind: "lan" as const, httpBaseUrl: "http://192.168.1.10:3773/" };
+      const events = yield* withLateConfigDiscovery(
+        snapshotConfig({
+          directEndpoints: [lanEndpoint],
+          quickTunnel: initialQuickTunnel,
+        }),
+        Stream.empty,
+        {
+          resolveAvailableEditors: () => Effect.succeed([]),
+          resolveFileManagerRevealKind: () => Effect.undefined,
+        },
+        { resolveTargets: () => Effect.succeed([]) },
+        { resolve: () => Effect.succeed([lanEndpoint]) },
+        Stream.make(
+          // Duplicate initial emission must be suppressed.
+          { quickTunnel: initialQuickTunnel, directEndpoints: [lanEndpoint] },
+          { quickTunnel: runningQuickTunnel, directEndpoints: [lanEndpoint] },
+          { quickTunnel: initialQuickTunnel, directEndpoints: [lanEndpoint] },
+        ),
+      ).pipe(Stream.runCollect);
+
+      const items = Array.from(events);
+      assert.equal(items.length, 2);
+      assert.equal(items[0]?.type, "snapshot");
+      if (items[0]?.type === "snapshot") {
+        assert.deepEqual(items[0].config.quickTunnel, runningQuickTunnel);
+        assert.deepEqual(items[0].config.directEndpoints, [
+          lanEndpoint,
+          { kind: "quick-tunnel", httpBaseUrl: "https://silver-pine-12.trycloudflare.com/" },
+        ]);
+      }
+      assert.equal(items[1]?.type, "snapshot");
+      if (items[1]?.type === "snapshot") {
+        assert.deepEqual(items[1].config.quickTunnel, initialQuickTunnel);
+        assert.deepEqual(items[1].config.directEndpoints, [lanEndpoint]);
+      }
+    }),
 );
 
 it.effect("runs editor, remote open target and direct endpoint discovery side by side", () =>
@@ -852,6 +908,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
   Layer.mock(DeviceService.DeviceService)({}),
   DiscordRpcService.layerTest,
+  QuickTunnelService.layerTest,
   Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
   Layer.mock(HostResources.HostResources)({}),

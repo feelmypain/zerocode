@@ -90,6 +90,10 @@
     "./discord-rpc": {
       "types": "./src/discordRpc.ts",
       "import": "./src/discordRpc.ts"
+    },
+    "./quick-tunnel": {
+      "types": "./src/quickTunnel.ts",
+      "import": "./src/quickTunnel.ts"
     }
   },
   "scripts": {

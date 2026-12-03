@@ -4,6 +4,7 @@ import {
   isSharedAddressSpaceHost,
   isTailnetHost,
 } from "@zerocode/shared/hostClassification";
+import { isTryCloudflareHost } from "@zerocode/shared/quickTunnel";
 import type { DesktopSshEnvironmentTarget } from "@zerocode/contracts/ipc";
 import * as Option from "effect/Option";
 
@@ -213,8 +214,13 @@ export function connectionRouteLabel(route: ConnectionRoute): string {
         ? `SSH ${profile.target.username ? `${profile.target.username}@` : ""}${profile.target.hostname}`
         : "SSH";
     }
-    case "public":
-      return routeHostname(route) ?? msg("Remote link");
+    case "public": {
+      const hostname = routeHostname(route);
+      if (hostname !== null && isTryCloudflareHost(hostname)) {
+        return msg("Cloudflare Quick Tunnel");
+      }
+      return hostname ?? msg("Remote link");
+    }
   }
 }
 
@@ -226,8 +232,13 @@ export function connectionRouteLabelText(
   switch (connectionRouteKind(route)) {
     case "loopback":
       return resolve(msg("This device"));
-    case "public":
-      return routeHostname(route) ?? resolve(msg("Remote link"));
+    case "public": {
+      const hostname = routeHostname(route);
+      if (hostname !== null && isTryCloudflareHost(hostname)) {
+        return resolve(msg("Cloudflare Quick Tunnel"));
+      }
+      return hostname ?? resolve(msg("Remote link"));
+    }
     default:
       return connectionRouteLabel(route);
   }

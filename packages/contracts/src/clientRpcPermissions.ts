@@ -32,6 +32,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,
   [WS_METHODS.serverSyncDiscordRpc]: AuthSettingsWriteScope,
   [WS_METHODS.serverReconnectDiscordRpc]: AuthSettingsWriteScope,
+  [WS_METHODS.serverSetQuickTunnelEnabled]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,

@@ -79,6 +79,7 @@ const layerConfig = (overrides: Partial<ServerConfig.ServerConfig["Service"]>) =
         logWebSocketEvents: false,
         tailscaleServeEnabled: false,
         tailscaleServePort: 443,
+        cloudflareQuickTunnelEnabled: false,
         port: 0,
         host: undefined,
         desktopBootstrapToken: undefined,

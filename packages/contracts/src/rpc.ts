@@ -94,6 +94,7 @@ import {
 } from "./auth.ts";
 import { ClientActivityReportInput } from "./background.ts";
 import { DiscordRpcStatus, DiscordRpcSyncInput } from "./discordRpc.ts";
+import { ServerQuickTunnelState, ServerSetQuickTunnelEnabledInput } from "./quickTunnel.ts";
 import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
@@ -643,6 +644,8 @@ export const WS_METHODS = {
   serverGetDiscordRpcState: "server.getDiscordRpcState",
   serverSyncDiscordRpc: "server.syncDiscordRpc",
   serverReconnectDiscordRpc: "server.reconnectDiscordRpc",
+  serverGetQuickTunnelState: "server.getQuickTunnelState",
+  serverSetQuickTunnelEnabled: "server.setQuickTunnelEnabled",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
@@ -1192,6 +1195,18 @@ const WsServerSyncDiscordRpcRpc = Rpc.make(WS_METHODS.serverSyncDiscordRpc, {
 const WsServerReconnectDiscordRpcRpc = Rpc.make(WS_METHODS.serverReconnectDiscordRpc, {
   payload: Schema.Struct({}),
   success: DiscordRpcStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetQuickTunnelStateRpc = Rpc.make(WS_METHODS.serverGetQuickTunnelState, {
+  payload: Schema.Struct({}),
+  success: ServerQuickTunnelState,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerSetQuickTunnelEnabledRpc = Rpc.make(WS_METHODS.serverSetQuickTunnelEnabled, {
+  payload: ServerSetQuickTunnelEnabledInput,
+  success: ServerQuickTunnelState,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2598,6 +2613,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetDiscordRpcStateRpc,
   WsServerSyncDiscordRpcRpc,
   WsServerReconnectDiscordRpcRpc,
+  WsServerGetQuickTunnelStateRpc,
+  WsServerSetQuickTunnelEnabledRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,

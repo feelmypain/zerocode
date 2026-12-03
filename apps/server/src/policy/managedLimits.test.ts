@@ -85,6 +85,18 @@ it.effect("refuses Tailscale Serve when remote clients are not allowed", () =>
   }),
 );
 
+it.effect("refuses Cloudflare Quick Tunnel when remote clients are not allowed", () =>
+  Effect.gen(function* () {
+    const error = yield* ManagedLimits.checkServerReachability(desktopAndLocal, {
+      authPolicy: "loopback-browser",
+      host: undefined,
+      tailscaleServeEnabled: false,
+      cloudflareQuickTunnelEnabled: true,
+    }).pipe(Effect.flip);
+    assert.include(error.message, "Cloudflare Quick Tunnel");
+  }),
+);
+
 it.effect("refuses an auth policy the clients list leaves out", () =>
   Effect.gen(function* () {
     const error = yield* ManagedLimits.checkServerReachability(policy({ clients: ["desktop"] }), {
@@ -109,10 +121,18 @@ it.effect("refuses unsafe-no-auth under any policy file, even one without limits
 );
 
 it.effect("allows the clients the policy lists", () =>
-  ManagedLimits.checkServerReachability(policy({ clients: ["remote"] }), {
-    authPolicy: "remote-reachable",
-    host: "0.0.0.0",
-    tailscaleServeEnabled: true,
+  Effect.gen(function* () {
+    yield* ManagedLimits.checkServerReachability(policy({ clients: ["remote"] }), {
+      authPolicy: "remote-reachable",
+      host: "0.0.0.0",
+      tailscaleServeEnabled: true,
+    });
+    yield* ManagedLimits.checkServerReachability(policy({ clients: ["remote"] }), {
+      authPolicy: "remote-reachable",
+      host: "127.0.0.1",
+      tailscaleServeEnabled: false,
+      cloudflareQuickTunnelEnabled: true,
+    });
   }),
 );
 
@@ -331,7 +351,9 @@ it.effect(
           },
           Services: {
             "svc:zerocode": {
-              Web: { "zerocode:443": { Handlers: { "/zerocode": { Proxy: "http://127.0.0.1:3773" } } } },
+              Web: {
+                "zerocode:443": { Handlers: { "/zerocode": { Proxy: "http://127.0.0.1:3773" } } },
+              },
             },
           },
         }),

@@ -22,6 +22,7 @@ import {
   type DesktopServerExposureState,
   type DesktopWslState,
   EnvironmentId,
+  type HttpsTunnelProvider,
   resolveEnvironmentMachineKind,
 } from "@zerocode/contracts";
 import {
@@ -135,10 +136,14 @@ import {
   toDesktopPairingLinkRecord,
   toDesktopClientSessionRecord,
   selectPairingEndpoint,
+  isCloudflareQuickTunnelEndpoint,
   isServerNetworkAccessible,
   isTailscaleHttpsEndpoint,
+  mergeAdvertisedEndpointsWithQuickTunnel,
+  resolveActiveHttpsTunnelProvider,
   endpointDefaultPreferenceKey,
 } from "./ConnectionsSettings.logic";
+import { RemoteHttpsTunnelSettings } from "./RemoteHttpsTunnelSettings";
 import {
   AdvertisedEndpointListRow,
   AuthorizedClientsHeaderAction,
@@ -395,6 +400,12 @@ function ConnectionsSettingsContent({
     useState<EnvironmentId | null>(null);
   const [isUpdatingDesktopServerExposure, setIsUpdatingDesktopServerExposure] = useState(false);
   const [isUpdatingTailscaleServe, setIsUpdatingTailscaleServe] = useState(false);
+  const [isUpdatingQuickTunnel, setIsUpdatingQuickTunnel] = useState(false);
+  const [pendingQuickTunnelProvider, setPendingQuickTunnelProvider] =
+    useState<HttpsTunnelProvider | null>(null);
+  const [quickTunnelMutationError, setQuickTunnelMutationError] = useState<string | null>(null);
+  const [switchTailscaleToCloudflareDialogOpen, setSwitchTailscaleToCloudflareDialogOpen] =
+    useState(false);
   const [isUpdatingWslBackend, setIsUpdatingWslBackend] = useState(false);
   const [desktopWslMutationError, setDesktopWslMutationError] = useState<string | null>(null);
   type PendingWslChange =
@@ -414,9 +425,15 @@ function ConnectionsSettingsContent({
     DesktopServerExposureState["mode"] | null
   >(null);
   const primaryServerConfig = primaryEnvironment?.serverConfig ?? null;
+  const accessServerConfig = accessEnvironment?.serverConfig ?? null;
   // Turning remote access off stays possible; only the way in is managed.
   const remoteClientsDenial = managedCapabilityDenial(
     primaryServerConfig?.managedPolicy,
+    "remoteClients",
+    m,
+  );
+  const accessRemoteClientsDenial = managedCapabilityDenial(
+    accessServerConfig?.managedPolicy,
     "remoteClients",
     m,
   );
@@ -452,6 +469,9 @@ function ConnectionsSettingsContent({
   });
   const revokeClient = useAtomCommand(authEnvironment.revokeClient, { reportFailure: false });
   const revokeOtherClients = useAtomCommand(authEnvironment.revokeOtherClients, {
+    reportFailure: false,
+  });
+  const setQuickTunnelEnabled = useAtomCommand(serverEnvironment.setQuickTunnelEnabled, {
     reportFailure: false,
   });
   const desktopNetworkAccess = useEnvironmentQuery(
@@ -560,6 +580,7 @@ function ConnectionsSettingsContent({
     if (!isTailscaleServePortValid) return;
     setIsUpdatingTailscaleServe(true);
     setDesktopServerExposureMutationError(null);
+    setQuickTunnelMutationError(null);
     const settled = await settlePromise(async () => {
       await desktopBridge.setTailscaleServeEnabled({
         enabled: true,
@@ -602,6 +623,7 @@ function ConnectionsSettingsContent({
       return;
     setIsUpdatingTailscaleServe(true);
     setDesktopServerExposureMutationError(null);
+    setQuickTunnelMutationError(null);
     const settled = await settlePromise(async () => {
       await desktopBridge.setTailscaleServeEnabled({
         enabled: false,
@@ -630,6 +652,115 @@ function ConnectionsSettingsContent({
 
   const handleStartTailscaleServeDisable = (_endpoint: AdvertisedEndpoint) => {
     setDisableTailscaleServeDialogOpen(true);
+  };
+
+  const showDesktopTailscale = canManageLocalBackend && Boolean(desktopBridge);
+  const accessQuickTunnelState = accessServerConfig?.quickTunnel ?? null;
+  const canManageAccessQuickTunnel =
+    accessEnvironmentId !== null &&
+    canMaintain &&
+    (isPrimaryAccess || accessEnvironment?.connection.phase === "connected");
+  const showHttpsTunnelSettings = showDesktopTailscale || canManageAccessQuickTunnel;
+
+  const handleSetCloudflareQuickTunnelEnabled = async (enabled: boolean) => {
+    if (
+      accessEnvironmentId === null ||
+      !readEnvironmentScope(accessEnvironmentId, AuthEnvironmentMaintainScope)
+    ) {
+      return;
+    }
+    setIsUpdatingQuickTunnel(true);
+    setPendingQuickTunnelProvider(enabled ? "cloudflare" : "none");
+    setQuickTunnelMutationError(null);
+    if (showDesktopTailscale && desktopBridge) {
+      const persisted = await settlePromise(() =>
+        desktopBridge.setCloudflareQuickTunnelEnabled({ enabled }),
+      );
+      if (persisted._tag === "Failure") {
+        const error = Cause.squash(persisted.cause);
+        const message =
+          error instanceof Error
+            ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+            : enabled
+              ? gt("Failed to enable Cloudflare Quick Tunnel.")
+              : gt("Failed to disable Cloudflare Quick Tunnel.");
+        setQuickTunnelMutationError(message);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: enabled
+              ? gt("Could not start Cloudflare Quick Tunnel")
+              : gt("Could not stop Cloudflare Quick Tunnel"),
+            description: message,
+          }),
+        );
+        setIsUpdatingQuickTunnel(false);
+        setPendingQuickTunnelProvider(null);
+        return;
+      }
+      refreshDesktopNetworkAccessState();
+    }
+    const result = await setQuickTunnelEnabled({
+      environmentId: accessEnvironmentId,
+      input: { enabled },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      const message =
+        error instanceof Error
+          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+          : enabled
+            ? gt("Failed to enable Cloudflare Quick Tunnel.")
+            : gt("Failed to disable Cloudflare Quick Tunnel.");
+      setQuickTunnelMutationError(message);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: enabled
+            ? gt("Could not start Cloudflare Quick Tunnel")
+            : gt("Could not stop Cloudflare Quick Tunnel"),
+          description: message,
+        }),
+      );
+    }
+    setIsUpdatingQuickTunnel(false);
+    setPendingQuickTunnelProvider(null);
+  };
+
+  const handleConfirmSwitchTailscaleToCloudflare = async () => {
+    if (
+      !desktopBridge ||
+      primaryEnvironmentId === null ||
+      !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
+    ) {
+      return;
+    }
+    setIsUpdatingQuickTunnel(true);
+    setPendingQuickTunnelProvider("cloudflare");
+    setQuickTunnelMutationError(null);
+    setDesktopServerExposureMutationError(null);
+    const settled = await settlePromise(async () => {
+      await desktopBridge.setCloudflareQuickTunnelEnabled({ enabled: true });
+      refreshDesktopNetworkAccessState();
+      setSwitchTailscaleToCloudflareDialogOpen(false);
+    });
+    if (settled._tag === "Failure") {
+      const error = Cause.squash(settled.cause);
+      const message =
+        error instanceof Error
+          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+          : gt("Failed to switch to Cloudflare Quick Tunnel.");
+      setQuickTunnelMutationError(message);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Could not switch to Cloudflare Quick Tunnel"),
+          description: message,
+        }),
+      );
+    }
+    setIsUpdatingQuickTunnel(false);
+    setPendingQuickTunnelProvider(null);
   };
 
   const handleRevokeDesktopPairingLink = async (id: string) => {
@@ -841,24 +972,63 @@ function ConnectionsSettingsContent({
     }
   };
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
+  const activeHttpsTunnelProvider = resolveActiveHttpsTunnelProvider({
+    desktopExposureState: showDesktopTailscale ? desktopServerExposureState : null,
+    tailscaleAvailable: showDesktopTailscale && tailscaleHttpsEndpoint?.status === "available",
+    quickTunnel: accessQuickTunnelState,
+  });
+  const handleSelectHttpsTunnelProvider = (next: HttpsTunnelProvider) => {
+    if (next === activeHttpsTunnelProvider) return;
+    if (next !== "none" && accessRemoteClientsDenial !== undefined) return;
+    if (next === "tailscale") {
+      if (showDesktopTailscale && tailscaleHttpsEndpoint) {
+        handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
+      }
+      return;
+    }
+    if (next === "cloudflare") {
+      const tailscaleActive =
+        showDesktopTailscale &&
+        (desktopServerExposureState?.tailscaleServeEnabled === true ||
+          tailscaleHttpsEndpoint?.status === "available");
+      if (tailscaleActive) {
+        setSwitchTailscaleToCloudflareDialogOpen(true);
+        return;
+      }
+      void handleSetCloudflareQuickTunnelEnabled(true);
+      return;
+    }
+    if (activeHttpsTunnelProvider === "tailscale") {
+      setDisableTailscaleServeDialogOpen(true);
+      return;
+    }
+    void handleSetCloudflareQuickTunnelEnabled(false);
+  };
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
-    ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
+    ? desktopAdvertisedEndpoints.filter(
+        (endpoint) =>
+          !isTailscaleHttpsEndpoint(endpoint) && !isCloudflareQuickTunnelEndpoint(endpoint),
+      )
     : [];
-  const visibleDesktopAdvertisedEndpoints = tailscaleHttpsEndpoint
-    ? [...visibleDesktopNetworkAdvertisedEndpoints, tailscaleHttpsEndpoint]
-    : visibleDesktopNetworkAdvertisedEndpoints;
+  const baseAccessAdvertisedEndpoints =
+    isPrimaryAccess && desktopBridge
+      ? tailscaleHttpsEndpoint
+        ? [...visibleDesktopNetworkAdvertisedEndpoints, tailscaleHttpsEndpoint]
+        : visibleDesktopNetworkAdvertisedEndpoints
+      : EMPTY_ADVERTISED_ENDPOINTS;
+  const visibleAccessAdvertisedEndpoints = mergeAdvertisedEndpointsWithQuickTunnel(
+    baseAccessAdvertisedEndpoints,
+    accessQuickTunnelState,
+  );
   const defaultDesktopNetworkAdvertisedEndpoint = selectPairingEndpoint(
     visibleDesktopNetworkAdvertisedEndpoints,
     defaultAdvertisedEndpointKey,
   );
-  const defaultDesktopAdvertisedEndpoint =
-    defaultDesktopNetworkAdvertisedEndpoint ??
-    selectPairingEndpoint(
-      tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],
-      defaultAdvertisedEndpointKey,
-    );
-  const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
-    ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
+  const defaultAccessAdvertisedEndpoint =
+    selectPairingEndpoint(visibleAccessAdvertisedEndpoints, defaultAdvertisedEndpointKey) ??
+    defaultDesktopNetworkAdvertisedEndpoint;
+  const defaultAccessAdvertisedEndpointKey = defaultAccessAdvertisedEndpoint
+    ? endpointDefaultPreferenceKey(defaultAccessAdvertisedEndpoint)
     : null;
   const handleSetDefaultAdvertisedEndpoint = (endpoint: AdvertisedEndpoint) => {
     setDefaultAdvertisedEndpointKey(endpointDefaultPreferenceKey(endpoint));
@@ -882,7 +1052,7 @@ function ConnectionsSettingsContent({
             <AdvertisedEndpointListRow
               key={endpoint.id}
               endpoint={endpoint}
-              isDefault={endpointKey === defaultDesktopAdvertisedEndpointKey}
+              isDefault={endpointKey === defaultAccessAdvertisedEndpointKey}
               onSetDefault={handleSetDefaultAdvertisedEndpoint}
               onSetupTailscaleServe={handleStartTailscaleServeSetup}
               onDisableTailscaleServe={handleStartTailscaleServeDisable}
@@ -1142,35 +1312,6 @@ function ConnectionsSettingsContent({
     );
   };
 
-  const renderTailscaleRow = () => (
-    <SettingsRow
-      title={searchableSetting("tailscale-https").title}
-      description={
-        tailscaleHttpsEndpoint
-          ? tailscaleHttpsEndpoint.status === "available"
-            ? tailscaleHttpsEndpoint.httpBaseUrl
-            : gt("Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.")
-          : missingTailscaleEndpointDescription(desktopServerExposureState, m)
-      }
-      control={
-        tailscaleHttpsEndpoint ? (
-          <Switch
-            checked={tailscaleHttpsEndpoint.status === "available"}
-            disabled={isUpdatingTailscaleServe}
-            onCheckedChange={(checked) => {
-              if (checked) {
-                handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
-                return;
-              }
-              handleStartTailscaleServeDisable(tailscaleHttpsEndpoint);
-            }}
-            aria-label={gt("Enable Tailscale HTTPS")}
-          />
-        ) : null
-      }
-      managed={tailscaleHttpsEndpoint?.status === "available" ? undefined : remoteClientsDenial}
-    />
-  );
   const newestPairingLink = visibleDesktopPairingLinks.find(
     (pairingLink) => pairingLink.id === newestPairingLinkId,
   );
@@ -1180,9 +1321,9 @@ function ConnectionsSettingsContent({
   ) => (
     <PairingClientsList
       servedByEnvironment={isPrimaryAccess}
-      endpointUrl={desktopServerExposureState?.endpointUrl}
-      endpoints={visibleDesktopAdvertisedEndpoints}
-      defaultEndpointKey={defaultDesktopAdvertisedEndpointKey}
+      endpointUrl={isPrimaryAccess ? desktopServerExposureState?.endpointUrl : null}
+      endpoints={visibleAccessAdvertisedEndpoints}
+      defaultEndpointKey={defaultAccessAdvertisedEndpointKey}
       isLoading={isLoadingDesktopAccessManagement}
       pairingLinks={pairingLinks}
       createdPairingCredentials={createdPairingCredentials}
@@ -1283,7 +1424,6 @@ function ConnectionsSettingsContent({
     />
   );
 
-  const accessServerConfig = accessEnvironment?.serverConfig ?? null;
   const accessPolicy = accessServerConfig?.managedPolicy;
   const previewTunnelDenial =
     managedCapabilityDenial(accessPolicy, "previewTunnel", m) ??
@@ -1391,12 +1531,36 @@ function ConnectionsSettingsContent({
               <>
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
-                {renderTailscaleRow()}
-                {renderWslRow()}
               </>
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
             ) : null}
+            {showHttpsTunnelSettings ? (
+              <RemoteHttpsTunnelSettings
+                activeProvider={activeHttpsTunnelProvider}
+                showTailscaleOption={showDesktopTailscale}
+                tailscaleEndpoint={showDesktopTailscale ? tailscaleHttpsEndpoint : null}
+                tailscaleUnavailableHint={missingTailscaleEndpointDescription(
+                  desktopServerExposureState,
+                  m,
+                )}
+                isUpdatingTailscale={isUpdatingTailscaleServe}
+                canManageQuickTunnel={canManageAccessQuickTunnel}
+                quickTunnel={accessQuickTunnelState}
+                isUpdatingQuickTunnel={isUpdatingQuickTunnel}
+                pendingProvider={pendingQuickTunnelProvider}
+                quickTunnelMutationError={quickTunnelMutationError}
+                remoteClientsDenial={accessRemoteClientsDenial}
+                onSelectProvider={handleSelectHttpsTunnelProvider}
+                onConfigureTailscalePort={
+                  showDesktopTailscale && tailscaleHttpsEndpoint
+                    ? () => handleStartTailscaleServeSetup(tailscaleHttpsEndpoint)
+                    : undefined
+                }
+                onRetryQuickTunnel={() => void handleSetCloudflareQuickTunnelEnabled(true)}
+              />
+            ) : null}
+            {canManageLocalBackend && desktopBridge ? renderWslRow() : null}
             {canReadRelay || canManageRelay ? (
               <CloudLinkRow
                 environmentId={accessEnvironmentId}
@@ -1729,6 +1893,49 @@ function ConnectionsSettingsContent({
               </AlertDialogFooter>
             </AlertDialogPopup>
           </AlertDialog>
+          <AlertDialog
+            open={switchTailscaleToCloudflareDialogOpen && canManageLocalBackend}
+            onOpenChange={(open) => {
+              if (isUpdatingQuickTunnel) return;
+              setSwitchTailscaleToCloudflareDialogOpen(open);
+            }}
+          >
+            <AlertDialogPopup>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  <T>Switch to Cloudflare Quick Tunnel?</T>
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  <T>
+                    ZeroCode will restart the local backend to turn off Tailscale Serve and start a
+                    temporary try.cloudflare.com HTTPS tunnel.
+                  </T>
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogClose
+                  disabled={isUpdatingQuickTunnel}
+                  render={<Button variant="outline" disabled={isUpdatingQuickTunnel} />}
+                >
+                  <T>Cancel</T>
+                </AlertDialogClose>
+                <Button
+                  variant="default"
+                  onClick={() => void handleConfirmSwitchTailscaleToCloudflare()}
+                  disabled={isUpdatingQuickTunnel || !canManageLocalBackend}
+                >
+                  {isUpdatingQuickTunnel ? (
+                    <>
+                      <Spinner size="sm" />
+                      <T>Restarting…</T>
+                    </>
+                  ) : (
+                    gt("Restart and switch")
+                  )}
+                </Button>
+              </AlertDialogFooter>
+            </AlertDialogPopup>
+          </AlertDialog>
           <Dialog
             open={pendingTailscaleServeEndpoint !== null}
             onOpenChange={(open) => {
@@ -1739,13 +1946,23 @@ function ConnectionsSettingsContent({
             <DialogPopup className="max-w-md">
               <DialogHeader>
                 <DialogTitle>
-                  <T>Set up Tailscale HTTPS?</T>
+                  {activeHttpsTunnelProvider === "tailscale"
+                    ? gt("Change Tailscale HTTPS port?")
+                    : gt("Set up Tailscale HTTPS?")}
                 </DialogTitle>
                 <DialogDescription>
-                  <T>
-                    ZeroCode will restart the local backend with Tailscale Serve enabled and ask
-                    Tailscale to proxy HTTPS traffic to this backend.
-                  </T>
+                  {activeHttpsTunnelProvider === "cloudflare" ? (
+                    <T>
+                      ZeroCode will restart the local backend with Tailscale Serve enabled, turn off
+                      Cloudflare Quick Tunnel, and ask Tailscale to proxy HTTPS traffic to this
+                      backend.
+                    </T>
+                  ) : (
+                    <T>
+                      ZeroCode will restart the local backend with Tailscale Serve enabled and ask
+                      Tailscale to proxy HTTPS traffic to this backend.
+                    </T>
+                  )}
                 </DialogDescription>
               </DialogHeader>
               <DialogPanel>
@@ -1804,6 +2021,8 @@ function ConnectionsSettingsContent({
                       <Spinner size="sm" />
                       <T>Restarting…</T>
                     </>
+                  ) : activeHttpsTunnelProvider === "tailscale" ? (
+                    gt("Save")
                   ) : (
                     gt("Enable")
                   )}

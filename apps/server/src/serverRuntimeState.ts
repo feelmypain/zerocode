@@ -19,6 +19,7 @@ export const PersistedServerRuntimeState = Schema.Struct({
   origin: Schema.String,
   // Dev is single-origin: browsers must pair through this URL, not `origin`.
   devUrl: Schema.optional(Schema.String),
+  quickTunnelUrl: Schema.optional(Schema.String),
   startedAt: Schema.String,
   serviceManaged: Schema.optional(Schema.Boolean),
   serverVersion: Schema.optional(Schema.String),
@@ -67,6 +68,7 @@ export const makePersistedServerRuntimeState = (input: {
     "host" | "privateNetworkOnly" | "devUrl"
   >;
   readonly port: number;
+  readonly quickTunnelUrl?: string | undefined;
   readonly serviceManaged?: boolean;
   readonly managedPolicy?: PersistedServerRuntimeState["managedPolicy"];
 }): Effect.Effect<PersistedServerRuntimeState> =>
@@ -78,6 +80,7 @@ export const makePersistedServerRuntimeState = (input: {
     port: input.port,
     origin: runtimeOriginForConfig(input.config, input.port),
     ...(input.config.devUrl ? { devUrl: input.config.devUrl.toString() } : {}),
+    ...(input.quickTunnelUrl ? { quickTunnelUrl: input.quickTunnelUrl } : {}),
     startedAt: DateTime.formatIso(now),
     ...(input.serviceManaged ? { serviceManaged: true } : {}),
     serverVersion: packageJson.version,

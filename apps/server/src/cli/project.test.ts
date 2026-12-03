@@ -86,6 +86,7 @@ const makeConfig = (baseDir: string) =>
       logWebSocketEvents: false,
       tailscaleServeEnabled: false,
       tailscaleServePort: 443,
+      cloudflareQuickTunnelEnabled: false,
     } satisfies ServerConfig.ServerConfig["Service"];
   });
 

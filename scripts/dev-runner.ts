@@ -21,7 +21,13 @@ import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess } from "effect/process";
 
 import { defaultDevMemoryLimitBytes, enforceDevMemoryLimit } from "./lib/dev-memory-limit.ts";
-import { type DevShareError, shareDevServer, unshareDevServer } from "./lib/dev-share.ts";
+import {
+  type DevShareError,
+  type DevShareProvider,
+  shareDevServer,
+  shareDevServerWithCloudflare,
+  unshareDevServer,
+} from "./lib/dev-share.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 
 Object.assign(process.env, loadRepoEnv());
@@ -718,6 +724,58 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
   }
 });
 
+const DEV_SHARE_PROVIDERS = [
+  "tailscale",
+  "cloudflare",
+] as const satisfies ReadonlyArray<DevShareProvider>;
+const DEV_SHARE_PROVIDER_SET: ReadonlySet<string> = new Set(DEV_SHARE_PROVIDERS);
+const BOOLEAN_FLAG_LITERALS = new Set(["true", "false", "yes", "no", "on", "off", "1", "0"]);
+
+export function normalizeDevRunnerShareArgs(args: ReadonlyArray<string>): ReadonlyArray<string> {
+  const normalized: Array<string> = [];
+  let afterEndOfOptions = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
+    if (afterEndOfOptions) {
+      normalized.push(arg);
+      continue;
+    }
+    if (arg === "--") {
+      afterEndOfOptions = true;
+      normalized.push(arg);
+      continue;
+    }
+    if (arg.startsWith("--share=")) {
+      const value = arg.slice("--share=".length);
+      if (BOOLEAN_FLAG_LITERALS.has(value.toLowerCase())) {
+        normalized.push(arg);
+      } else {
+        normalized.push("--share", `--share-provider=${value}`);
+      }
+      continue;
+    }
+    if (arg === "--share") {
+      const next = args[index + 1];
+      if (next !== undefined && DEV_SHARE_PROVIDER_SET.has(next)) {
+        normalized.push("--share", `--share-provider=${next}`);
+        index += 1;
+        continue;
+      }
+    }
+    normalized.push(arg);
+  }
+  return normalized;
+}
+
+export function resolveShareProvider(input: {
+  readonly share: boolean | undefined;
+  readonly shareProvider?: DevShareProvider | undefined;
+}): DevShareProvider | null {
+  if (input.share === false) return null;
+  if (input.share === true) return input.shareProvider ?? "tailscale";
+  return input.shareProvider ?? null;
+}
+
 interface DevRunnerCliInput {
   readonly mode: DevMode;
   readonly zerocodeHome: string | undefined;
@@ -728,7 +786,8 @@ interface DevRunnerCliInput {
   readonly port: number | undefined;
   readonly devUrl: URL | undefined;
   readonly dryRun: boolean;
-  readonly share: boolean;
+  readonly share: boolean | undefined;
+  readonly shareProvider?: DevShareProvider | undefined;
   readonly seed?: boolean | undefined;
   readonly built: boolean;
   readonly memoryLimitGb?: number | undefined;
@@ -738,6 +797,7 @@ interface DevRunnerCliInput {
 export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput")(function* (
   input: DevRunnerCliInput,
 ) {
+  const shareProvider = resolveShareProvider(input);
   const { portOffset, devInstance } = yield* OffsetConfig.pipe(
     Effect.mapError(
       (cause) =>
@@ -756,7 +816,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     return yield* new DevRunnerHostNotProxiableError({ mode: input.mode, host: input.host });
   }
 
-  if (input.built && (input.mode !== "dev" || !input.share)) {
+  if (input.built && (input.mode !== "dev" || shareProvider === null)) {
     return yield* new DevRunnerBuiltNeedsShareError({ mode: input.mode });
   }
 
@@ -808,8 +868,10 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
       : "";
   const baseDir = env.ZEROCODE_HOME ?? (yield* DEFAULT_ZEROCODE_HOME);
 
+  const shareSuffix = shareProvider !== null ? ` share=${shareProvider}` : "";
+
   yield* Effect.logInfo(
-    `[dev-runner] mode=${input.mode} source=${source}${selectionSuffix} serverPort=${String(env.ZEROCODE_PORT)} webPort=${String(env.PORT)} baseDir=${baseDir}`,
+    `[dev-runner] mode=${input.mode} source=${source}${selectionSuffix} serverPort=${String(env.ZEROCODE_PORT)} webPort=${String(env.PORT)} baseDir=${baseDir}${shareSuffix}`,
   );
 
   // Before the share block: --dry-run only resolves and prints. Sharing would
@@ -821,7 +883,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
 
   const sharedWebPort = BASE_WEB_PORT + webOffset;
   let built = false;
-  if (input.share) {
+  if (shareProvider !== null) {
     if (input.mode === "dev:server") {
       yield* Effect.logInfo("[dev-runner] --share has no effect for dev:server (no web server).");
     } else if (input.mode === "dev:desktop") {
@@ -829,53 +891,69 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
         "[dev-runner] --share is not supported for dev:desktop (the renderer is pinned to loopback). Use `dev`, which runs the whole browser stack.",
       );
     } else {
-      // acquireRelease, not share-then-addFinalizer: the mapping outlives this
-      // process (and reboots), so the cleanup has to be registered atomically
-      // with creating it. An interrupt landing in between would otherwise
-      // leave a mapping pointing at a port nothing is listening on.
-      const shared = yield* Effect.acquireRelease(
-        shareDevServer({
-          webPort: sharedWebPort,
-          // The backend binds 127.0.0.1 unless --host changes it. A wildcard
-          // still answers there; `--host ::1` binds only the IPv6 loopback, and
-          // `localhost` binds whichever loopback Node resolves first.
-          ...(input.built
-            ? {
-                localTarget: {
-                  port: Number(env.ZEROCODE_PORT),
-                  host: sharedBackendTargetHost(input.host),
-                },
-              }
-            : {}),
-        }),
-        () =>
-          unshareDevServer(sharedWebPort).pipe(
-            Effect.flatMap((result) =>
-              result.cleared
-                ? Effect.void
-                : Effect.logWarning(
-                    `[dev-runner] could not remove the tailnet mapping for port ${String(sharedWebPort)}${
-                      result.explanation ? `: ${result.explanation}` : ""
-                    }. Remove it with \`tailscale serve --https=${String(sharedWebPort)} --set-path=/ off\`.`,
+      const localTarget = input.built
+        ? {
+            port: Number(env.ZEROCODE_PORT),
+            host: sharedBackendTargetHost(input.host),
+          }
+        : undefined;
+      const shared =
+        shareProvider === "cloudflare"
+          ? yield* shareDevServerWithCloudflare({
+              webPort: sharedWebPort,
+              baseDir,
+              ...(localTarget !== undefined ? { localTarget } : {}),
+            }).pipe(
+              Effect.tapError((error: DevShareError) =>
+                Effect.logWarning(
+                  `[dev-runner] could not share on try.cloudflare.com: ${error.message}${
+                    error.hint ? ` — ${error.hint}` : ""
+                  }`,
+                ),
+              ),
+              Effect.option,
+              Effect.map(Option.getOrUndefined),
+            )
+          : // acquireRelease, not share-then-addFinalizer: the mapping outlives this
+            // process (and reboots), so the cleanup has to be registered atomically
+            // with creating it. An interrupt landing in between would otherwise
+            // leave a mapping pointing at a port nothing is listening on.
+            yield* Effect.acquireRelease(
+              shareDevServer({
+                webPort: sharedWebPort,
+                // The backend binds 127.0.0.1 unless --host changes it. A wildcard
+                // still answers there; `--host ::1` binds only the IPv6 loopback, and
+                // `localhost` binds whichever loopback Node resolves first.
+                ...(localTarget !== undefined ? { localTarget } : {}),
+              }),
+              () =>
+                unshareDevServer(sharedWebPort).pipe(
+                  Effect.flatMap((result) =>
+                    result.cleared
+                      ? Effect.void
+                      : Effect.logWarning(
+                          `[dev-runner] could not remove the tailnet mapping for port ${String(sharedWebPort)}${
+                            result.explanation ? `: ${result.explanation}` : ""
+                          }. Remove it with \`tailscale serve --https=${String(sharedWebPort)} --set-path=/ off\`.`,
+                        ),
                   ),
-            ),
-          ),
-      ).pipe(
-        Effect.tapError((error: DevShareError) =>
-          Effect.logWarning(
-            `[dev-runner] could not share on the tailnet: ${error.message}${
-              error.hint ? ` — ${error.hint}` : ""
-            }`,
-          ),
-        ),
-        Effect.option,
-        Effect.map(Option.getOrUndefined),
-      );
+                ),
+            ).pipe(
+              Effect.tapError((error: DevShareError) =>
+                Effect.logWarning(
+                  `[dev-runner] could not share on the tailnet: ${error.message}${
+                    error.hint ? ` — ${error.hint}` : ""
+                  }`,
+                ),
+              ),
+              Effect.option,
+              Effect.map(Option.getOrUndefined),
+            );
 
       if (shared) {
-        // The app is reached from the tailnet origin. Vite already allows
-        // *.ts.net hosts; the backend needs the origin for credentialed
-        // requests that bypass the proxy (desktop renderer, direct calls).
+        // The app is reached from the shared HTTPS origin. Vite already allows
+        // *.ts.net and *.trycloudflare.com hosts; the backend needs the origin for
+        // credentialed requests that bypass the proxy (desktop renderer, direct calls).
         env.ZEROCODE_DEV_ALLOWED_ORIGINS = [
           env.ZEROCODE_DEV_ALLOWED_ORIGINS,
           new URL(shared.url).origin,
@@ -890,15 +968,21 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
           env.ZEROCODE_BUILT_DEV = "1";
         } else if (env.ZEROCODE_BUNDLED_DEV === undefined) {
           // A shared origin serves a remote browser, where unbundled dev's
-          // per-module requests each pay a tailnet round trip — a cold module
+          // per-module requests each pay a remote round trip — a cold module
           // graph takes minutes to first paint. Bundled dev collapses that to a
           // few chunk requests.
           env.ZEROCODE_BUNDLED_DEV = "1";
         }
-        yield* Effect.logInfo(`[dev-runner] shared on tailnet: ${shared.url}`);
+        yield* Effect.logInfo(
+          shareProvider === "cloudflare"
+            ? `[dev-runner] shared on try.cloudflare.com: ${shared.url}`
+            : `[dev-runner] shared on tailnet: ${shared.url}`,
+        );
       } else if (input.built) {
         yield* Effect.logWarning(
-          "[dev-runner] --built needs the tailnet share; running the Vite dev server instead.",
+          shareProvider === "cloudflare"
+            ? "[dev-runner] --built needs the try.cloudflare.com share; running the Vite dev server instead."
+            : "[dev-runner] --built needs the tailnet share; running the Vite dev server instead.",
         );
       }
     }
@@ -1024,9 +1108,15 @@ const devRunnerCli = Command.make("dev-runner", {
   ),
   share: Flag.Boolean("share").pipe(
     Flag.withDescription(
-      "Publish the web dev server on this machine's tailnet over HTTPS (via `tailscale serve`) and print the pairing URL for it. Removed again on exit.",
+      "Publish the web dev server over HTTPS (`--share` / `--share=tailscale` via `tailscale serve`, or `--share=cloudflare` via a temporary try.cloudflare.com quick tunnel). Removed on exit.",
     ),
-    Flag.withDefault(false),
+    Flag.optional,
+    Flag.map(Option.getOrUndefined),
+  ),
+  shareProvider: Flag.Literals("share-provider", DEV_SHARE_PROVIDERS).pipe(
+    Flag.withDescription("HTTPS share provider to use with --share (`tailscale` or `cloudflare`)."),
+    Flag.optional,
+    Flag.map(Option.getOrUndefined),
   ),
   seed: Flag.Boolean("seed").pipe(
     Flag.withDescription(
@@ -1071,9 +1161,7 @@ if (import.meta.main) {
   // runMain interrupts (running finalizers such as the --share unmapping) only
   // on SIGINT/SIGTERM; a closed terminal or dropped SSH session sends SIGHUP.
   process.on("SIGHUP", () => process.kill(process.pid, "SIGTERM"));
-  Command.run(devRunnerCli, { version: "0.0.0" }).pipe(
-    Effect.scoped,
-    Effect.provide(cliRuntimeLayer),
-    NodeRuntime.runMain,
-  );
+  Command.runWith(devRunnerCli, { version: "0.0.0" })(
+    normalizeDevRunnerShareArgs(process.argv.slice(2)),
+  ).pipe(Effect.scoped, Effect.provide(cliRuntimeLayer), NodeRuntime.runMain);
 }

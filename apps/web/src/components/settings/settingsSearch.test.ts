@@ -163,6 +163,7 @@ describe("searchSettings", () => {
       "zerocode-connect",
       "hold-webhooks-while-offline",
       "tailscale-https",
+      "cloudflare-quick-tunnel",
       "wsl-backend",
       "auto-settle-inactive-threads",
       "auto-settle-merged-threads",
@@ -214,6 +215,42 @@ describe("searchSettings", () => {
     // Hosted web reaches remote computers but has no primary one to set up.
     expect(ids(false)).not.toContain("welcome-page");
     expect(ids(true)).toContain("welcome-page");
+  });
+
+  it("finds Cloudflare Quick Tunnel when quick tunnel management is available", () => {
+    const availability = {
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    };
+    const unavailableItems = filterAvailableSettingsSearchItems({
+      ...availability,
+      canManageQuickTunnel: false,
+    });
+    const availableItems = filterAvailableSettingsSearchItems({
+      ...availability,
+      canManageQuickTunnel: true,
+    });
+
+    expect(searchSettings("cloudflare", unavailableItems)).toEqual([]);
+    for (const query of [
+      "cloudflare",
+      "trycloudflare",
+      "try.cloudflare.com",
+      "quick tunnel",
+      "tailscale",
+    ]) {
+      expect(searchSettings(query, availableItems)).toContainEqual(
+        expect.objectContaining({
+          id: "cloudflare-quick-tunnel",
+          to: "/settings/access",
+          targetId: "connections-environment",
+        }),
+      );
+    }
   });
 
   it("finds keybinding commands by label, command id, and default key", () => {

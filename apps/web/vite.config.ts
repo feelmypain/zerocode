@@ -263,12 +263,12 @@ function bootstrapTitlePlugin(): Plugin {
   };
 }
 
-// Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
+// Allow Tailnet and Cloudflare Quick Tunnel hosts for sharing; provider-controlled DNS prevents rebinding.
 const configuredAllowedHosts = (process.env.ZEROCODE_DEV_ALLOWED_HOSTS ?? "")
   .split(",")
   .map((entry) => entry.trim())
   .filter((entry) => entry.length > 0);
-const allowedHosts = [".ts.net", ...configuredAllowedHosts];
+const allowedHosts = [".ts.net", ".trycloudflare.com", ...configuredAllowedHosts];
 
 export default defineConfig(({ command }) => {
   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the

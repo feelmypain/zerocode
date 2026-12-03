@@ -23,6 +23,7 @@ import {
   isWildcardHost,
 } from "@zerocode/shared/hostClassification";
 
+import * as QuickTunnelService from "../cloud/QuickTunnelService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 import {
@@ -171,6 +172,7 @@ const probeCloudMetadata = Effect.callback<boolean>((resume) => {
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
+  const quickTunnel = yield* QuickTunnelService.QuickTunnelService;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
   const platform = yield* HostProcess.Platform;
@@ -205,6 +207,10 @@ export const make = Effect.gen(function* () {
     ];
     const servedUrl = yield* Ref.get(servedEndpoint);
     if (Option.isSome(servedUrl)) endpoints.push({ kind: "tailnet", httpBaseUrl: servedUrl.value });
+    const quickTunnelState = yield* quickTunnel.getState();
+    if (quickTunnelState.status === "running" && quickTunnelState.url !== null) {
+      endpoints.push({ kind: "quick-tunnel", httpBaseUrl: quickTunnelState.url });
+    }
     return endpoints;
   });
 

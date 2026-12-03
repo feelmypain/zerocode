@@ -28,6 +28,7 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -167,6 +168,33 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
 ) {
   override get message(): string {
     return `HTTPS port ${String(this.servePort)} on the tailnet already serves something that is not a ZeroCode server. Pass --tailscale-serve-port to publish this one on another port.`;
+  }
+}
+
+export class QuickTunnelNotRunningError extends Schema.TaggedError<QuickTunnelNotRunningError>()(
+  "QuickTunnelNotRunningError",
+  {},
+) {
+  override get message(): string {
+    return "No Cloudflare Quick Tunnel is active for this server. Start the server with `--cloudflare-tunnel` or enable Cloudflare Quick Tunnel in Settings → Sharing & access, then run this command again.";
+  }
+}
+
+export class QuickTunnelUnreachableError extends Schema.TaggedError<QuickTunnelUnreachableError>()(
+  "QuickTunnelUnreachableError",
+  { url: Schema.String },
+) {
+  override get message(): string {
+    return `Cloudflare Quick Tunnel at ${this.url} did not answer as this ZeroCode server. Check that the tunnel is running and try again.`;
+  }
+}
+
+export class QuickTunnelEnvironmentMismatchError extends Schema.TaggedError<QuickTunnelEnvironmentMismatchError>()(
+  "QuickTunnelEnvironmentMismatchError",
+  { url: Schema.String },
+) {
+  override get message(): string {
+    return `Cloudflare Quick Tunnel at ${this.url} points to a different ZeroCode server.`;
   }
 }
 
@@ -379,6 +407,7 @@ const makePairServerConfig = Effect.fn(function* (input: {
     logWebSocketEvents: false,
     tailscaleServeEnabled: false,
     tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
+    cloudflareQuickTunnelEnabled: false,
   });
 });
 
@@ -478,6 +507,28 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
   },
 );
 
+const resolveCloudflarePairingBase = Effect.fn("pair.resolveCloudflarePairingBase")(
+  function* (input: { readonly target: DiscoveredPairTarget }) {
+    const quickTunnelUrl = input.target.state.quickTunnelUrl?.trim();
+    if (!quickTunnelUrl) {
+      return yield* new QuickTunnelNotRunningError();
+    }
+    const probed = yield* probeEnvironmentDescriptor(quickTunnelUrl);
+    if (probed._tag !== "descriptor") {
+      return yield* new QuickTunnelUnreachableError({ url: quickTunnelUrl });
+    }
+    if (probed.descriptor.environmentId !== input.target.descriptor.environmentId) {
+      return yield* new QuickTunnelEnvironmentMismatchError({ url: quickTunnelUrl });
+    }
+    return {
+      baseUrl: quickTunnelUrl,
+      notes: [
+        "This Cloudflare Quick Tunnel URL is temporary and changes when the tunnel restarts.",
+      ],
+    };
+  },
+);
+
 const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
   readonly config: ServerConfig.ServerConfig["Service"];
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
@@ -528,6 +579,13 @@ const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
   Flag.withDefault(DEFAULT_TAILSCALE_SERVE_PORT),
 );
 
+const cloudflareFlag = Flag.Boolean("cloudflare").pipe(
+  Flag.withDescription(
+    "Pair through the running server's Cloudflare Quick Tunnel URL (try.cloudflare.com).",
+  ),
+  Flag.withDefault(false),
+);
+
 export const pairCommand = Command.make("pair", {
   baseDir: baseDirFlag,
   scopes: authScopesFlag(AuthStandardClientScopes),
@@ -535,12 +593,20 @@ export const pairCommand = Command.make("pair", {
   label: labelFlag,
   tailscale: tailscaleFlag,
   tailscaleServePort: tailscaleServePortFlag,
+  cloudflare: cloudflareFlag,
 }).pipe(
   Command.withDescription(
     "Mint a pairing token for a running ZeroCode server and print it as a QR code.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      if (flags.tailscale && flags.cloudflare) {
+        return yield* new CliError.UserError({
+          cause: "tailscale-and-cloudflare",
+          userMessage:
+            "Cannot pass both --tailscale and --cloudflare at the same time. Choose one HTTPS tunnel provider.",
+        });
+      }
       const cliLogLevel = yield* GlobalFlag.LogLevel;
       const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
 
@@ -578,6 +644,17 @@ export const pairCommand = Command.make("pair", {
           target,
           servePort: flags.tailscaleServePort,
         });
+        pairingBaseUrl = resolved.baseUrl;
+        notes.push(...resolved.notes);
+      } else if (flags.cloudflare) {
+        const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
+        if (!ManagedLimits.allowsRemoteClients(policy)) {
+          return yield* ManagedLimits.refuseRemoteClients(
+            policy,
+            "so Cloudflare Quick Tunnel cannot be used for pairing",
+          );
+        }
+        const resolved = yield* resolveCloudflarePairingBase({ target });
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
       } else {

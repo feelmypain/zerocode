@@ -2,6 +2,7 @@ import {
   createAdvertisedEndpoint,
   type CreateAdvertisedEndpointInput,
 } from "@zerocode/shared/advertisedEndpoint";
+import { isTryCloudflareHost } from "@zerocode/shared/quickTunnel";
 import type { AdvertisedEndpoint, AdvertisedEndpointProvider } from "@zerocode/contracts/auth";
 import {
   DesktopServerExposureModeSchema,
@@ -13,6 +14,7 @@ import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -21,9 +23,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as DesktopConfig from "../app/DesktopConfig.ts";
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 
@@ -59,6 +62,56 @@ const DESKTOP_MANUAL_ENDPOINT_PROVIDER: AdvertisedEndpointProvider = {
   label: "Manual",
   kind: "manual",
   isAddon: false,
+};
+
+const CLOUDFLARE_QUICK_TUNNEL_ENDPOINT_PROVIDER: AdvertisedEndpointProvider = {
+  id: "cloudflare-quick-tunnel",
+  label: "Cloudflare Quick Tunnel",
+  kind: "tunnel",
+  isAddon: true,
+};
+
+const ServerRuntimeQuickTunnelState = Schema.Struct({
+  pid: Schema.Int,
+  quickTunnelUrl: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const decodeServerRuntimeQuickTunnel = Schema.decodeUnknownOption(
+  Schema.fromJsonString(ServerRuntimeQuickTunnelState),
+);
+
+/** Signal 0 only probes existence; EPERM still means alive. */
+const isProcessAlive = (pid: number): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+};
+
+const normalizeActiveQuickTunnelUrl = (rawUrl: string | null | undefined): string | null => {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.port !== "" ||
+      !isTryCloudflareHost(parsed.hostname)
+    ) {
+      return null;
+    }
+    parsed.pathname = "/";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 };
 
 const normalizeOptionalHost = (value: string | undefined): string | undefined => {
@@ -244,6 +297,18 @@ export class DesktopTailscaleServePersistenceError extends Schema.TaggedError<De
   }
 }
 
+export class DesktopCloudflareQuickTunnelPersistenceError extends Schema.TaggedError<DesktopCloudflareQuickTunnelPersistenceError>()(
+  "DesktopCloudflareQuickTunnelPersistenceError",
+  {
+    enabled: Schema.Boolean,
+    cause: Schema.instanceOf(DesktopAppSettings.DesktopSettingsWriteError),
+  },
+) {
+  override get message(): string {
+    return `Failed to persist desktop Cloudflare Quick Tunnel settings (enabled: ${this.enabled}).`;
+  }
+}
+
 export const DesktopServerExposureSetModeError = Schema.Union([
   DesktopServerExposureNoNetworkAddressError,
   DesktopServerExposureModePersistenceError,
@@ -254,6 +319,7 @@ export const DesktopServerExposureError = Schema.Union([
   DesktopServerExposureNoNetworkAddressError,
   DesktopServerExposureModePersistenceError,
   DesktopTailscaleServePersistenceError,
+  DesktopCloudflareQuickTunnelPersistenceError,
 ]);
 export type DesktopServerExposureError = typeof DesktopServerExposureError.Type;
 
@@ -263,6 +329,7 @@ export interface DesktopServerExposureBackendConfig {
   readonly httpBaseUrl: URL;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
+  readonly cloudflareQuickTunnelEnabled: boolean;
 }
 
 export interface DesktopServerExposureChange {
@@ -285,6 +352,9 @@ export class DesktopServerExposure extends Context.Service<
       readonly enabled: boolean;
       readonly port?: number;
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
+    readonly setCloudflareQuickTunnelEnabled: (input: {
+      readonly enabled: boolean;
+    }) => Effect.Effect<DesktopServerExposureChange, DesktopCloudflareQuickTunnelPersistenceError>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
   }
 >()("@zerocode/desktop/backend/DesktopServerExposure") {}
@@ -301,6 +371,7 @@ interface RuntimeState {
   readonly advertisedHost: Option.Option<string>;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
+  readonly cloudflareQuickTunnelEnabled: boolean;
 }
 
 interface ResolvedRuntimeState {
@@ -326,6 +397,7 @@ const toContractState = (state: RuntimeState): DesktopServerExposureState => ({
   advertisedHost: Option.getOrNull(state.advertisedHost),
   tailscaleServeEnabled: state.tailscaleServeEnabled,
   tailscaleServePort: state.tailscaleServePort,
+  cloudflareQuickTunnelEnabled: state.cloudflareQuickTunnelEnabled,
 });
 
 const toBackendConfig = (state: RuntimeState): DesktopServerExposureBackendConfig => ({
@@ -334,6 +406,7 @@ const toBackendConfig = (state: RuntimeState): DesktopServerExposureBackendConfi
   httpBaseUrl: state.httpBaseUrl,
   tailscaleServeEnabled: state.tailscaleServeEnabled,
   tailscaleServePort: state.tailscaleServePort,
+  cloudflareQuickTunnelEnabled: state.cloudflareQuickTunnelEnabled,
 });
 
 const toResolvedExposure = (state: RuntimeState): ResolvedDesktopServerExposure => ({
@@ -363,6 +436,7 @@ function runtimeStateFromResolvedExposure(input: {
     advertisedHost: Option.fromNullishOr(input.exposure.advertisedHost),
     tailscaleServeEnabled: input.settings.tailscaleServeEnabled,
     tailscaleServePort: input.settings.tailscaleServePort,
+    cloudflareQuickTunnelEnabled: input.settings.cloudflareQuickTunnelEnabled,
   };
 }
 
@@ -460,11 +534,14 @@ const requiresBackendRelaunch = (previous: RuntimeState, next: RuntimeState): bo
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* DesktopConfig.DesktopConfig;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const fileSystem = yield* FileSystem.FileSystem;
   const networkInterfaces = yield* DesktopNetworkInterfaces.DesktopNetworkInterfaces;
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const stateRef = yield* Ref.make(initialRuntimeState());
+  const serverRuntimePath = environment.path.join(environment.stateDir, "server-runtime.json");
   // Serialize read-persist-write changes so stale runtime state cannot overwrite another update.
   const changePermit = yield* Semaphore.make(1);
 
@@ -482,7 +559,7 @@ export const make = Effect.gen(function* () {
 
   const readNetworkInterfaces = networkInterfaces.read;
 
-  // The server refuses to bind wider than the policy's clients allow, so network access or Serve
+  // The server refuses to bind wider than the policy's clients allow, so network access or tunnels
   // saved before the policy would keep the backend from starting. The backend runs without them;
   // the saved choice stays for when the policy allows it.
   const remoteAllowed = yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
@@ -492,7 +569,12 @@ export const make = Effect.gen(function* () {
   const withinPolicy = (settings: DesktopAppSettings.DesktopSettings) =>
     remoteAllowed
       ? settings
-      : { ...settings, serverExposureMode: "local-only" as const, tailscaleServeEnabled: false };
+      : {
+          ...settings,
+          serverExposureMode: "local-only" as const,
+          tailscaleServeEnabled: false,
+          cloudflareQuickTunnelEnabled: false,
+        };
 
   const readCurrentState = (currentNetworkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces) =>
     Ref.get(stateRef).pipe(
@@ -586,10 +668,12 @@ export const make = Effect.gen(function* () {
           ),
         );
 
+      const effective = withinPolicy(result.settings);
       const nextState = yield* Ref.updateAndGet(stateRef, (current) => ({
         ...current,
-        tailscaleServeEnabled: withinPolicy(result.settings).tailscaleServeEnabled,
-        tailscaleServePort: result.settings.tailscaleServePort,
+        tailscaleServeEnabled: effective.tailscaleServeEnabled,
+        tailscaleServePort: effective.tailscaleServePort,
+        cloudflareQuickTunnelEnabled: effective.cloudflareQuickTunnelEnabled,
       }));
 
       return {
@@ -600,6 +684,62 @@ export const make = Effect.gen(function* () {
     changePermit.withPermit,
   );
 
+  const setCloudflareQuickTunnelEnabled = Effect.fn(
+    "desktop.serverExposure.setCloudflareQuickTunnelEnabled",
+  )(function* (input: { readonly enabled: boolean }) {
+    yield* Effect.annotateCurrentSpan({ enabled: input.enabled });
+    const previous = yield* Ref.get(stateRef);
+    const result = yield* desktopSettings.setCloudflareQuickTunnel(input).pipe(
+      Effect.mapError(
+        (cause) =>
+          new DesktopCloudflareQuickTunnelPersistenceError({
+            enabled: input.enabled,
+            cause,
+          }),
+      ),
+    );
+
+    const effective = withinPolicy(result.settings);
+    const nextState = yield* Ref.updateAndGet(stateRef, (current) => ({
+      ...current,
+      cloudflareQuickTunnelEnabled: effective.cloudflareQuickTunnelEnabled,
+      tailscaleServeEnabled: effective.tailscaleServeEnabled,
+    }));
+
+    return {
+      state: toContractState(nextState),
+      requiresRelaunch: previous.tailscaleServeEnabled !== nextState.tailscaleServeEnabled,
+    };
+  }, changePermit.withPermit);
+
+  const readActiveQuickTunnelEndpoint = Effect.fn(
+    "desktop.serverExposure.readActiveQuickTunnelEndpoint",
+  )(function* () {
+    if (!remoteAllowed) {
+      return Option.none<AdvertisedEndpoint>();
+    }
+    const raw = yield* fileSystem.readFileString(serverRuntimePath).pipe(Effect.option);
+    const quickTunnelUrl = Option.flatMap(raw, decodeServerRuntimeQuickTunnel).pipe(
+      Option.filter((runtime) => isProcessAlive(runtime.pid)),
+      Option.flatMap((runtime) =>
+        Option.fromNullishOr(normalizeActiveQuickTunnelUrl(runtime.quickTunnelUrl)),
+      ),
+    );
+    return Option.map(quickTunnelUrl, (url) =>
+      createAdvertisedEndpoint({
+        id: `cloudflare-quick-tunnel:${url}`,
+        label: "Cloudflare Quick Tunnel",
+        provider: CLOUDFLARE_QUICK_TUNNEL_ENDPOINT_PROVIDER,
+        httpBaseUrl: url,
+        reachability: "public",
+        hostedHttpsCompatibility: "compatible",
+        source: "desktop-addon",
+        status: "available",
+        description: "Temporary HTTPS endpoint served by Cloudflare Quick Tunnel.",
+      }),
+    );
+  });
+
   const getAdvertisedEndpoints = Effect.gen(function* () {
     const currentNetworkInterfaces = yield* readNetworkInterfaces;
     const state = yield* readCurrentState(currentNetworkInterfaces);
@@ -608,10 +748,14 @@ export const make = Effect.gen(function* () {
       exposure: toResolvedExposure(state),
       customHttpsEndpointUrls: config.desktopHttpsEndpointUrls,
     });
+    const quickTunnelEndpoints = Option.match(yield* readActiveQuickTunnelEndpoint(), {
+      onNone: () => [],
+      onSome: (endpoint) => [endpoint],
+    });
 
     // Spawning Mac App Store Tailscale can prompt for TCC access even when exposure is disabled.
     if (state.mode !== "network-accessible" && !state.tailscaleServeEnabled) {
-      return coreEndpoints;
+      return [...coreEndpoints, ...quickTunnelEndpoints];
     }
 
     const tailscaleEndpoints = yield* resolveTailscaleAdvertisedEndpoints({
@@ -627,7 +771,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
-    return [...coreEndpoints, ...tailscaleEndpoints];
+    return [...coreEndpoints, ...tailscaleEndpoints, ...quickTunnelEndpoints];
   }).pipe(Effect.withSpan("desktop.serverExposure.getAdvertisedEndpoints"));
 
   return DesktopServerExposure.of({
@@ -636,6 +780,7 @@ export const make = Effect.gen(function* () {
     configureFromSettings,
     setMode,
     setTailscaleServeEnabled,
+    setCloudflareQuickTunnelEnabled,
     getAdvertisedEndpoints,
   });
 });

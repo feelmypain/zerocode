@@ -94,6 +94,7 @@ it.effect("parks automatic pull until activation without delaying command readin
         logWebSocketEvents: false,
         tailscaleServeEnabled: false,
         tailscaleServePort: 443,
+        cloudflareQuickTunnelEnabled: false,
         mode: "desktop",
         cwd,
         host: "localhost",

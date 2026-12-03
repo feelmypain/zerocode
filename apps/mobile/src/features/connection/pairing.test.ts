@@ -58,4 +58,36 @@ describe("parsePairingUrl", () => {
       code: "pairing-token",
     });
   });
+
+  it("parses and builds direct and hosted Cloudflare Quick Tunnel pairing links", () => {
+    const directParsed = parsePairingUrl("https://amber-fox.trycloudflare.com/pair#token=qt-token");
+    expect(directParsed).toEqual({
+      host: "https://amber-fox.trycloudflare.com",
+      code: "qt-token",
+    });
+
+    const directBuilt = buildPairingUrl(directParsed.host, directParsed.code);
+    expect(directBuilt).toBe("https://amber-fox.trycloudflare.com/#token=qt-token");
+    expect(resolveRemotePairingTarget({ pairingUrl: directBuilt })).toEqual({
+      credential: "qt-token",
+      httpBaseUrl: "https://amber-fox.trycloudflare.com/",
+      wsBaseUrl: "wss://amber-fox.trycloudflare.com/",
+    });
+
+    const hostedParsed = parsePairingUrl(
+      "https://app.example.com/pair?host=https%3A%2F%2Famber-fox.trycloudflare.com#token=qt-hosted",
+    );
+    expect(hostedParsed).toEqual({
+      host: "https://amber-fox.trycloudflare.com",
+      code: "qt-hosted",
+    });
+
+    const hostedBuilt = buildPairingUrl(hostedParsed.host, hostedParsed.code);
+    expect(hostedBuilt).toBe("https://amber-fox.trycloudflare.com/#token=qt-hosted");
+    expect(resolveRemotePairingTarget({ pairingUrl: hostedBuilt })).toEqual({
+      credential: "qt-hosted",
+      httpBaseUrl: "https://amber-fox.trycloudflare.com/",
+      wsBaseUrl: "wss://amber-fox.trycloudflare.com/",
+    });
+  });
 });

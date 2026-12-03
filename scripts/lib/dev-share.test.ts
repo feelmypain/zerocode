@@ -1,16 +1,23 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@zerocode/shared/Net";
+import * as RelayClient from "@zerocode/shared/relayClient";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
 import {
+  CloudflareQuickTunnelShareError,
   type DevShareError,
   DevServeFailedError,
   DevServePortTakenError,
   shareDevServer,
+  shareDevServerWithCloudflare,
   unshareDevServer,
 } from "./dev-share.ts";
 
@@ -210,6 +217,105 @@ describe("shareDevServer", () => {
       assert.instanceOf(error, DevServeFailedError);
       assert.equal(error.stage, "read-existing");
       assert.isUndefined(calls.find((args) => args.includes("off") || args.includes("--bg")));
+    }),
+  );
+});
+
+describe("shareDevServerWithCloudflare", () => {
+  it.effect("starts a scoped quick tunnel to the web port and stops it when the scope closes", () =>
+    Effect.gen(function* () {
+      const calls: Array<ReadonlyArray<string>> = [];
+      const stopped = yield* Deferred.make<void>();
+      const relayClientLayer = Layer.succeed(
+        RelayClient.RelayClient,
+        RelayClient.RelayClient.of({
+          resolve: Effect.succeed({
+            status: "available",
+            executablePath: "/usr/local/bin/cloudflared",
+            source: "managed",
+            version: RelayClient.CLOUDFLARED_VERSION,
+          }),
+          install: Effect.die("unused"),
+          installWithProgress: () => Effect.die("unused"),
+          pruneManagedVersions: Effect.void,
+        }),
+      );
+      const cfSpawnerLayer = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          const args = "args" in command ? (command.args as ReadonlyArray<string>) : [];
+          calls.push(args);
+          return Effect.acquireRelease(
+            Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(42),
+                exitCode: Effect.never,
+                isRunning: Effect.succeed(true),
+                kill: () => Deferred.succeed(stopped, undefined).pipe(Effect.asVoid),
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.empty,
+                stderr: Stream.empty,
+                all: encode("INF |  https://quiet-river-99.trycloudflare.com  |\n"),
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            ),
+            () => Deferred.succeed(stopped, undefined).pipe(Effect.asVoid),
+          );
+        }),
+      );
+
+      const tunnelScope = yield* Scope.make();
+      const result = yield* shareDevServerWithCloudflare({
+        webPort: 5788,
+        baseDir: "/tmp/zerocode-dev-share-test",
+      }).pipe(
+        Scope.provide(tunnelScope),
+        Effect.provide(Layer.mergeAll(NodeServices.layer, relayClientLayer, cfSpawnerLayer)),
+      );
+
+      assert.deepEqual(result, {
+        url: "https://quiet-river-99.trycloudflare.com/",
+        host: "quiet-river-99.trycloudflare.com",
+      });
+      assert.deepEqual(calls, [
+        ["tunnel", "--no-autoupdate", "--loglevel", "info", "--url", "http://localhost:5788"],
+      ]);
+
+      yield* Scope.close(tunnelScope, Exit.void);
+      yield* Deferred.await(stopped);
+    }),
+  );
+
+  it.effect("maps quick tunnel start failures to CloudflareQuickTunnelShareError", () =>
+    Effect.gen(function* () {
+      const relayClientLayer = Layer.succeed(
+        RelayClient.RelayClient,
+        RelayClient.RelayClient.of({
+          resolve: Effect.succeed({
+            status: "unsupported",
+            platform: "freebsd" as NodeJS.Platform,
+            arch: "x64",
+            version: RelayClient.CLOUDFLARED_VERSION,
+          }),
+          install: Effect.die("unused"),
+          installWithProgress: () => Effect.die("unused"),
+          pruneManagedVersions: Effect.void,
+        }),
+      );
+      const error = yield* shareDevServerWithCloudflare({
+        webPort: 5788,
+        baseDir: "/tmp/zerocode-dev-share-test",
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Layer.mergeAll(NodeServices.layer, relayClientLayer, spawnerLayer({}))),
+        Effect.flip,
+      );
+
+      assert.instanceOf(error, CloudflareQuickTunnelShareError);
+      assert.equal(error.stage, "resolve");
+      assert.include(error.message, "cloudflared is not supported");
     }),
   );
 });

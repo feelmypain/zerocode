@@ -3,6 +3,10 @@ import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
+import {
+  createAdvertisedEndpoint,
+  normalizeHttpBaseUrl,
+} from "@zerocode/shared/advertisedEndpoint";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@zerocode/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -25,8 +29,10 @@ import {
   type DesktopUpdateState,
   type DesktopWslState,
   type EnvironmentId,
+  type HttpsTunnelProvider,
   type ServerAuthPolicy,
   type ServerDirectEndpoint,
+  type ServerQuickTunnelState,
 } from "@zerocode/contracts";
 import {
   getDesktopUpdateDownloadedVersion,
@@ -401,7 +407,7 @@ export function selectPairingEndpoint(
   );
 }
 
-/** A loopback server advertises a direct endpoint only once its Tailscale Serve URL answers. */
+/** A loopback server advertises a direct endpoint once Tailscale Serve or a quick tunnel answers. */
 export function isServerNetworkAccessible(input: {
   readonly authPolicy: ServerAuthPolicy | null;
   readonly directEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined;
@@ -412,6 +418,97 @@ export function isServerNetworkAccessible(input: {
 
 export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean {
   return endpoint.id.startsWith("tailscale-magicdns:");
+}
+
+export function isCloudflareQuickTunnelEndpoint(endpoint: AdvertisedEndpoint): boolean {
+  return (
+    endpoint.id.startsWith("cloudflare-quick-tunnel:") ||
+    endpoint.provider.id === "cloudflare-quick-tunnel"
+  );
+}
+
+const CLOUDFLARE_QUICK_TUNNEL_LABEL = "Cloudflare Quick Tunnel";
+
+export function buildQuickTunnelAdvertisedEndpoint(url: string): AdvertisedEndpoint {
+  const normalized = normalizeHttpBaseUrl(url);
+  return createAdvertisedEndpoint({
+    id: `cloudflare-quick-tunnel:${normalized}`,
+    label: CLOUDFLARE_QUICK_TUNNEL_LABEL,
+    provider: {
+      id: "cloudflare-quick-tunnel",
+      label: CLOUDFLARE_QUICK_TUNNEL_LABEL,
+      kind: "tunnel",
+      isAddon: true,
+    },
+    httpBaseUrl: normalized,
+    reachability: "public",
+    hostedHttpsCompatibility: "compatible",
+    source: "server",
+    status: "available",
+  });
+}
+
+export function resolveActiveHttpsTunnelProvider(input: {
+  readonly desktopExposureState?: Pick<
+    DesktopServerExposureState,
+    "tailscaleServeEnabled" | "cloudflareQuickTunnelEnabled"
+  > | null;
+  readonly tailscaleAvailable?: boolean;
+  readonly quickTunnel?: ServerQuickTunnelState | null;
+}): HttpsTunnelProvider {
+  if (
+    input.quickTunnel?.enabled === true ||
+    input.quickTunnel?.status === "starting" ||
+    input.quickTunnel?.status === "running"
+  ) {
+    return "cloudflare";
+  }
+  if (
+    input.desktopExposureState?.tailscaleServeEnabled === true ||
+    input.tailscaleAvailable === true
+  ) {
+    return "tailscale";
+  }
+  if (
+    input.desktopExposureState?.cloudflareQuickTunnelEnabled === true &&
+    input.quickTunnel?.status !== "disabled"
+  ) {
+    return "cloudflare";
+  }
+  return "none";
+}
+
+export function mergeAdvertisedEndpointsWithQuickTunnel(
+  endpoints: ReadonlyArray<AdvertisedEndpoint>,
+  quickTunnel: ServerQuickTunnelState | null | undefined,
+): ReadonlyArray<AdvertisedEndpoint> {
+  if (quickTunnel == null) {
+    return endpoints;
+  }
+  if (quickTunnel.status !== "running" || !quickTunnel.url) {
+    return endpoints.some(isCloudflareQuickTunnelEndpoint)
+      ? endpoints.filter((endpoint) => !isCloudflareQuickTunnelEndpoint(endpoint))
+      : endpoints;
+  }
+  let quickTunnelEndpoint: AdvertisedEndpoint;
+  try {
+    quickTunnelEndpoint = buildQuickTunnelAdvertisedEndpoint(quickTunnel.url);
+  } catch {
+    return endpoints;
+  }
+  const normalizedTarget = quickTunnelEndpoint.httpBaseUrl.replace(/\/$/u, "");
+  const alreadyPresent = endpoints.some(
+    (endpoint) =>
+      endpoint.id === quickTunnelEndpoint.id ||
+      endpoint.httpBaseUrl.replace(/\/$/u, "") === normalizedTarget,
+  );
+  if (alreadyPresent) {
+    return endpoints;
+  }
+  const withoutStaleQuickTunnel = endpoints.filter(
+    (endpoint) => !isCloudflareQuickTunnelEndpoint(endpoint),
+  );
+  return [...withoutStaleQuickTunnel, quickTunnelEndpoint];
 }
 
 export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): string {
@@ -426,6 +523,9 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
   }
   if (isTailscaleHttpsEndpoint(endpoint)) {
     return "tailscale:magicdns:https";
+  }
+  if (isCloudflareQuickTunnelEndpoint(endpoint)) {
+    return "cloudflare-quick-tunnel:public:https";
   }
 
   let scheme = "unknown";

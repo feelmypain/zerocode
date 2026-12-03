@@ -2111,6 +2111,18 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    getQuickTunnelState: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:quick-tunnel:get-state",
+      tag: WS_METHODS.serverGetQuickTunnelState,
+    }),
+    setQuickTunnelEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:quick-tunnel:set-enabled",
+      tag: WS_METHODS.serverSetQuickTunnelEnabled,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",
       tag: WS_METHODS.serverCheckSecretSource,

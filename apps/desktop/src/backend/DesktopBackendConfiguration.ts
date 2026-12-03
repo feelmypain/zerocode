@@ -87,6 +87,7 @@ const DESKTOP_BACKEND_ENV_NAMES = [
   "ZEROCODE_DESKTOP_HTTPS_ENDPOINTS",
   "ZEROCODE_TAILSCALE_SERVE",
   "ZEROCODE_TAILSCALE_SERVE_PORT",
+  "ZEROCODE_CLOUDFLARE_TUNNEL",
 ] as const;
 
 // Windows forwards these variables into WSL only through WSLENV.
@@ -628,6 +629,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       shellEnvironmentPrepared: input.shellEnvironmentPrepared,
       tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
       tailscaleServePort: backendExposure.tailscaleServePort,
+      cloudflareQuickTunnelEnabled: backendExposure.cloudflareQuickTunnelEnabled,
       desktopTelemetryFd: 4,
       desktopTelemetryControlFd: 5,
       desktopAppUpdate: input.desktopAppUpdate,
@@ -709,6 +711,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     // PortSchema rejects 0 even when Tailscale Serve is disabled.
     tailscaleServeEnabled: false,
     tailscaleServePort: 443,
+    cloudflareQuickTunnelEnabled: false,
     ...buildObservabilityFragment(input.observabilitySettings),
   };
 

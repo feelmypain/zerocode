@@ -102,6 +102,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverGetDiscordRpcState]: "server",
   [WS_METHODS.serverSyncDiscordRpc]: "server",
   [WS_METHODS.serverReconnectDiscordRpc]: "server",
+  [WS_METHODS.serverGetQuickTunnelState]: "server",
+  [WS_METHODS.serverSetQuickTunnelEnabled]: "server",
   [WS_METHODS.serverListTextGeneratorModels]: "server",
   [WS_METHODS.serverPrepareTriage]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",

@@ -111,6 +111,7 @@ export class ServerConfig extends Context.Service<
     readonly logWebSocketEvents: boolean;
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
+    readonly cloudflareQuickTunnelEnabled: boolean;
   }
 >()("zerocode/config/ServerConfig") {
   static readonly layerTest = (
@@ -260,6 +261,7 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     logWebSocketEvents: false,
     tailscaleServeEnabled: false,
     tailscaleServePort: 443,
+    cloudflareQuickTunnelEnabled: false,
     port: 0,
     host: undefined,
     desktopBootstrapToken: undefined,

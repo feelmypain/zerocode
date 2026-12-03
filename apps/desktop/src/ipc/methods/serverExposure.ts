@@ -16,6 +16,10 @@ const SetTailscaleServeEnabledInput = Schema.Struct({
   port: Schema.optionalKey(Schema.Number),
 });
 
+const SetCloudflareQuickTunnelEnabledInput = Schema.Struct({
+  enabled: Schema.Boolean,
+});
+
 export const getServerExposureState = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.GET_SERVER_EXPOSURE_STATE_CHANNEL,
   payload: Schema.Void,
@@ -56,6 +60,27 @@ export const setTailscaleServeEnabled = DesktopIpc.makeIpcMethod({
     }
     return change.state;
   }),
+});
+
+export const setCloudflareQuickTunnelEnabled = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_CLOUDFLARE_QUICK_TUNNEL_ENABLED_CHANNEL,
+  payload: SetCloudflareQuickTunnelEnabledInput,
+  result: DesktopServerExposureStateSchema,
+  handler: Effect.fn("desktop.ipc.serverExposure.setCloudflareQuickTunnelEnabled")(
+    function* (input) {
+      const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+      const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+      const change = yield* serverExposure.setCloudflareQuickTunnelEnabled(input);
+      if (change.requiresRelaunch) {
+        yield* lifecycle.relaunch(
+          change.state.cloudflareQuickTunnelEnabled
+            ? "cloudflare-quick-tunnel-enabled"
+            : "cloudflare-quick-tunnel-disabled",
+        );
+      }
+      return change.state;
+    },
+  ),
 });
 
 export const getAdvertisedEndpoints = DesktopIpc.makeIpcMethod({

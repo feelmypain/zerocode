@@ -48,6 +48,7 @@ import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as NpmRelease from "../cloud/npmRelease.ts";
+import * as QuickTunnelService from "../cloud/QuickTunnelService.ts";
 import * as ServerSelfUpdate from "../cloud/selfUpdate.ts";
 import * as ServerConfig from "../config.ts";
 import { remoteSshDeviceHosts } from "../device/localSshDeviceHost.ts";
@@ -289,6 +290,7 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
     const secretCheck = yield* SecretCheck.SecretCheck;
     const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
     const discordRpc = yield* DiscordRpcService.DiscordRpcService;
+    const quickTunnel = yield* QuickTunnelService.QuickTunnelService;
     const textGenerators = yield* TextGenerators.TextGenerators;
     const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
     const sessions = yield* SessionStore.SessionStore;
@@ -538,6 +540,7 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
       const auth = yield* serverAuth.getDescriptor();
       const scratchWorkspaceRoot = yield* managedFolders.scratchRoot;
       const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
+      const quickTunnelState = yield* quickTunnel.getState();
       const discovery = yield* resolveOpenDiscoveryForConfig({
         editors: externalLauncher.resolveAvailableEditors(),
         fileManagerRevealKind: externalLauncher.resolveFileManagerRevealKind(),
@@ -559,6 +562,7 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
         issues: keybindingsConfig.issues,
         providers,
         ...discovery,
+        quickTunnel: quickTunnelState,
         observability: {
           logsDirectoryPath: config.logsDir,
           localTracingEnabled: true,
@@ -995,6 +999,8 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
       [WS_METHODS.serverGetDiscordRpcState]: (_input) => discordRpc.getState(),
       [WS_METHODS.serverSyncDiscordRpc]: (input) => discordRpc.sync(input),
       [WS_METHODS.serverReconnectDiscordRpc]: (_input) => discordRpc.reconnect(),
+      [WS_METHODS.serverGetQuickTunnelState]: (_input) => quickTunnel.getState(),
+      [WS_METHODS.serverSetQuickTunnelEnabled]: (input) => quickTunnel.setEnabled(input.enabled),
       [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
       [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
       [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
@@ -1171,6 +1177,17 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
               remoteResult?._tag === "Success"
                 ? { ...serverConfig, remoteOpenTargets: remoteResult.value }
                 : serverConfig;
+            const quickTunnelUpdates = quickTunnel.changes.pipe(
+              Stream.mapEffect((nextQuickTunnel) =>
+                directEndpoints.resolveAvailable().pipe(
+                  Effect.catchCause(() => Effect.undefined),
+                  Effect.map((endpoints) => ({
+                    quickTunnel: nextQuickTunnel,
+                    ...(endpoints === undefined ? {} : { directEndpoints: endpoints }),
+                  })),
+                ),
+              ),
+            );
             const updates = withLateConfigDiscovery(
               initialConfig,
               liveUpdates,
@@ -1179,6 +1196,7 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
                 resolveTargets: () => Fiber.join(remoteTargets),
               },
               { resolve: () => Fiber.join(directResult) },
+              quickTunnelUpdates,
             );
             return Stream.concat(
               rpcInitialItems([

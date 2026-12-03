@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NetService from "@zerocode/shared/Net";
 import * as HostProcess from "@zerocode/shared/HostProcess";
+import * as RelayClient from "@zerocode/shared/relayClient";
 import { assert, describe, it } from "@effect/vitest";
 import * as ByteSize from "effect/ByteSize";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -23,7 +24,9 @@ import {
   checkPortAvailabilityOnHosts,
   createDevRunnerEnv,
   findFirstAvailableOffset,
+  normalizeDevRunnerShareArgs,
   resolveModePortOffsets,
+  resolveShareProvider,
   runDevRunnerWithInput,
 } from "./dev-runner.ts";
 
@@ -211,6 +214,60 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       const output = `${result.stdout}${result.stderr}`;
       assert.match(output, /serverPort=\d+ /);
       assert.notMatch(output, /serverPort=3773 /);
+    });
+
+    it("parses --share, --share=tailscale, --share=cloudflare, --share cloudflare, and --share-provider", () => {
+      assert.deepStrictEqual(normalizeDevRunnerShareArgs(["dev", "--share"]), ["dev", "--share"]);
+      assert.deepStrictEqual(normalizeDevRunnerShareArgs(["dev", "--share=tailscale"]), [
+        "dev",
+        "--share",
+        "--share-provider=tailscale",
+      ]);
+      assert.deepStrictEqual(normalizeDevRunnerShareArgs(["dev", "--share=cloudflare"]), [
+        "dev",
+        "--share",
+        "--share-provider=cloudflare",
+      ]);
+      assert.deepStrictEqual(normalizeDevRunnerShareArgs(["dev", "--share", "cloudflare"]), [
+        "dev",
+        "--share",
+        "--share-provider=cloudflare",
+      ]);
+      assert.deepStrictEqual(
+        normalizeDevRunnerShareArgs([
+          "dev",
+          "--share-provider=cloudflare",
+          "--",
+          "--share",
+          "cloudflare",
+        ]),
+        ["dev", "--share-provider=cloudflare", "--", "--share", "cloudflare"],
+      );
+      assert.equal(resolveShareProvider({ share: undefined }), null);
+      assert.equal(resolveShareProvider({ share: true }), "tailscale");
+      assert.equal(
+        resolveShareProvider({ share: true, shareProvider: "cloudflare" }),
+        "cloudflare",
+      );
+      assert.equal(
+        resolveShareProvider({ share: undefined, shareProvider: "cloudflare" }),
+        "cloudflare",
+      );
+      assert.equal(resolveShareProvider({ share: false, shareProvider: "cloudflare" }), null);
+
+      for (const argv of [
+        ["scripts/dev-runner.ts", "dev", "--share=cloudflare", "--dry-run"],
+        ["scripts/dev-runner.ts", "dev", "--share", "cloudflare", "--dry-run"],
+        ["scripts/dev-runner.ts", "dev", "--share-provider=cloudflare", "--dry-run"],
+      ]) {
+        const result = NodeChildProcess.spawnSync(process.execPath, argv, {
+          cwd: NodePath.resolve(import.meta.dirname, ".."),
+          encoding: "utf8",
+        });
+        assert.equal(result.status, 0, result.stderr);
+        const output = `${result.stdout}${result.stderr}`;
+        assert.include(output, "share=cloudflare");
+      }
     });
   });
 
@@ -687,6 +744,209 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           const serve = tailscaleCalls.find((args) => args.includes("--bg"));
           assert.equal(serve?.at(-1), `http://localhost:${env?.PORT}`);
         }),
+      );
+
+      it.effect("--share=cloudflare exposes the dev server over try.cloudflare.com", () =>
+        Effect.gen(function* () {
+          let captured: Record<string, string | undefined> | undefined;
+          let vpArgs: ReadonlyArray<string> = [];
+          const cloudflaredCalls: Array<ReadonlyArray<string>> = [];
+          const infoLogs: Array<string> = [];
+          const relayClientLayer = Layer.succeed(
+            RelayClient.RelayClient,
+            RelayClient.RelayClient.of({
+              resolve: Effect.succeed({
+                status: "available",
+                executablePath: "/usr/local/bin/cloudflared",
+                source: "managed",
+                version: RelayClient.CLOUDFLARED_VERSION,
+              }),
+              install: Effect.die("unused"),
+              installWithProgress: () => Effect.die("unused"),
+              pruneManagedVersions: Effect.void,
+            }),
+          );
+          const spawnerLayer = Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) => {
+              const spawned = command as unknown as {
+                readonly command: string;
+                readonly args: ReadonlyArray<string>;
+                readonly options?: { readonly env?: Record<string, string | undefined> };
+              };
+              if (spawned.command === "vp") {
+                captured = spawned.options?.env;
+                vpArgs = spawned.args;
+                return Effect.succeed(mockProcess(0));
+              }
+              if (spawned.command !== "/usr/local/bin/cloudflared") {
+                return Effect.succeed(mockProcess(0));
+              }
+              cloudflaredCalls.push(spawned.args);
+              return Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(3),
+                  exitCode: Effect.never,
+                  isRunning: Effect.succeed(true),
+                  kill: () => Effect.void,
+                  unref: Effect.succeed(Effect.void),
+                  stdin: Sink.drain,
+                  stdout: Stream.empty,
+                  stderr: Stream.empty,
+                  all: Stream.make(
+                    new TextEncoder().encode("INF |  https://solar-fern-42.trycloudflare.com  |\n"),
+                  ),
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                }),
+              );
+            }),
+          );
+
+          yield* runDevRunnerWithInput({
+            ...devServerInput,
+            mode: "dev",
+            port: undefined,
+            share: true,
+            shareProvider: "cloudflare",
+            built: false,
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(
+              Layer.mergeAll(
+                emptyConfigLayer,
+                netServiceLayer,
+                relayClientLayer,
+                spawnerLayer,
+                Logger.layer([
+                  Logger.make((options) => {
+                    if (options.logLevel === "Info") infoLogs.push(String(options.message));
+                  }),
+                ]),
+              ),
+            ),
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Environment, {}),
+          );
+
+          assert.include(vpArgs, "dev");
+          assert.equal(captured?.ZEROCODE_BUNDLED_DEV, "1");
+          assert.equal(captured?.VITE_DEV_SERVER_URL, "https://solar-fern-42.trycloudflare.com/");
+          assert.equal(
+            captured?.ZEROCODE_DEV_ALLOWED_ORIGINS,
+            "https://solar-fern-42.trycloudflare.com",
+          );
+          assert.deepEqual(cloudflaredCalls, [
+            [
+              "tunnel",
+              "--no-autoupdate",
+              "--loglevel",
+              "info",
+              "--url",
+              `http://localhost:${captured?.PORT}`,
+            ],
+          ]);
+          assert.isTrue(
+            infoLogs.some((line) =>
+              line.includes(
+                "[dev-runner] shared on try.cloudflare.com: https://solar-fern-42.trycloudflare.com/",
+              ),
+            ),
+          );
+        }),
+      );
+
+      it.effect(
+        "--share=cloudflare --built points cloudflared at the backend and sets ZEROCODE_BUILT_DEV=1",
+        () =>
+          Effect.gen(function* () {
+            let captured: Record<string, string | undefined> | undefined;
+            let vpArgs: ReadonlyArray<string> = [];
+            const cloudflaredCalls: Array<ReadonlyArray<string>> = [];
+            const relayClientLayer = Layer.succeed(
+              RelayClient.RelayClient,
+              RelayClient.RelayClient.of({
+                resolve: Effect.succeed({
+                  status: "available",
+                  executablePath: "/usr/local/bin/cloudflared",
+                  source: "managed",
+                  version: RelayClient.CLOUDFLARED_VERSION,
+                }),
+                install: Effect.die("unused"),
+                installWithProgress: () => Effect.die("unused"),
+                pruneManagedVersions: Effect.void,
+              }),
+            );
+            const spawnerLayer = Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make((command) => {
+                const spawned = command as unknown as {
+                  readonly command: string;
+                  readonly args: ReadonlyArray<string>;
+                  readonly options?: { readonly env?: Record<string, string | undefined> };
+                };
+                if (spawned.command === "vp") {
+                  captured = spawned.options?.env;
+                  vpArgs = spawned.args;
+                  return Effect.succeed(mockProcess(0));
+                }
+                if (spawned.command !== "/usr/local/bin/cloudflared") {
+                  return Effect.succeed(mockProcess(0));
+                }
+                cloudflaredCalls.push(spawned.args);
+                return Effect.succeed(
+                  ChildProcessSpawner.makeHandle({
+                    pid: ChildProcessSpawner.ProcessId(4),
+                    exitCode: Effect.never,
+                    isRunning: Effect.succeed(true),
+                    kill: () => Effect.void,
+                    unref: Effect.succeed(Effect.void),
+                    stdin: Sink.drain,
+                    stdout: Stream.empty,
+                    stderr: Stream.empty,
+                    all: Stream.make(
+                      new TextEncoder().encode(
+                        "INF |  https://built-fern-42.trycloudflare.com  |\n",
+                      ),
+                    ),
+                    getInputFd: () => Sink.drain,
+                    getOutputFd: () => Stream.empty,
+                  }),
+                );
+              }),
+            );
+
+            yield* runDevRunnerWithInput({
+              ...devServerInput,
+              mode: "dev",
+              port: undefined,
+              share: true,
+              shareProvider: "cloudflare",
+              built: true,
+            }).pipe(
+              Effect.scoped,
+              Effect.provide(
+                Layer.mergeAll(emptyConfigLayer, netServiceLayer, relayClientLayer, spawnerLayer),
+              ),
+              Effect.provideService(HostProcess.Platform, "linux"),
+              Effect.provideService(HostProcess.Environment, {}),
+            );
+
+            assert.include(vpArgs, "dev:built");
+            assert.equal(captured?.ZEROCODE_BUILT_DEV, "1");
+            assert.equal(captured?.ZEROCODE_BUNDLED_DEV, undefined);
+            assert.equal(captured?.VITE_DEV_SERVER_URL, "https://built-fern-42.trycloudflare.com/");
+            assert.deepEqual(cloudflaredCalls, [
+              [
+                "tunnel",
+                "--no-autoupdate",
+                "--loglevel",
+                "info",
+                "--url",
+                `http://127.0.0.1:${captured?.ZEROCODE_PORT}`,
+              ],
+            ]);
+          }),
       );
     });
 

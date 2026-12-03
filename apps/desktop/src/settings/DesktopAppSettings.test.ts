@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
@@ -31,6 +32,7 @@ const DesktopSettingsPatch = Schema.Struct({
   serverExposureMode: Schema.optionalKey(Schema.Literals(["local-only", "network-accessible"])),
   tailscaleServeEnabled: Schema.optionalKey(Schema.Boolean),
   tailscaleServePort: Schema.optionalKey(Schema.Number),
+  cloudflareQuickTunnelEnabled: Schema.optionalKey(Schema.Boolean),
   updateChannel: Schema.optionalKey(Schema.Literals(["latest", "nightly"])),
   updateChannelConfiguredByUser: Schema.optionalKey(Schema.Boolean),
   wslBackendEnabled: Schema.optionalKey(Schema.Boolean),
@@ -231,6 +233,7 @@ describe("DesktopSettings", () => {
           serverExposureMode: "network-accessible",
           tailscaleServeEnabled: true,
           tailscaleServePort: 8443,
+          cloudflareQuickTunnelEnabled: false,
           updateChannel: "latest",
           updateChannelConfiguredByUser: false,
           wslBackendEnabled: false,
@@ -384,6 +387,7 @@ describe("DesktopSettings", () => {
           serverExposureMode: "local-only",
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,
+          cloudflareQuickTunnelEnabled: false,
           updateChannel: "nightly",
           updateChannelConfiguredByUser: false,
           wslBackendEnabled: false,
@@ -413,6 +417,7 @@ describe("DesktopSettings", () => {
           serverExposureMode: "local-only",
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,
+          cloudflareQuickTunnelEnabled: false,
           updateChannel: "latest",
           updateChannelConfiguredByUser: true,
           wslBackendEnabled: false,
@@ -535,5 +540,107 @@ describe("DesktopSettings", () => {
         assert.equal(loaded.wslDistro, "Ubuntu-22.04");
       }),
     ),
+  );
+
+  it.effect("loads lenient cloudflareQuickTunnelEnabled JSONC and drops invalid values", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          environment.desktopSettingsPath,
+          `{
+            // Persisted quick tunnel flag with trailing comma.
+            "cloudflareQuickTunnelEnabled": true,
+          }\n`,
+        );
+
+        assert.isTrue((yield* settings.load).cloudflareQuickTunnelEnabled);
+
+        yield* fileSystem.writeFileString(
+          environment.desktopSettingsPath,
+          `{ "cloudflareQuickTunnelEnabled": "yes", "serverExposureMode": "network-accessible" }\n`,
+        );
+        const fallback = yield* settings.load;
+        assert.isFalse(fallback.cloudflareQuickTunnelEnabled);
+        assert.equal(fallback.serverExposureMode, "network-accessible");
+      }),
+    ),
+  );
+
+  it.effect(
+    "persists cloudflareQuickTunnelEnabled sparsely and keeps it mutually exclusive with Tailscale Serve",
+    () =>
+      withSettings(
+        Effect.gen(function* () {
+          const environment = yield* DesktopEnvironment.DesktopEnvironment;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+
+          const enabledCloudflare = yield* settings.setCloudflareQuickTunnel({ enabled: true });
+          assert.isTrue(enabledCloudflare.changed);
+          assert.isTrue(enabledCloudflare.settings.cloudflareQuickTunnelEnabled);
+          assert.isFalse(enabledCloudflare.settings.tailscaleServeEnabled);
+          assert.deepEqual(
+            yield* decodeDesktopSettingsPatch(
+              yield* fileSystem.readFileString(environment.desktopSettingsPath),
+            ),
+            { cloudflareQuickTunnelEnabled: true },
+          );
+
+          assert.isFalse((yield* settings.setCloudflareQuickTunnel({ enabled: true })).changed);
+
+          // Choosing Tailscale Serve clears Cloudflare Quick Tunnel cleanly.
+          const enabledTailscale = yield* settings.setTailscaleServe({
+            enabled: true,
+            port: Option.some(8443),
+          });
+          assert.isTrue(enabledTailscale.changed);
+          assert.isTrue(enabledTailscale.settings.tailscaleServeEnabled);
+          assert.equal(enabledTailscale.settings.tailscaleServePort, 8443);
+          assert.isFalse(enabledTailscale.settings.cloudflareQuickTunnelEnabled);
+          assert.deepEqual(
+            yield* decodeDesktopSettingsPatch(
+              yield* fileSystem.readFileString(environment.desktopSettingsPath),
+            ),
+            { tailscaleServeEnabled: true, tailscaleServePort: 8443 },
+          );
+
+          // Disabling Cloudflare while Tailscale is enabled is a no-op and preserves Tailscale.
+          const noopDisableCloudflare = yield* settings.setCloudflareQuickTunnel({
+            enabled: false,
+          });
+          assert.isFalse(noopDisableCloudflare.changed);
+          assert.isTrue(noopDisableCloudflare.settings.tailscaleServeEnabled);
+
+          // Choosing Cloudflare Quick Tunnel clears Tailscale Serve cleanly while keeping port.
+          const switchedBackToCloudflare = yield* settings.setCloudflareQuickTunnel({
+            enabled: true,
+          });
+          assert.isTrue(switchedBackToCloudflare.changed);
+          assert.isTrue(switchedBackToCloudflare.settings.cloudflareQuickTunnelEnabled);
+          assert.isFalse(switchedBackToCloudflare.settings.tailscaleServeEnabled);
+          assert.equal(switchedBackToCloudflare.settings.tailscaleServePort, 8443);
+          assert.deepEqual(
+            yield* decodeDesktopSettingsPatch(
+              yield* fileSystem.readFileString(environment.desktopSettingsPath),
+            ),
+            { tailscaleServePort: 8443, cloudflareQuickTunnelEnabled: true },
+          );
+
+          // Disabling Cloudflare returns to sparse defaults (only non-default port remains).
+          const disabledCloudflare = yield* settings.setCloudflareQuickTunnel({ enabled: false });
+          assert.isTrue(disabledCloudflare.changed);
+          assert.isFalse(disabledCloudflare.settings.cloudflareQuickTunnelEnabled);
+          assert.deepEqual(
+            yield* decodeDesktopSettingsPatch(
+              yield* fileSystem.readFileString(environment.desktopSettingsPath),
+            ),
+            { tailscaleServePort: 8443 },
+          );
+        }),
+      ),
   );
 });

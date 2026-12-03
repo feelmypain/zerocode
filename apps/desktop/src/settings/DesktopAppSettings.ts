@@ -36,6 +36,7 @@ export interface DesktopSettings {
   readonly serverExposureMode: DesktopServerExposureMode;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
+  readonly cloudflareQuickTunnelEnabled: boolean;
   readonly updateChannel: DesktopUpdateChannel;
   readonly updateChannelConfiguredByUser: boolean;
   readonly wslBackendEnabled: boolean;
@@ -77,6 +78,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   serverExposureMode: "local-only",
   tailscaleServeEnabled: false,
   tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
+  cloudflareQuickTunnelEnabled: false,
   updateChannel: "latest",
   updateChannelConfiguredByUser: false,
   wslBackendEnabled: false,
@@ -104,6 +106,7 @@ const DesktopSettingsDocument = Schema.Struct({
   serverExposureMode: optionalReadableKey(DesktopServerExposureModeSchema),
   tailscaleServeEnabled: optionalReadableKey(Schema.Boolean),
   tailscaleServePort: optionalReadableKey(Schema.Number),
+  cloudflareQuickTunnelEnabled: optionalReadableKey(Schema.Boolean),
   updateChannel: optionalReadableKey(DesktopUpdateChannelSchema),
   updateChannelConfiguredByUser: optionalReadableKey(Schema.Boolean),
   wslBackendEnabled: optionalReadableKey(Schema.Boolean),
@@ -167,6 +170,9 @@ export class DesktopAppSettings extends Context.Service<
     readonly setTailscaleServe: (input: {
       readonly enabled: boolean;
       readonly port: Option.Option<number>;
+    }) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setCloudflareQuickTunnel: (input: {
+      readonly enabled: boolean;
     }) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setUpdateChannel: (
       channel: DesktopUpdateChannel,
@@ -234,6 +240,7 @@ function normalizeDesktopSettingsDocument(
       parsed.serverExposureMode === "network-accessible" ? "network-accessible" : "local-only",
     tailscaleServeEnabled: parsed.tailscaleServeEnabled === true,
     tailscaleServePort: normalizeTailscaleServePort(parsed.tailscaleServePort),
+    cloudflareQuickTunnelEnabled: parsed.cloudflareQuickTunnelEnabled === true,
     updateChannel: updateChannelConfiguredByUser
       ? Option.getOrElse(parsedUpdateChannel, () => defaultSettings.updateChannel)
       : defaultSettings.updateChannel,
@@ -271,6 +278,9 @@ function toDesktopSettingsDocument(
   }
   if (settings.tailscaleServePort !== defaults.tailscaleServePort) {
     document.tailscaleServePort = settings.tailscaleServePort;
+  }
+  if (settings.cloudflareQuickTunnelEnabled !== defaults.cloudflareQuickTunnelEnabled) {
+    document.cloudflareQuickTunnelEnabled = settings.cloudflareQuickTunnelEnabled;
   }
   if (settings.updateChannel !== defaults.updateChannel) {
     document.updateChannel = settings.updateChannel;
@@ -327,12 +337,33 @@ function setTailscaleServe(
     onNone: () => settings.tailscaleServePort,
     onSome: normalizeTailscaleServePort,
   });
-  return settings.tailscaleServeEnabled === input.enabled && settings.tailscaleServePort === port
+  const cloudflareQuickTunnelEnabled = input.enabled
+    ? false
+    : settings.cloudflareQuickTunnelEnabled;
+  return settings.tailscaleServeEnabled === input.enabled &&
+    settings.tailscaleServePort === port &&
+    settings.cloudflareQuickTunnelEnabled === cloudflareQuickTunnelEnabled
     ? settings
     : {
         ...settings,
         tailscaleServeEnabled: input.enabled,
         tailscaleServePort: port,
+        cloudflareQuickTunnelEnabled,
+      };
+}
+
+function setCloudflareQuickTunnel(
+  settings: DesktopSettings,
+  input: { readonly enabled: boolean },
+): DesktopSettings {
+  const tailscaleServeEnabled = input.enabled ? false : settings.tailscaleServeEnabled;
+  return settings.cloudflareQuickTunnelEnabled === input.enabled &&
+    settings.tailscaleServeEnabled === tailscaleServeEnabled
+    ? settings
+    : {
+        ...settings,
+        cloudflareQuickTunnelEnabled: input.enabled,
+        tailscaleServeEnabled,
       };
 }
 
@@ -585,6 +616,13 @@ export const make = Effect.gen(function* () {
 
       return yield* persist((settings) => setTailscaleServe(settings, input));
     }),
+    setCloudflareQuickTunnel: Effect.fn("desktop.settings.setCloudflareQuickTunnel")(
+      function* (input) {
+        yield* Effect.annotateCurrentSpan(input);
+
+        return yield* persist((settings) => setCloudflareQuickTunnel(settings, input));
+      },
+    ),
     setUpdateChannel: Effect.fn("desktop.settings.setUpdateChannel")(function* (channel) {
       yield* Effect.annotateCurrentSpan({ channel });
 
@@ -656,6 +694,11 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         setTailscaleServe: Effect.fn("DesktopAppSettings.setTailscaleServe")(function (input) {
           return update((settings) => setTailscaleServe(settings, input));
         }),
+        setCloudflareQuickTunnel: Effect.fn("DesktopAppSettings.setCloudflareQuickTunnel")(
+          function (input) {
+            return update((settings) => setCloudflareQuickTunnel(settings, input));
+          },
+        ),
         setUpdateChannel: Effect.fn("DesktopAppSettings.setUpdateChannel")(function (channel) {
           return update((settings) => setUpdateChannel(settings, channel));
         }),

@@ -52,10 +52,12 @@ const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExp
     httpBaseUrl: new URL("http://127.0.0.1:4888"),
     tailscaleServeEnabled: true,
     tailscaleServePort: 8443,
+    cloudflareQuickTunnelEnabled: true,
   }),
   configureFromSettings: () => Effect.die("unexpected configureFromSettings"),
   setMode: () => Effect.die("unexpected setMode"),
   setTailscaleServeEnabled: () => Effect.die("unexpected setTailscaleServeEnabled"),
+  setCloudflareQuickTunnelEnabled: () => Effect.die("unexpected setCloudflareQuickTunnelEnabled"),
   getAdvertisedEndpoints: Effect.succeed([]),
 } satisfies DesktopServerExposure.DesktopServerExposure["Service"]);
 
@@ -251,6 +253,8 @@ describe("DesktopBackendConfiguration", () => {
         assert.isUndefined(first.env.ZEROCODE_PORT);
         assert.isUndefined(first.env.ZEROCODE_MODE);
         assert.isUndefined(first.env.ZEROCODE_DESKTOP_LAN_HOST);
+        assert.isTrue("ZEROCODE_CLOUDFLARE_TUNNEL" in first.env);
+        assert.isUndefined(first.env.ZEROCODE_CLOUDFLARE_TUNNEL);
 
         assert.equal(first.bootstrap.mode, "desktop");
         assert.equal(first.bootstrap.noBrowser, true);
@@ -259,6 +263,7 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(first.bootstrap.t3Home, environment.baseDir);
         assert.equal(first.bootstrap.tailscaleServeEnabled, true);
         assert.equal(first.bootstrap.tailscaleServePort, 8443);
+        assert.equal(first.bootstrap.cloudflareQuickTunnelEnabled, true);
         assert.match(first.bootstrap.desktopBootstrapSecret ?? "", /^[0-9a-f]{64}$/i);
         assert.equal(
           second.bootstrap.desktopBootstrapSecret,
@@ -833,6 +838,9 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(config.bootstrap.port, 5050);
         assert.equal(config.bootstrap.host, "0.0.0.0");
         assert.equal(config.bootstrap.tailscaleServeEnabled, false);
+        assert.equal(config.bootstrap.cloudflareQuickTunnelEnabled, false);
+        assert.isTrue("ZEROCODE_CLOUDFLARE_TUNNEL" in config.env);
+        assert.isUndefined(config.env.ZEROCODE_CLOUDFLARE_TUNNEL);
         assert.notProperty(config.bootstrap, "desktopTelemetryFd");
         assert.notProperty(config.bootstrap, "resourceMonitorPath");
         assert.equal(config.httpBaseUrl.href, "http://172.27.0.99:5050/");
