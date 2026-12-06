@@ -402,6 +402,7 @@ export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBa
 export const OrchestratorMcpThreadListItem = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
+  projectTitle: Schema.optional(Schema.String),
   managedProjectIds: Schema.optional(Schema.Array(ProjectId)),
   title: Schema.String,
   link: Schema.optional(Schema.String),
@@ -439,8 +440,10 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
 export type OrchestratorMcpThreadListItem = typeof OrchestratorMcpThreadListItem.Type;
 
 export const OrchestratorMcpThreadListResult = Schema.Struct({
-  /** null with `allProjects`. */
+  /** null with `allProjects` or when spanning a Super Project's attached subprojects. */
   projectId: Schema.NullOr(ProjectId),
+  /** Present when scoped across primary + attached subprojects. */
+  projectIds: Schema.optional(Schema.Array(ProjectId)),
   currentThreadId: Schema.NullOr(ThreadId),
   threads: Schema.Array(OrchestratorMcpThreadListItem),
   nextCursor: Schema.NullOr(NonNegativeInt),
@@ -456,6 +459,17 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
   view: Schema.optional(Schema.Literals(["messages", "activity"])),
   afterPosition: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1))),
   beforePosition: Schema.optional(NonNegativeInt),
+  aroundPosition: Schema.optional(NonNegativeInt).annotate({
+    description:
+      "Center the read around this timeline position (e.g. a search hit's matchPosition).",
+  }),
+  window: Schema.optional(clampedPositiveInt(20)).annotate({
+    description: "Items before and after `aroundPosition` or `query` match. Default 5, max 20.",
+  }),
+  query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))).annotate({
+    description:
+      "Find the newest matching message inside this thread and read ±`window` items around it.",
+  }),
   limit: Schema.optional(clampedPositiveInt(100)).annotate({ description: "Max 100." }),
   runLimit: Schema.optional(clampedPositiveInt(50)).annotate({ description: "Max 50." }),
   maxCharsPerItem: Schema.optional(clampedPositiveInt(20_000)).annotate({
@@ -467,6 +481,7 @@ export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInp
 export const OrchestratorMcpThreadDetail = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
+  projectTitle: Schema.optional(Schema.String),
   managedProjectIds: Schema.optional(Schema.Array(ProjectId)),
   title: Schema.String,
   link: Schema.optional(Schema.String),
@@ -553,6 +568,8 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
   hasMore: Schema.Boolean,
   /** null when nothing is older than the page. Missing from peers that only read forward. */
   earlierPosition: Schema.optional(Schema.NullOr(NonNegativeInt)),
+  /** Timeline position matched by `query` (or `aroundPosition`), or null if `query` had no match. */
+  matchedPosition: Schema.optional(Schema.NullOr(NonNegativeInt)),
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 

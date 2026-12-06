@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@zerocode/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProjectMemoryService from "../project/ProjectMemoryService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -141,6 +142,9 @@ export const layerFromProjectStore: Layer.Layer<
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const projectMemoryService = yield* Effect.serviceOption(
+      ProjectMemoryService.ProjectMemoryService,
+    );
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
@@ -194,6 +198,32 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const projectMemory = Option.isSome(projectMemoryService)
+          ? yield* Effect.gen(function* () {
+              const scopedIds = [
+                ...new Set([input.thread.projectId, ...(input.thread.managedProjectIds ?? [])]),
+              ];
+              const memories = yield* projectMemoryService.value
+                .getMany(scopedIds)
+                .pipe(Effect.orElseSucceed(() => new Map()));
+              const snapshots: Array<ProviderAdapter.ProviderAdapterV2RuntimeProjectMemory> = [];
+              for (const id of scopedIds) {
+                const entry = memories.get(id);
+                if (entry === undefined || entry.content.trim().length === 0) continue;
+                const projectRow = yield* projects
+                  .get(id)
+                  .pipe(Effect.orElseSucceed(() => Option.none()));
+                const projectTitle = Option.isSome(projectRow) ? projectRow.value.title : id;
+                snapshots.push({
+                  projectId: id,
+                  projectTitle,
+                  role: id === input.thread.projectId ? "primary" : "subproject",
+                  content: entry.content,
+                });
+              }
+              return snapshots;
+            })
+          : [];
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
@@ -203,6 +233,7 @@ export const layerFromProjectStore: Layer.Layer<
           (workspace.folders.length === 0 && workspace.extraRoots.length === 0)
             ? {}
             : { workspace }),
+          ...(projectMemory.length === 0 ? {} : { projectMemory }),
         });
       }),
     });

@@ -1,6 +1,7 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
   clampedPositiveInt,
+  IsoDateTime,
   ManagedProjectIds,
   NonNegativeInt,
   ModelSelection,
@@ -16,6 +17,7 @@ import {
   Project,
   ProjectActionOrganizeMode,
   ProjectCreatePayload,
+  ProjectMemoryEntry,
   ProjectUpdatePayload,
   ProjectId,
   OrchestratorMcpClientRequestId,
@@ -261,6 +263,98 @@ const ThreadLaunchTool = Tool.make("zerocode_thread_launch", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const SubprojectContextItem = Schema.Struct({
+  projectId: ProjectId,
+  title: Schema.String,
+  role: Schema.Literals(["primary", "subproject", "other"]),
+  workspaceRoot: Schema.String,
+  git: Schema.NullOr(
+    Schema.Struct({
+      isGitRepository: Schema.Boolean,
+      branch: Schema.NullOr(Schema.String),
+      dirtyCount: NonNegativeInt,
+    }),
+  ),
+  config: Schema.NullOr(
+    Schema.Struct({
+      instructions: Schema.optional(Schema.Array(Schema.String)),
+      skills: Schema.optional(Schema.Array(Schema.String)),
+      agents: Schema.optional(Schema.Array(Schema.String)),
+    }),
+  ),
+  memory: Schema.NullOr(
+    Schema.Struct({
+      content: Schema.String,
+      updatedAt: Schema.NullOr(IsoDateTime),
+      charCount: NonNegativeInt,
+    }),
+  ),
+  recentThreads: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      title: Schema.String,
+      branch: Schema.NullOr(Schema.String),
+      updatedAt: IsoDateTime,
+      link: Schema.optional(Schema.String),
+    }),
+  ),
+});
+
+const SubprojectContextTool = Tool.make("zerocode_subproject_context", {
+  ...shared,
+  description:
+    "Return a bounded overview of your primary project and attached subprojects (or explicit `projectIds`): workspace paths, git branch/dirty count, discovered instructions/skills/agents, curated project memory, and recent active threads with links.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectIds: Schema.optional(
+      Schema.Array(ProjectId).check(Schema.isMinLength(1), Schema.isMaxLength(17)),
+    ).annotate({
+      description:
+        "Specific projects to inspect. Omit to inspect your project plus all attached subprojects.",
+    }),
+    threadLimit: Schema.optional(clampedPositiveInt(10)).annotate({
+      description: "Recent active threads to include per project. Default 5, max 10.",
+    }),
+  }),
+  success: Schema.Struct({
+    projects: Schema.Array(SubprojectContextItem),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const ProjectMemoryReadEntry = Schema.Struct({
+  ...ProjectMemoryEntry.fields,
+  projectTitle: Schema.optional(Schema.String),
+  role: Schema.optional(Schema.Literals(["primary", "subproject", "other"])),
+});
+
+const ProjectMemoryTool = Tool.make("zerocode_project_memory", {
+  ...shared,
+  description:
+    "Read or curate persistent per-project memory notes (max 3,000 chars per project; injected as a session-start snapshot). `action:'read'` omits `projectId` to read your project plus attached subprojects. `add` appends a note, `patch` replaces `oldText` with `content`, `remove` deletes `oldText`, `set` replaces the full note. Never store secrets or credentials.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    action: Schema.Literals(["read", "add", "patch", "remove", "set"]),
+    projectId: Schema.optional(ProjectId).annotate({
+      description:
+        "Target project. Omit on `read` for your project + attached subprojects, or on writes for your primary project.",
+    }),
+    content: Schema.optional(Schema.String.check(Schema.isMaxLength(4_000))).annotate({
+      description: "Note text for `add`, `patch`, or `set`.",
+    }),
+    oldText: Schema.optional(Schema.String.check(Schema.isMaxLength(4_000))).annotate({
+      description: "Unique snippet to replace (`patch`) or delete (`remove`).",
+    }),
+  }),
+  success: Schema.Union([
+    Schema.Struct({ memories: Schema.Array(ProjectMemoryReadEntry) }),
+    ProjectMemoryReadEntry,
+  ]),
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
   ProjectListTool,
@@ -270,4 +364,6 @@ export const ProjectToolkit = Toolkit.make(
   ProjectDeleteTool,
   SuperProjectOrganizeTool,
   ProjectCloneTool,
+  SubprojectContextTool,
+  ProjectMemoryTool,
 );

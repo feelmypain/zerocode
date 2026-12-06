@@ -32,6 +32,7 @@ import {
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
+  clearThreadHistory,
   closeGuestShare,
   resolveGuestMessage,
   cancelQueuedRun,
@@ -296,6 +297,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     delete: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:delete",
       execute: deleteThread,
+      scheduler,
+      concurrency: lifecycleConcurrency,
+    }),
+    clearHistory: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:clear-history",
+      execute: clearThreadHistory,
       scheduler,
       concurrency: lifecycleConcurrency,
     }),

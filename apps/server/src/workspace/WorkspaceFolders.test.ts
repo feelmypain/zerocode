@@ -931,4 +931,75 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         );
       }),
   );
+
+  it.effect("backfills projectId when a managed subproject overlaps a primary tracked folder", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const primaryRoot = path.join(tmp, "majin");
+      const nestedSubRepo = path.join(primaryRoot, "repos", "bastion");
+      yield* fileSystem.makeDirectory(path.join(nestedSubRepo, ".git"), { recursive: true });
+
+      const primaryId = ProjectId.make("project:primary-overlap");
+      const bastionId = ProjectId.make("project:bastion-overlap");
+      const makeRow = (
+        id: ProjectId,
+        title: string,
+        workspaceRoot: string,
+        trackedFolders: ReadonlyArray<ProjectTrackedFolder> = [],
+      ) => ({
+        projectId: id,
+        title,
+        hasCustomTitle: false,
+        workspaceRoot,
+        defaultModelSelection: null,
+        defaultThreadEnvMode: null,
+        autoPull: false,
+        faviconPath: null,
+        projectIcon: null,
+        scripts: [],
+        trackedFolders,
+        pinnedAt: null,
+        archivedAt: null,
+        createdAt: "2026-06-21T00:00:00.000Z",
+        updatedAt: "2026-06-21T00:00:00.000Z",
+        deletedAt: null,
+      });
+
+      const rows = new Map([
+        [
+          primaryId,
+          makeRow(primaryId, "Majin", primaryRoot, [
+            { name: "bastion", path: nestedSubRepo, discovered: true },
+          ]),
+        ],
+        [bastionId, makeRow(bastionId, "Bastion", nestedSubRepo)],
+      ]);
+
+      const layer = WorkspaceFolders.layer.pipe(
+        Layer.provide(
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            get: (id) => Effect.succeed(Option.fromNullishOr(rows.get(id))),
+          }),
+        ),
+        Layer.provideMerge(
+          TaskFolderStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        ),
+      );
+
+      const result = yield* Effect.flatMap(WorkspaceFolders.WorkspaceFolders, (ws) =>
+        ws.forThread({
+          projectId: primaryId,
+          worktreePath: null,
+          managedProjectIds: [bastionId],
+        }),
+      ).pipe(Effect.provide(layer));
+
+      assert.lengthOf(result.folders, 1);
+      assert.equal(result.folders[0]?.path, nestedSubRepo);
+      assert.equal(result.folders[0]?.projectId, bastionId);
+      assert.isTrue(result.folders[0]?.isGitRepository);
+    }),
+  );
 });

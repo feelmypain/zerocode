@@ -2482,6 +2482,7 @@ const makeOrchestrationV2DomainEvent = <
         "thread.archived",
         "thread.unarchived",
         "thread.deleted",
+        "thread.history-cleared",
         "thread.settled",
         "thread.unsettled",
         "thread.snoozed",
@@ -3199,6 +3200,11 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     /** Delete only a thread with no runs and no messages; otherwise succeed without a change. */
     onlyIfUnused: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.history.clear"),
+    commandId: CommandId,
+    threadId: ThreadId,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.settle"),

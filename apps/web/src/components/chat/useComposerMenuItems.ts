@@ -75,6 +75,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  resetHistoryAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
   selectedProviderSkills,
@@ -95,6 +96,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly resetHistoryAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
@@ -291,6 +293,17 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
+        ...(resetHistoryAvailable
+          ? ([
+              {
+                id: "slash:reset",
+                type: "slash-command",
+                command: "reset",
+                label: "/reset",
+                description: gt("Clear all messages and start a fresh session"),
+              },
+            ] as const)
+          : []),
       ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
       const slashMenuSkills = getProviderSkillsForSlashMenu(
         selectedProviderSkills,
@@ -319,11 +332,12 @@ export function useComposerMenuItems({
           skill.description ??
           (skill.scope ? gt("{scope} skill", { scope: skill.scope }) : ""),
       }));
-      // ZeroCode's `/clear` replaces the provider's, which would clear a session ZeroCode still treats as live.
+      // ZeroCode's `/clear` and `/reset` replace provider commands of the same name.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
-          (item.command.name !== "clear" || !freshSessionAvailable),
+          (item.command.name !== "clear" || !freshSessionAvailable) &&
+          (item.command.name !== "reset" || !resetHistoryAvailable),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(
         [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],

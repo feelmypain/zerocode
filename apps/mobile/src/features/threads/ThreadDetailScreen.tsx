@@ -579,6 +579,9 @@ function ThreadDetailBody(
     AuthOrchestrationOperateScope,
   );
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
+  const clearThreadHistory = useAtomCommand(threadEnvironment.clearHistory, {
+    reportFailure: false,
+  });
   const handleKeepEphemeralThread = async () => {
     const ref = scopeThreadRef(props.environmentId, props.selectedThread.id);
     markMobileEphemeralThreadKept(ref);
@@ -1000,6 +1003,50 @@ function ThreadDetailBody(
     props.activePendingUserInput === null &&
     props.selectedThread.latestRun != null &&
     props.serverConfig?.environment.capabilities.freshContext === true;
+  const resetHistoryAvailable =
+    !props.draftMode &&
+    !isProviderSubagent &&
+    props.canOperateThread &&
+    props.queuedRunEdit === null &&
+    props.activePendingApproval === null &&
+    props.activePendingUserInput === null &&
+    props.selectedThread.latestRun != null;
+  const handleResetHistory = () => {
+    if (props.activeThreadBusy) {
+      Dialog.alert(
+        gt("Stop the running turn first"),
+        gt("Wait for the current turn to finish or stop it before resetting this thread."),
+      );
+      return;
+    }
+    const targetEnvironmentId = props.environmentId;
+    const targetThreadId = props.selectedThread.id;
+    const targetThreadKey = selectedThreadKey;
+    Dialog.confirm({
+      title: gt("Reset thread messages?"),
+      message: gt(
+        "This permanently clears all messages in this thread and starts a fresh session. The thread, branch, and any attached subprojects will stay intact.",
+      ),
+      confirmText: gt("Reset messages"),
+      destructive: true,
+      onConfirm: () => {
+        void clearThreadHistory({
+          environmentId: targetEnvironmentId,
+          input: { threadId: targetThreadId },
+        }).then((result) => {
+          if (AsyncResult.isSuccess(result)) {
+            setFreshSessionPending(targetThreadKey, false);
+          } else {
+            const error = squashAtomCommandFailure(result);
+            Dialog.alert(
+              gt("Failed to reset thread"),
+              errorDisplayMessage(error, m) ?? gt("Try again."),
+            );
+          }
+        });
+      },
+    });
+  };
   const hasCompactableConversation =
     selectedThreadFeed.some(
       (entry) =>
@@ -1993,6 +2040,11 @@ function ThreadDetailBody(
                         {...(freshSessionAvailable
                           ? {
                               onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),
+                            }
+                          : {})}
+                        {...(resetHistoryAvailable
+                          ? {
+                              onResetHistory: handleResetHistory,
                             }
                           : {})}
                         {...(!props.draftMode && props.selectedThread.ephemeral === true

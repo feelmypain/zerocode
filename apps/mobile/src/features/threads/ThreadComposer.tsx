@@ -158,6 +158,8 @@ export interface ThreadComposerProps {
   } | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  /** Opens confirmation to clear all messages and reset the session; absent where `/reset` is unavailable. */
+  readonly onResetHistory?: () => void;
   /** Promotes an active ephemeral thread into a permanent thread. */
   readonly onKeepEphemeral?: () => void;
   readonly offersSideChat?: boolean;
@@ -415,6 +417,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     usageLimits: usageLimitsOffered,
     codexFeedback: selectedProviderStatus?.driver === "codex",
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
+    resetHistory: props.onResetHistory !== undefined && draftContext === undefined,
   });
   const sendPresentation = resolveComposerSendPresentation(
     {
@@ -481,6 +484,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
+    ...(props.onResetHistory === undefined ? {} : { onResetHistory: props.onResetHistory }),
     offersSideChat: props.offersSideChat === true,
   });
   const voiceInput = useVoiceInputController({

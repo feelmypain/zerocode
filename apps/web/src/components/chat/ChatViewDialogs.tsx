@@ -17,6 +17,7 @@ import { LinkPullRequestDialogHost } from "../pullRequest/LinkPullRequestDialog"
 import {
   BranchRestoreConfirmHost,
   PullRequestThreadDialogHost,
+  ResetHistoryConfirmHost,
   RevertConfirmHost,
 } from "./ChatOverlayHosts";
 import { ExpandedImageDialogHost } from "./ExpandedImageDialog";
@@ -97,6 +98,8 @@ export function ChatViewRootOverlays(props: {
   readonly projection: ThreadStructure | null;
   readonly worktreePath: string | null;
   readonly onConfirmRevert: ComponentProps<typeof RevertConfirmHost>["onConfirm"];
+  readonly isResettingHistory: boolean;
+  readonly onConfirmResetHistory: () => void;
 }) {
   const {
     embedded,
@@ -107,6 +110,8 @@ export function ChatViewRootOverlays(props: {
     projection,
     worktreePath,
     onConfirmRevert,
+    isResettingHistory,
+    onConfirmResetHistory,
   } = props;
 
   return (
@@ -118,6 +123,11 @@ export function ChatViewRootOverlays(props: {
         projection={projection}
         worktreePath={worktreePath}
         onConfirm={onConfirmRevert}
+      />
+      <ResetHistoryConfirmHost
+        threadKey={routeThreadKey}
+        isPending={isResettingHistory}
+        onConfirm={onConfirmResetHistory}
       />
       {embedded ? null : <LinkPullRequestDialogHost />}
       <ThreadVisitWatermark threadRef={routeThreadRef} />

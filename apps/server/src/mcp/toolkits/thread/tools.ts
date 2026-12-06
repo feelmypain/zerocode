@@ -196,11 +196,18 @@ const ThreadTransferTool = Tool.make("zerocode_thread_transfer", {
 const ThreadSearchTool = Tool.make("zerocode_thread_search", {
   ...commandTool,
   description:
-    "Search active threads by title, branch, PR, project, then message text. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.",
+    "Search active threads by title, branch, PR, project, then message text. Skips subagent threads. Defaults to your project plus attached subprojects in a Super Project; pass `projectId` for one project or `allProjects:true` for every project. Returns `matchPosition` for message hits (pass to `zerocode_thread_read` `aroundPosition`), or set `hydrateTop:true` to inline ±context for the top hit. Not exhaustive.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
     projectId: Schema.optional(ProjectId),
+    allProjects: Schema.optional(Schema.Boolean),
+    after: Schema.optional(IsoDateTime),
+    before: Schema.optional(IsoDateTime),
+    sort: Schema.optional(Schema.Literals(["relevance", "newest", "oldest"])),
+    excludeThreadIds: Schema.optional(Schema.Array(ThreadId).check(Schema.isMaxLength(50))),
+    hydrateTop: Schema.optional(Schema.Boolean),
+    hydrateWindow: Schema.optional(clampedPositiveInt(10)),
   }),
   success: Schema.Struct({
     currentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
@@ -208,11 +215,26 @@ const ThreadSearchTool = Tool.make("zerocode_thread_search", {
       Schema.Struct({
         threadId: OrchestrationThreadSearchMatch.fields.threadId,
         projectId: OrchestrationThreadSearchMatch.fields.projectId,
+        projectTitle: Schema.optional(Schema.String),
         title: Schema.String,
         link: Schema.optional(Schema.String),
         source: Schema.Literals(["title", "user", "assistant"]),
         snippet: Schema.optional(OrchestrationThreadSearchMatch.fields.snippet),
         messageCreatedAt: Schema.optional(OrchestrationThreadSearchMatch.fields.messageCreatedAt),
+        matchPosition: Schema.optional(NonNegativeInt),
+      }),
+    ),
+    topContext: Schema.optional(
+      Schema.Struct({
+        threadId: ThreadId,
+        anchorPosition: Schema.NullOr(NonNegativeInt),
+        items: Schema.Array(
+          Schema.Struct({
+            position: NonNegativeInt,
+            type: Schema.String,
+            text: Schema.NullOr(Schema.String),
+          }),
+        ),
       }),
     ),
   }),

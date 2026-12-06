@@ -583,6 +583,16 @@ export function applyOrchestrationV2ProjectionEvent(
         resetVisibleIndex: visibleChanged,
       });
     }
+    case "thread.history-cleared":
+      return stampMeta(projection, prevMeta, next, {
+        quiet: true,
+        timeline: true,
+        messagesStructure: true,
+        requests: true,
+        liveText: true,
+        resetVisibleIndex: true,
+        messagesById: EMPTY_MESSAGES_BY_ID,
+      });
     case "runtime-request.updated":
       return stampMeta(projection, prevMeta, next, { quiet: true, requests: true });
     case "message.updated": {

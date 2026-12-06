@@ -1196,4 +1196,37 @@ describe("applyOrchestrationV2TextDelta", () => {
       }),
     ).toEqual({ _tag: "mismatch" });
   });
+
+  it("invalidates timeline, message structure, request, and index metadata on thread.history-cleared", () => {
+    const metaBefore = getProjectionMeta(baseProjection);
+    expect(metaBefore.messagesById.size).toBe(1);
+    expect(metaBefore.visibleTurnItemsById.size).toBeGreaterThan(0);
+
+    const cleared = applyOrchestrationV2ProjectionEvent(baseProjection, {
+      id: "ev-clear-history" as OrchestrationV2DomainEvent["id"],
+      type: "thread.history-cleared",
+      threadId: baseProjection.thread.id,
+      providerInstanceId: baseProjection.thread.providerInstanceId,
+      occurredAt: later,
+      payload: {
+        ...baseProjection.thread,
+        activeProviderThreadId: null,
+        updatedAt: later,
+      },
+    });
+    expect(cleared).not.toBeNull();
+    if (cleared === null) return;
+    expect(cleared.messages).toEqual([]);
+    expect(cleared.visibleTurnItems).toEqual([]);
+    expect(cleared.runs).toEqual([]);
+
+    const metaAfter = getProjectionMeta(cleared);
+    expect(metaAfter.timelineVersion).not.toBe(metaBefore.timelineVersion);
+    expect(metaAfter.messagesStructureVersion).not.toBe(metaBefore.messagesStructureVersion);
+    expect(metaAfter.requestsVersion).not.toBe(metaBefore.requestsVersion);
+    expect(metaAfter.liveTextVersion).not.toBe(metaBefore.liveTextVersion);
+    expect(metaAfter.quietVersion).not.toBe(metaBefore.quietVersion);
+    expect(metaAfter.messagesById.size).toBe(0);
+    expect(metaAfter.visibleTurnItemsById.size).toBe(0);
+  });
 });

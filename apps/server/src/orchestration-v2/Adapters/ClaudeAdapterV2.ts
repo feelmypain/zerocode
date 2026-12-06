@@ -2832,6 +2832,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__zerocode__zerocode_worktree_list",
   "mcp__zerocode__zerocode_project_list",
   "mcp__zerocode__zerocode_project_read",
+  "mcp__zerocode__zerocode_subproject_context",
   "mcp__zerocode__zerocode_thread_search",
   "mcp__zerocode__zerocode_preview_list",
   "mcp__zerocode__zerocode_environment_read",

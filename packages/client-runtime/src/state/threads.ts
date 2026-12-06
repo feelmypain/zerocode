@@ -703,7 +703,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       }
 
       let history = current.history;
-      if (partial !== undefined && item.event.type === "turn-item.updated") {
+      if (item.event.type === "thread.history-cleared") {
+        history = {
+          ...history,
+          hasMoreHistory: false,
+          historyCursor: null,
+          latestLocalTurnOrdinal: null,
+          expanded: false,
+        };
+      } else if (partial !== undefined && item.event.type === "turn-item.updated") {
         const ordinal = item.event.payload.ordinal;
         const watermark = history.latestLocalTurnOrdinal;
         if (watermark === null || ordinal > watermark) {

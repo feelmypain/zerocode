@@ -121,6 +121,11 @@ export function createProjectEnvironmentAtoms<R, E>(
           : fileMetadata.rememberFile(input.cwd, result, isCurrent),
       ),
   });
+  const getMemory = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:projects:get-memory",
+    tag: WS_METHODS.projectsGetMemory,
+    staleTimeMs: 15_000,
+  });
   const projectConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { projectId: string } }) =>
@@ -169,6 +174,17 @@ export function createProjectEnvironmentAtoms<R, E>(
       staleTimeMs: 15_000,
     }),
     readFile,
+    getMemory,
+    setMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:set-memory",
+      tag: WS_METHODS.projectsSetMemory,
+      scheduler: projectScheduler,
+      concurrency: projectConcurrency,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(getMemory({ environmentId, input: { projectId: input.projectId } }));
+        }),
+    }),
     optimisticFile: (target: OptimisticProjectFileTarget) =>
       optimisticFileFamily(optimisticProjectFileKey(target)),
     create: createEnvironmentCommand(runtime, {

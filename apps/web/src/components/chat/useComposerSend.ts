@@ -1,7 +1,11 @@
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@zerocode/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import { isClearComposerCommand, parseSideChatCommand } from "@zerocode/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  isResetComposerCommand,
+  parseSideChatCommand,
+} from "@zerocode/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -253,6 +257,8 @@ interface ComposerSendInput {
   readonly keepFullHistory: boolean;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
+  /** `/reset` opens confirmation to clear all messages and start a fresh session. */
+  readonly onResetHistory?: (() => void) | undefined;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
@@ -351,6 +357,7 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable,
+    onResetHistory,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -962,6 +969,15 @@ export function useComposerSend(input: ComposerSendInput) {
         promptRef.current = "";
         composerRef.current?.resetCursorState();
       }
+      return;
+    }
+    if (onResetHistory && composerHoldsOnlyText && isResetComposerCommand(trimmed)) {
+      clearComposerDraftContent(composerDraftTarget);
+      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      }
+      onResetHistory();
       return;
     }
     // Read once: an arm made while this send is in flight belongs to the next message.

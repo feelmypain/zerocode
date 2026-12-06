@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import {
   OrchestratorDispatchError,
@@ -28,8 +29,10 @@ import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectActionRequests from "../../../project/ProjectActionRequests.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
+import * as ProjectMemoryService from "../../../project/ProjectMemoryService.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import { discoverFolderConfig } from "../../../workspace/WorkspaceFolderConfigs.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -733,5 +736,283 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       }),
     // An existing destination is never adopted.
     { linkedCallers: "allowed" },
+  ),
+  zerocode_subproject_context: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const { caller, scope, threads } = yield* readCaller();
+      const projects = yield* Project.ProjectService;
+      const memoryService = yield* Effect.serviceOption(ProjectMemoryService.ProjectMemoryService);
+      const gitDriver = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
+      const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+      const pathService = yield* Effect.serviceOption(Path.Path);
+
+      const managedSet = new Set(caller?.managedProjectIds ?? []);
+      const targetIds =
+        input.projectIds !== undefined
+          ? [...new Set(input.projectIds)]
+          : caller !== undefined
+            ? [...new Set([caller.projectId, ...(caller.managedProjectIds ?? [])])]
+            : [];
+      if (targetIds.length === 0) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Pass projectIds when calling zerocode_subproject_context outside a ZeroCode thread.",
+        });
+      }
+
+      const threadLimit = input.threadLimit ?? 5;
+      const memories = Option.isSome(memoryService)
+        ? yield* memoryService.value.getMany(targetIds).pipe(Effect.orElseSucceed(() => new Map()))
+        : new Map();
+
+      const summaries = yield* Effect.forEach(
+        targetIds,
+        (projectId) =>
+          Effect.gen(function* () {
+            const found = yield* projects
+              .getById(projectId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isNone(found)) return null;
+            const project = found.value;
+            const role: "primary" | "subproject" | "other" =
+              caller === undefined
+                ? "other"
+                : projectId === caller.projectId
+                  ? "primary"
+                  : managedSet.has(projectId)
+                    ? "subproject"
+                    : "other";
+
+            const git = Option.isSome(gitDriver)
+              ? yield* gitDriver.value
+                  .execute({
+                    operation: "mcp.subprojectContext.status",
+                    cwd: project.workspaceRoot,
+                    args: ["status", "--porcelain=v1", "--branch"],
+                    allowNonZeroExit: true,
+                    timeoutMs: 3_000,
+                  })
+                  .pipe(
+                    Effect.map((result) => {
+                      if (result.exitCode !== 0) {
+                        return { isGitRepository: false, branch: null, dirtyCount: 0 };
+                      }
+                      const lines = result.stdout.split(/\r?\n/).filter((line) => line.length > 0);
+                      const header = lines[0]?.startsWith("## ") ? lines[0].slice(3).trim() : null;
+                      let branch: string | null = null;
+                      if (header !== null) {
+                        const withoutAheadBehind = header.split("...")[0] ?? header;
+                        const clean = withoutAheadBehind.replace(/^No commits yet on /, "").trim();
+                        branch =
+                          clean.length === 0 || clean.startsWith("HEAD (no branch)") ? null : clean;
+                      }
+                      const dirtyCount = lines.filter((line) => !line.startsWith("## ")).length;
+                      return { isGitRepository: true, branch, dirtyCount };
+                    }),
+                    Effect.orElseSucceed(() => null),
+                  )
+              : null;
+
+            const config =
+              Option.isSome(fileSystem) && Option.isSome(pathService)
+                ? ((yield* discoverFolderConfig(project.workspaceRoot).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+                    Effect.provideService(Path.Path, pathService.value),
+                    Effect.orElseSucceed(() => undefined),
+                  )) ?? null)
+                : null;
+
+            const memEntry = memories.get(projectId);
+            const memory =
+              memEntry !== undefined && memEntry.content.length > 0
+                ? {
+                    content: memEntry.content,
+                    updatedAt: memEntry.updatedAt,
+                    charCount: memEntry.charCount,
+                  }
+                : null;
+
+            const projectThreads = yield* threads
+              .listProjectThreads({ projectId, includeSubagents: false })
+              .pipe(Effect.orElseSucceed(() => []));
+            const recentThreads = yield* Effect.forEach(
+              projectThreads.slice(0, threadLimit),
+              (thread) =>
+                threads.getThreadShell(thread.id).pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.map((shell) => ({
+                    threadId: thread.id,
+                    title: thread.title,
+                    branch: shell?.branch ?? null,
+                    updatedAt: DateTime.formatIso(thread.updatedAt),
+                    link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),
+                  })),
+                ),
+              { concurrency: 4 },
+            );
+
+            return {
+              projectId: project.id,
+              title: project.title,
+              role,
+              workspaceRoot: project.workspaceRoot,
+              git,
+              config,
+              memory,
+              recentThreads,
+            };
+          }),
+        { concurrency: 4 },
+      );
+
+      return {
+        projects: summaries.filter((item) => item !== null),
+      };
+    }),
+  ),
+  zerocode_project_memory: McpToolAccess.either(
+    (input) => input.action === "read",
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const { caller } = yield* readCaller();
+        const projects = yield* Project.ProjectService;
+        const memoryService = yield* Effect.serviceOption(
+          ProjectMemoryService.ProjectMemoryService,
+        );
+        if (Option.isNone(memoryService)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: "Project memory storage is unavailable.",
+          });
+        }
+        const managedSet = new Set(caller?.managedProjectIds ?? []);
+        const targetIds =
+          input.projectId !== undefined
+            ? [input.projectId]
+            : caller !== undefined
+              ? [...new Set([caller.projectId, ...(caller.managedProjectIds ?? [])])]
+              : [];
+        if (targetIds.length === 0) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Pass projectId when reading project memory outside a ZeroCode thread.",
+          });
+        }
+        const memories = yield* memoryService.value
+          .getMany(targetIds)
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail }),
+            ),
+          );
+        const items = yield* Effect.forEach(
+          targetIds,
+          (id) =>
+            Effect.gen(function* () {
+              const entry = memories.get(id)!;
+              const found = yield* projects
+                .getById(id)
+                .pipe(Effect.orElseSucceed(() => Option.none()));
+              const role: "primary" | "subproject" | "other" =
+                caller === undefined
+                  ? "other"
+                  : id === caller.projectId
+                    ? "primary"
+                    : managedSet.has(id)
+                      ? "subproject"
+                      : "other";
+              return {
+                ...entry,
+                ...(Option.isSome(found) ? { projectTitle: found.value.title } : {}),
+                role,
+              };
+            }),
+          { concurrency: 4 },
+        );
+        return { memories: items };
+      }),
+    ),
+    McpToolAccess.writes((input) =>
+      Effect.gen(function* () {
+        const callerContext = yield* readCaller();
+        const { caller } = callerContext;
+        const projects = yield* Project.ProjectService;
+        const memoryService = yield* Effect.serviceOption(
+          ProjectMemoryService.ProjectMemoryService,
+        );
+        if (Option.isNone(memoryService)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: "Project memory storage is unavailable.",
+          });
+        }
+        const targetProjectId = yield* resolveProjectId(callerContext, input.projectId);
+        const found = yield* projects.getById(targetProjectId).pipe(Effect.mapError(unavailable));
+        if (Option.isNone(found)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The project was not found.",
+          });
+        }
+        const mapMemoryError = (error: { readonly reason: string; readonly detail: string }) =>
+          new OrchestratorMcpFailure({
+            code: error.reason === "storage_error" ? "orchestration_error" : "invalid_request",
+            message: error.detail,
+          });
+        const updated =
+          input.action === "set"
+            ? yield* memoryService.value
+                .mutate({
+                  projectId: targetProjectId,
+                  action: "set",
+                  content: input.content ?? "",
+                  updatedBy: "agent",
+                })
+                .pipe(Effect.mapError(mapMemoryError))
+            : input.action === "add"
+              ? yield* memoryService.value
+                  .mutate({
+                    projectId: targetProjectId,
+                    action: "add",
+                    content: input.content ?? "",
+                    updatedBy: "agent",
+                  })
+                  .pipe(Effect.mapError(mapMemoryError))
+              : input.action === "patch"
+                ? yield* memoryService.value
+                    .mutate({
+                      projectId: targetProjectId,
+                      action: "patch",
+                      oldText: input.oldText ?? "",
+                      content: input.content ?? "",
+                      updatedBy: "agent",
+                    })
+                    .pipe(Effect.mapError(mapMemoryError))
+                : yield* memoryService.value
+                    .mutate({
+                      projectId: targetProjectId,
+                      action: "remove",
+                      oldText: input.oldText ?? "",
+                      updatedBy: "agent",
+                    })
+                    .pipe(Effect.mapError(mapMemoryError));
+        const managedSet = new Set(caller?.managedProjectIds ?? []);
+        const role: "primary" | "subproject" | "other" =
+          caller === undefined
+            ? "other"
+            : targetProjectId === caller.projectId
+              ? "primary"
+              : managedSet.has(targetProjectId)
+                ? "subproject"
+                : "other";
+        return {
+          ...updated,
+          projectTitle: found.value.title,
+          role,
+        };
+      }),
+    ),
   ),
 });

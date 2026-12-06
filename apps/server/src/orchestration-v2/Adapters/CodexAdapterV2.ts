@@ -167,7 +167,10 @@ import {
 } from "@zerocode/provider-core/server/subagentProjection";
 import * as IdAllocator from "@zerocode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@zerocode/provider-core/server/ProviderAdapter";
-import { buildWorkspaceInstructions } from "@zerocode/provider-core/server/runtimeInstructions";
+import {
+  buildProjectMemoryInstructions,
+  buildWorkspaceInstructions,
+} from "@zerocode/provider-core/server/runtimeInstructions";
 
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
 const CODEX_CAPACITY_MAX_RETRIES = 5;
@@ -989,12 +992,23 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       workspaceInstructions === ""
         ? undefined
         : { zerocode_workspace: { kind: "application" as const, value: workspaceInstructions } };
+    const projectMemoryInstructions = buildProjectMemoryInstructions(input.runtimePolicy);
+    const projectMemoryContext =
+      projectMemoryInstructions === ""
+        ? undefined
+        : {
+            zerocode_project_memory: {
+              kind: "application" as const,
+              value: projectMemoryInstructions,
+            },
+          };
     const additionalContext =
       zerocodeContext === undefined &&
       workspaceContext === undefined &&
+      projectMemoryContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...zerocodeContext, ...workspaceContext, ...appContext };
+        : { ...zerocodeContext, ...workspaceContext, ...projectMemoryContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,

@@ -594,6 +594,7 @@ export function makeLiveTextDeltaEncoder(): (
     const { event } = item;
     switch (event.type) {
       case "thread.deleted":
+      case "thread.history-cleared":
         tracked.clear();
         return item;
       case "message.updated":

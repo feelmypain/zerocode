@@ -62,6 +62,7 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import { type ChatComposerHandle, type ChatComposerProps } from "./chat/ChatComposer";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { DeviceSetupDialogHost } from "./chat/ChatOverlayHosts";
+import { disarmFreshSession } from "./chat/freshSessionArms";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { ChatViewComposerOverlay } from "./chat/ChatViewComposerOverlay";
 import {
@@ -434,6 +435,7 @@ export default function ChatView(props: ChatViewProps) {
     compactDisabled,
     freshSessionPending,
     freshSessionCommandAvailable,
+    resetHistoryCommandAvailable,
     resumeCompactionTokens,
     keepFullHistory,
     setKeepFullHistory,
@@ -441,6 +443,7 @@ export default function ChatView(props: ChatViewProps) {
     cancelHeldSendStable,
     toggleKeepFullHistoryStable,
     armFreshSessionStable,
+    requestResetHistoryStable,
     handleRestoreThreadBranchStable,
     threadFindEnabled,
     isThreadFindActive,
@@ -680,6 +683,10 @@ export default function ChatView(props: ChatViewProps) {
       panelAnimationDurationMs,
       keepFullHistory,
       freshSessionAvailable: freshSessionCommandAvailable,
+      onResetHistory:
+        resetHistoryCommandAvailable && !route.isSubagentThread
+          ? requestResetHistoryStable
+          : undefined,
       resumeCompactionTokens,
       usageLimitsKey: timeline.usageLimitsKey,
       usageLimitsOffered: timeline.usageLimitsOffered,
@@ -858,6 +865,40 @@ export default function ChatView(props: ChatViewProps) {
   );
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
+  });
+  const clearThreadHistory = useOrchestrationCommand(threadEnvironment.clearHistory, {
+    reportFailure: false,
+  });
+  const [isResettingHistory, setIsResettingHistory] = useState(false);
+  const confirmResetHistoryStable = useStableCallback(() => {
+    const targetRef = workspace.activeThreadRef;
+    const targetThreadKey = route.routeThreadKey;
+    if (!route.isServerThread || !route.canOperateThread || targetRef === null) return;
+    setIsResettingHistory(true);
+    void clearThreadHistory({
+      environmentId: targetRef.environmentId,
+      input: { threadId: targetRef.threadId },
+    })
+      .then((result) => {
+        if (result._tag === "Success") {
+          disarmFreshSession(targetThreadKey);
+          timeline.resetLocalDispatch();
+          route.setOptimisticUserMessages([]);
+          route.setThreadError(targetRef.threadId, null);
+        } else if (!isAtomCommandInterrupted(result)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt("Failed to reset thread"),
+              description:
+                thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? undefined,
+            }),
+          );
+        }
+      })
+      .finally(() => {
+        setIsResettingHistory(false);
+      });
   });
   const keepEphemeralThreadStable = useStableCallback(() => {
     const targetRef = workspace.activeThreadRef;
@@ -1062,6 +1103,10 @@ export default function ChatView(props: ChatViewProps) {
     sideChatAvailable: panels.sideChat.available,
     sideChatDisabledReason: panels.sideChatDisabledReason,
     onFreshSession: freshSessionCommandAvailable ? armFreshSessionStable : undefined,
+    onResetHistory:
+      resetHistoryCommandAvailable && !route.isSubagentThread
+        ? requestResetHistoryStable
+        : undefined,
     onToggleEphemeral: canToggleEphemeral ? toggleEphemeralStable : undefined,
     onUsageLimitsCommand:
       timeline.usageLimitsOffered &&
@@ -1672,6 +1717,8 @@ export default function ChatView(props: ChatViewProps) {
         projection={route.serverProjection}
         worktreePath={activeThread.worktreePath ?? null}
         onConfirmRevert={turnActions.onConfirmRevertStable}
+        isResettingHistory={isResettingHistory}
+        onConfirmResetHistory={confirmResetHistoryStable}
       />
     </div>
   );

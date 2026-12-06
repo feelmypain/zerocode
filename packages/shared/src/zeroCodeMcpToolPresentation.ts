@@ -467,6 +467,14 @@ const ZEROCODE_MCP_TOOLS: Readonly<Record<string, ZeroCodeMcpToolDefinition>> = 
   ),
   zerocode_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   zerocode_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
+  zerocode_subproject_context: tool(
+    ["Inspect", "Inspecting", "Inspected", "subproject context"],
+    "project-read",
+  ),
+  zerocode_project_memory: tool(
+    ["Access", "Accessing", "Accessed", "project memory"],
+    "project-read",
+  ),
   zerocode_project_create: tool(
     ["Register", "Registering", "Registered", "a project"],
     "project-create",

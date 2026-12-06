@@ -643,6 +643,130 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         };
       }
+      case "thread.history.clear": {
+        const now = yield* DateTime.now;
+        const projection = yield* projectionStore
+          .getThreadRecords(command.threadId, [
+            "runs",
+            "runtimeRequests",
+            "subagents",
+            "providerSessions",
+          ])
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        const { thread } = projection;
+        if (thread.deletedAt !== null) {
+          return yield* new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Deleted threads cannot be reset.",
+          });
+        }
+        if (thread.archivedAt !== null) {
+          return yield* new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Archived threads cannot be reset.",
+          });
+        }
+        if (
+          thread.lineage.relationshipToParent === "subagent" &&
+          thread.creationSource === "provider"
+        ) {
+          return yield* new OrchestratorSubagentThreadReadOnlyError({
+            commandId: command.commandId,
+            threadId: command.threadId,
+          });
+        }
+        if (threadHasUnfinishedWork(projection) || hasRunningDelegatedTasks(projection.subagents)) {
+          return yield* new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Stop the running turn before resetting this thread.",
+          });
+        }
+        const attachmentIds = Array.from(
+          new Set(
+            yield* projectionStore
+              .getThreadAttachmentIds(command.threadId)
+              .pipe(mapDispatchError(command)),
+          ),
+        );
+        const resetEvents: Array<OrchestrationV2DomainEvent> = [];
+        const resetEffects: Array<PendingOrchestrationEffectV2> = [];
+        for (const session of projection.providerSessions) {
+          if (session.status === "stopped") continue;
+          const detachEventId = yield* idAllocator.allocate
+            .event({ threadId: command.threadId, commandId: command.commandId })
+            .pipe(mapDispatchError(command));
+          resetEvents.push({
+            id: detachEventId,
+            type: "provider-session.detached",
+            threadId: command.threadId,
+            driver: session.driver,
+            providerInstanceId: session.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              providerSessionId: session.id,
+              detachedAt: now,
+              reason: "Thread history cleared.",
+            },
+          });
+          resetEffects.push({
+            id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
+            commandId: command.commandId,
+            threadId: command.threadId,
+            request: {
+              type: "provider-session.detach",
+              providerSessionId: session.id,
+              detail: "Thread history cleared.",
+              revokeMcpCredential: true,
+            },
+          });
+        }
+        const {
+          rollbackRequestId: _rollbackRequestId,
+          rollbackFailure: _rollbackFailure,
+          rollbackUnrestored: _rollbackUnrestored,
+          ...retainedThread
+        } = thread;
+        const clearEventId = yield* idAllocator.allocate
+          .event({ threadId: command.threadId, commandId: command.commandId })
+          .pipe(mapDispatchError(command));
+        resetEvents.push({
+          id: clearEventId,
+          type: "thread.history-cleared",
+          threadId: command.threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...retainedThread,
+            activeProviderThreadId: null,
+            forkedFrom: null,
+            titleRegeneration: null,
+            updatedAt: now,
+          },
+        });
+        if (attachmentIds.length > 0) {
+          resetEffects.push({
+            id: `effect:${command.commandId}:attachment.cleanup`,
+            commandId: command.commandId,
+            threadId: command.threadId,
+            request: { type: "attachment.cleanup", attachmentIds },
+          });
+        }
+        return {
+          events: resetEvents,
+          effects: resetEffects,
+          cancelUnsettledEffects: {
+            effectTypes: ["provider-runtime.continue", "thread-title.generate"],
+            reason: "Thread history cleared.",
+          },
+        };
+      }
       case "thread.archive":
       case "thread.unarchive": {
         const parentArchivedAt = (yield* findThread(command.threadId))?.archivedAt ?? null;

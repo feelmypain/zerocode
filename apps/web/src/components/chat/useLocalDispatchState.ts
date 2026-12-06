@@ -34,6 +34,9 @@ export function useLocalDispatchState(input: {
     hasPendingUserInput: input.activePendingUserInput !== null,
     threadError: input.threadError,
   });
+  if (localDispatch !== null && serverAcknowledgedLocalDispatch) {
+    setLocalDispatch(null);
+  }
   const activeLocalDispatch = serverAcknowledgedLocalDispatch ? null : localDispatch;
   const beginLocalDispatch = (options?: {
     preparingWorktree?: boolean;

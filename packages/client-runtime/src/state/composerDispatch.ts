@@ -1,4 +1,8 @@
-import { isClearComposerCommand, parseSideChatCommand } from "@zerocode/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  isResetComposerCommand,
+  parseSideChatCommand,
+} from "@zerocode/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@zerocode/shared/usageLimits";
 
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
@@ -63,12 +67,14 @@ export function composerRunsDraftLocally(input: {
   readonly usageLimits: boolean;
   readonly codexFeedback: boolean;
   readonly freshSession: boolean;
+  readonly resetHistory?: boolean;
 }): boolean {
   if (input.sideChat && parseSideChatCommand(input.text) !== null) return true;
   if (!input.holdsOnlyText) return false;
   return (
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(input.text) !== null) ||
-    (input.freshSession && isClearComposerCommand(input.text))
+    (input.freshSession && isClearComposerCommand(input.text)) ||
+    (input.resetHistory === true && isResetComposerCommand(input.text))
   );
 }

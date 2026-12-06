@@ -545,6 +545,7 @@ function simpleThreadCommand(
   type:
     | "thread.archive"
     | "thread.unarchive"
+    | "thread.history.clear"
     | "thread.settle"
     | "thread.pin"
     | "thread.unpin"
@@ -565,6 +566,13 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
     threadId: input.threadId,
     ...(input.onlyIfUnused === undefined ? {} : { onlyIfUnused: input.onlyIfUnused }),
   });
+});
+
+export type ClearThreadHistoryInput = ThreadCommandInput;
+export const clearThreadHistory = Effect.fn("EnvironmentCommands.clearThreadHistory")(function* (
+  input: ClearThreadHistoryInput,
+) {
+  return yield* simpleThreadCommand("thread.history.clear", input);
 });
 
 export type CloseGuestShareInput = ThreadCommandInput;

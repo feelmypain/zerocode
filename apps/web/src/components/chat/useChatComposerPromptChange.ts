@@ -93,6 +93,7 @@ interface ChatComposerPromptChangeInput {
   readonly clearComposerMenuHighlight: () => void;
   readonly setIsComposerModelPickerOpen: Dispatch<SetStateAction<boolean>>;
   readonly onFreshSession: (() => void) | undefined;
+  readonly onResetHistory: (() => void) | undefined;
   readonly sideChatDisabledReason: string | null | undefined;
   readonly onUsageLimitsCommand: (() => void) | undefined;
   readonly promptRef: RefObject<string>;
@@ -137,6 +138,7 @@ export function useChatComposerPromptChange(input: ChatComposerPromptChangeInput
     clearComposerMenuHighlight,
     setIsComposerModelPickerOpen,
     onFreshSession,
+    onResetHistory,
     sideChatDisabledReason,
     onUsageLimitsCommand,
     promptRef,
@@ -497,6 +499,17 @@ export function useChatComposerPromptChange(input: ChatComposerPromptChangeInput
         if (applied) {
           clearComposerMenuHighlight();
           onFreshSession?.();
+        }
+        return;
+      }
+      if (item.command === "reset") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          focusEditorAfterReplace: false,
+        });
+        if (applied) {
+          clearComposerMenuHighlight();
+          onResetHistory?.();
         }
         return;
       }

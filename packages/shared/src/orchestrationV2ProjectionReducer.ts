@@ -436,6 +436,30 @@ export function reduceOrchestrationV2ThreadProjection(
           thread: options.applyThreadPullRequestLinkUpdate(projection.thread, event.payload),
         },
       };
+    case "thread.history-cleared":
+      return {
+        projection: {
+          ...projection,
+          thread: event.payload,
+          runs: [],
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          providerThreads: [],
+          providerTurns: [],
+          runtimeRequests: [],
+          messages: [],
+          plans: [],
+          turnItems: [],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          contextTransfers: [],
+          visibleTurnItems: [],
+          updatedAt: event.occurredAt,
+        },
+      };
     case "thread.created":
     case "thread.archived":
     case "thread.unarchived":

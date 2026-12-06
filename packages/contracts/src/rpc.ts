@@ -5,6 +5,12 @@ import {
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
+import {
+  ProjectMemoryEntry,
+  ProjectMemoryError,
+  ProjectMemoryGetInput,
+  ProjectMemorySetInput,
+} from "./projectMemory.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   McpAppCallToolInput,
@@ -503,6 +509,8 @@ export const WS_METHODS = {
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
   projectsMutate: "projects.mutate",
+  projectsGetMemory: "projects.getMemory",
+  projectsSetMemory: "projects.setMemory",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
@@ -1716,6 +1724,18 @@ const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
   error: Schema.Union([ProjectMutationError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsGetMemoryRpc = Rpc.make(WS_METHODS.projectsGetMemory, {
+  payload: ProjectMemoryGetInput,
+  success: ProjectMemoryEntry,
+  error: Schema.Union([ProjectMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsSetMemoryRpc = Rpc.make(WS_METHODS.projectsSetMemory, {
+  payload: ProjectMemorySetInput,
+  success: ProjectMemoryEntry,
+  error: Schema.Union([ProjectMemoryError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsEnsureScratchRpc = Rpc.make(WS_METHODS.projectsEnsureScratch, {
   payload: Schema.Struct({}),
   success: ProjectEnsureScratchResult,
@@ -2702,6 +2722,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsMoveThreadRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
+  WsProjectsGetMemoryRpc,
+  WsProjectsSetMemoryRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
   WsWorkspaceListFoldersRpc,

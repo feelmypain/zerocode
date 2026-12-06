@@ -72,6 +72,15 @@ export const ProviderAdapterV2RuntimeWorkspace = Schema.Struct({
 });
 export type ProviderAdapterV2RuntimeWorkspace = typeof ProviderAdapterV2RuntimeWorkspace.Type;
 
+export const ProviderAdapterV2RuntimeProjectMemory = Schema.Struct({
+  projectId: ProjectId,
+  projectTitle: Schema.String,
+  role: Schema.Literals(["primary", "subproject"]),
+  content: Schema.String,
+});
+export type ProviderAdapterV2RuntimeProjectMemory =
+  typeof ProviderAdapterV2RuntimeProjectMemory.Type;
+
 export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -84,6 +93,8 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
+  /** Frozen session-start snapshot of curated project memory (primary + attached subprojects). */
+  projectMemory: Schema.optional(Schema.Array(ProviderAdapterV2RuntimeProjectMemory)),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

@@ -145,18 +145,130 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ),
   zerocode_thread_search: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
-      const { caller } = yield* readCaller();
+      const { caller, threads } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
+      const callerManagedIds = caller?.managedProjectIds ?? [];
+      const projectScope =
+        input.allProjects === true
+          ? {}
+          : input.projectId !== undefined
+            ? { projectId: input.projectId }
+            : caller !== undefined && callerManagedIds.length > 0
+              ? { projectIds: [...new Set([caller.projectId, ...callerManagedIds])] }
+              : { projectId: caller?.projectId };
       const { matches } = yield* threadSearch
-        .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
+        .searchThreads({
+          query: input.query,
+          ...(input.limit === undefined ? {} : { limit: input.limit }),
+          ...(input.after === undefined ? {} : { after: input.after }),
+          ...(input.before === undefined ? {} : { before: input.before }),
+          ...(input.sort === undefined ? {} : { sort: input.sort }),
+          ...(input.excludeThreadIds === undefined
+            ? {}
+            : { excludeThreadIds: input.excludeThreadIds }),
+          ...projectScope,
+        })
         .pipe(Effect.mapError(unavailable));
+
+      const enrichedMatches = yield* Effect.forEach(
+        matches,
+        ({ matchItemId, ...match }) =>
+          Effect.gen(function* () {
+            let matchPosition: number | undefined;
+            if (matchItemId !== undefined) {
+              const located = yield* threads
+                .getTimelinePage(match.threadId, {
+                  itemId: matchItemId,
+                  limit: 1,
+                  view: "messages",
+                })
+                .pipe(Effect.orElseSucceed(() => null));
+              matchPosition = located?.items[0]?.position;
+            }
+            return {
+              ...match,
+              link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
+              ...(matchPosition === undefined ? {} : { matchPosition }),
+            };
+          }),
+        { concurrency: 4 },
+      );
+
+      let topContext:
+        | {
+            readonly threadId: ThreadId;
+            readonly anchorPosition: number | null;
+            readonly items: ReadonlyArray<{
+              readonly position: number;
+              readonly type: string;
+              readonly text: string | null;
+            }>;
+          }
+        | undefined;
+      const top = enrichedMatches[0];
+      if (input.hydrateTop === true && top !== undefined) {
+        const radius = input.hydrateWindow ?? 4;
+        const anchor = top.matchPosition ?? null;
+        const hydratedRows =
+          anchor !== null
+            ? yield* Effect.gen(function* () {
+                const earlier =
+                  anchor > 0
+                    ? yield* threads
+                        .getTimelinePage(top.threadId, {
+                          beforePosition: anchor,
+                          limit: radius,
+                          view: "messages",
+                        })
+                        .pipe(Effect.orElseSucceed(() => null))
+                    : null;
+                const fromHere = yield* threads
+                  .getTimelinePage(top.threadId, {
+                    afterPosition: anchor - 1,
+                    limit: radius + 1,
+                    view: "messages",
+                  })
+                  .pipe(Effect.orElseSucceed(() => null));
+                const seen = new Set<number>();
+                return [...(earlier?.items ?? []), ...(fromHere?.items ?? [])].filter((row) => {
+                  if (seen.has(row.position)) return false;
+                  seen.add(row.position);
+                  return true;
+                });
+              })
+            : ((yield* threads
+                .getTimelinePage(top.threadId, {
+                  beforePosition: Number.POSITIVE_INFINITY,
+                  limit: radius * 2,
+                  view: "messages",
+                })
+                .pipe(Effect.orElseSucceed(() => null)))?.items ?? []);
+        const textOf = (row: (typeof hydratedRows)[number]): string | null => {
+          const raw =
+            row.item.type === "user_message" || row.item.type === "assistant_message"
+              ? row.item.text
+              : row.item.type === "proposed_plan"
+                ? row.item.markdown
+                : null;
+          if (raw === null) return null;
+          return raw.length > 600 ? `${raw.slice(0, 600)}…` : raw;
+        };
+        topContext = {
+          threadId: top.threadId,
+          anchorPosition: anchor,
+          items: hydratedRows.map((row) => ({
+            position: row.position,
+            type: row.item.type,
+            text: textOf(row),
+          })),
+        };
+      }
+
       return {
         currentThreadId: scope.thread?.threadId ?? null,
-        matches: matches.map((match) => ({
-          ...match,
-          link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
-        })),
+        matches: enrichedMatches,
+        ...(topContext === undefined ? {} : { topContext }),
       };
     }),
   ),

@@ -51,7 +51,8 @@ import {
   resolveLocalCheckoutBranchMismatch,
 } from "../BranchToolbar.logic";
 import { hasCompactableConversation, resolveSendEnvMode } from "../ChatView.logic";
-import { openBranchRestoreConfirm } from "./ChatOverlayHosts";
+import { openBranchRestoreConfirm, openResetHistoryConfirm } from "./ChatOverlayHosts";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatViewTimelineFooter } from "./ChatViewDialogs";
 import { armFreshSession, useFreshSessionArmed } from "./freshSessionArms";
 import { cancelHeldComposerSend, useComposerSendHeld } from "./preparingComposerImages";
@@ -389,6 +390,12 @@ export function useChatViewLifecycleState(input: ChatViewLifecycleStateInput) {
   // While a question or approval owns the composer, its text answers that, not the agent.
   const freshSessionCommandAvailable =
     freshSessionAvailable && activePendingApproval === null && pendingUserInputs.length === 0;
+  const resetHistoryCommandAvailable =
+    isServerThread &&
+    activeMessageCount > 0 &&
+    canOperateThread &&
+    activePendingApproval === null &&
+    pendingUserInputs.length === 0;
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
   const cancelHeldSendStable = useStableCallback(() => {
@@ -400,6 +407,21 @@ export function useChatViewLifecycleState(input: ChatViewLifecycleStateInput) {
     setKeepFullHistory(routeThreadKey, !keepFullHistory);
   });
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
+  const requestResetHistoryStable = useStableCallback(() => {
+    if (isWorking) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: gt("Stop the running turn first"),
+          description: gt(
+            "Wait for the current turn to finish or stop it before resetting this thread.",
+          ),
+        }),
+      );
+      return;
+    }
+    openResetHistoryConfirm(routeThreadKey);
+  });
   const handleRestoreThreadBranchStable = useStableCallback(() => {
     if (!canWriteSourceControl) return;
     if (gitStatusQuery.data?.hasWorkingTreeChanges) {
@@ -462,6 +484,7 @@ export function useChatViewLifecycleState(input: ChatViewLifecycleStateInput) {
     compactDisabled,
     freshSessionPending,
     freshSessionCommandAvailable,
+    resetHistoryCommandAvailable,
     resumeCompactionTokens,
     keepFullHistory,
     setKeepFullHistory,
@@ -469,6 +492,7 @@ export function useChatViewLifecycleState(input: ChatViewLifecycleStateInput) {
     cancelHeldSendStable,
     toggleKeepFullHistoryStable,
     armFreshSessionStable,
+    requestResetHistoryStable,
     handleRestoreThreadBranchStable,
     threadFindEnabled,
     isThreadFindActive,

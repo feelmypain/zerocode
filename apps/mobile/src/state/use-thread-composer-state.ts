@@ -105,7 +105,11 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@zerocode/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  isResetComposerCommand,
+  parseSideChatCommand,
+} from "@zerocode/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@zerocode/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
@@ -251,6 +255,9 @@ export function useThreadComposerState(input: {
   });
   const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
     label: "edit queued message",
+    reportFailure: false,
+  });
+  const clearThreadHistory = useAtomCommand(threadEnvironment.clearHistory, {
     reportFailure: false,
   });
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
@@ -789,6 +796,52 @@ export function useThreadComposerState(input: {
     ) {
       setFreshSessionPending(threadKey, true);
       clearComposerDraftContent(threadKey);
+      return null;
+    }
+    if (
+      beforeDispatch === undefined &&
+      thread.latestRun != null &&
+      attachments.length === 0 &&
+      draft.context === undefined &&
+      isResetComposerCommand(text)
+    ) {
+      if (!readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope)) {
+        return null;
+      }
+      clearComposerDraftContent(threadKey);
+      if (activeThreadBusy) {
+        Dialog.alert(
+          m(msg("Stop the running turn first")),
+          m(msg("Wait for the current turn to finish or stop it before resetting this thread.")),
+        );
+        return null;
+      }
+      Dialog.confirm({
+        title: m(msg("Reset thread messages?")),
+        message: m(
+          msg(
+            "This permanently clears all messages in this thread and starts a fresh session. The thread, branch, and any attached subprojects will stay intact.",
+          ),
+        ),
+        confirmText: m(msg("Reset messages")),
+        destructive: true,
+        onConfirm: () => {
+          void clearThreadHistory({
+            environmentId: selectedThreadShell.environmentId,
+            input: { threadId: selectedThreadShell.id },
+          }).then((result) => {
+            if (AsyncResult.isSuccess(result)) {
+              setFreshSessionPending(threadKey, false);
+            } else {
+              const error = squashAtomCommandFailure(result);
+              Dialog.alert(
+                m(msg("Failed to reset thread")),
+                error instanceof Error ? error.message : m(msg("Try again.")),
+              );
+            }
+          });
+        },
+      });
       return null;
     }
 

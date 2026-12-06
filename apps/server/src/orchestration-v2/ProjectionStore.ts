@@ -631,6 +631,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             case "thread.archived":
             case "thread.unarchived":
             case "thread.deleted":
+            case "thread.history-cleared":
             case "thread.settled":
             case "thread.unsettled":
             case "thread.snoozed":
@@ -716,6 +717,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   )
                   WHERE thread_id = ${event.threadId} AND fork_run_ids_json IS NULL
                 `;
+              }
+              if (event.type === "thread.history-cleared") {
+                const clearedThreadId = event.payload.id;
+                yield* sql`
+                  UPDATE orchestration_v2_projection_threads
+                  SET fork_run_ids_json = NULL
+                  WHERE thread_id = ${clearedThreadId}
+                `;
+                yield* sql`DELETE FROM orchestration_v2_turn_item_positions WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_nodes WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_run_attempts WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_subagents WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_checkpoints WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_checkpoint_scopes WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_context_handoffs WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_context_transfers WHERE target_thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_plans WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_provider_turns WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM orchestration_v2_projection_provider_session_bindings WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM mcp_app_model_context WHERE thread_id = ${clearedThreadId}`;
+                yield* sql`DELETE FROM projection_thread_messages WHERE thread_id = ${clearedThreadId}`;
               }
               break;
             }
@@ -1497,6 +1524,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             event.type !== "thread.archived" &&
             event.type !== "thread.unarchived" &&
             event.type !== "thread.deleted" &&
+            event.type !== "thread.history-cleared" &&
             event.type !== "thread.settled" &&
             event.type !== "thread.unsettled" &&
             event.type !== "thread.snoozed" &&

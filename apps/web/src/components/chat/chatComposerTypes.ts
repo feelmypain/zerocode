@@ -141,6 +141,8 @@ export interface ChatComposerProps {
   sideChatDisabledReason?: string | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
+  /** Opens confirmation to clear all messages and reset the session; absent where `/reset` is unavailable. */
+  onResetHistory?: (() => void) | undefined;
   /** Toggles ephemeral mode on drafts, promotes ephemeral server chats, or opens a fresh ephemeral draft. */
   onToggleEphemeral?: (() => void) | undefined;
   environmentUnavailable: {

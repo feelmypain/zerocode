@@ -100,6 +100,7 @@ import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as ProjectActionRequests from "./project/ProjectActionRequests.ts";
+import * as ProjectMemoryService from "./project/ProjectMemoryService.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
@@ -949,6 +950,8 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(PeerLinkRequests.layer),
   // Project create/delete/Super Project actions agents ask for: confirmed inline over WebSocket.
   Layer.provide(ProjectActionRequests.layer),
+  // Per-project curated memory notes shared by MCP tools and settings editors.
+  Layer.provide(ProjectMemoryService.layer),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),

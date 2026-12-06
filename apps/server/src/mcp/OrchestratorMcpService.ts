@@ -70,6 +70,7 @@ import {
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@zerocode/shared/model";
 import { backgroundWorkHoldsCompletion } from "@zerocode/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@zerocode/shared/orchestrationV2ThreadError";
+import { messageMatcher } from "@zerocode/shared/paletteSearch";
 import { resolveProjectSettings } from "@zerocode/shared/projectSettings";
 import { formatThreadLink } from "@zerocode/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@zerocode/shared/threadPullRequests";
@@ -1020,10 +1021,12 @@ function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
+  projectTitle?: string,
 ): OrchestratorMcpThreadListItem {
   return {
     threadId: shell.id,
     projectId: shell.projectId,
+    ...(projectTitle === undefined ? {} : { projectTitle }),
     managedProjectIds: shell.managedProjectIds ?? [],
     title: shell.title,
     link: threadLinkFor(scope, shell.id, shell.title),
@@ -1058,12 +1061,14 @@ function threadDetail(
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
   firstPage: boolean,
+  projectTitle?: string,
 ): OrchestratorMcpThreadDetail {
   const latest = ThreadManagementService.latestRun(projection);
   const active = ThreadManagementService.latestActiveRun(projection);
   return {
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
+    ...(projectTitle === undefined ? {} : { projectTitle }),
     managedProjectIds: projection.thread.managedProjectIds ?? [],
     title: projection.thread.title,
     link: threadLinkFor(scope, projection.thread.id, projection.thread.title),
@@ -3549,13 +3554,20 @@ const make = Effect.gen(function* () {
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
       const { parent } = yield* loadCaller(scope, []);
-      const projectId = input.allProjects
-        ? null
-        : yield* resolveProjectTarget(
-            parent,
-            input.projectId,
-            "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a ZeroCode thread.",
-          );
+      const callerManagedIds = parent?.thread.managedProjectIds ?? [];
+      const spansManagedProjects =
+        !input.allProjects && input.projectId === undefined && callerManagedIds.length > 0;
+      const scopedProjectIds = spansManagedProjects
+        ? [...new Set([parent!.thread.projectId, ...callerManagedIds])]
+        : null;
+      const projectId =
+        input.allProjects || spansManagedProjects
+          ? null
+          : yield* resolveProjectTarget(
+              parent,
+              input.projectId,
+              "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a ZeroCode thread.",
+            );
       if (!input.allProjects && input.projectId !== undefined) {
         yield* requireProject(input.projectId);
       }
@@ -3563,7 +3575,9 @@ const make = Effect.gen(function* () {
         failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
       const projectThreads = yield* threadManagement
         .listProjectThreads({
-          projectId: projectId ?? undefined,
+          ...(scopedProjectIds !== null
+            ? { projectIds: scopedProjectIds }
+            : { projectId: projectId ?? undefined }),
           includeSubagents: input.includeSubagents !== false,
         })
         .pipe(Effect.mapError(listFailure));
@@ -3634,10 +3648,29 @@ const make = Effect.gen(function* () {
         page = filtered.slice(cursor, cursor + limit);
       }
       const nextCursor = cursor + limit < total ? cursor + limit : null;
+      const uniqueProjectIds = [...new Set(page.map((shell) => shell.projectId))];
+      const projectTitles = new Map<ProjectId, string>();
+      yield* Effect.forEach(
+        uniqueProjectIds,
+        (id) =>
+          Effect.suspend(() => projects.getById(id)).pipe(
+            Effect.catchDefect(() => Effect.succeedNone),
+            Effect.orElseSucceed(() => Option.none()),
+            Effect.tap((found) =>
+              Effect.sync(() => {
+                if (Option.isSome(found)) projectTitles.set(id, found.value.title);
+              }),
+            ),
+          ),
+        { concurrency: 4 },
+      );
       return {
         projectId,
+        ...(scopedProjectIds === null ? {} : { projectIds: scopedProjectIds }),
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) =>
+          listItemFromShell(scope, shell, nowMs, projectTitles.get(shell.projectId)),
+        ),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
@@ -3649,21 +3682,124 @@ const make = Effect.gen(function* () {
         input.threadId,
         runLimit,
       );
+      const targetProjectTitle = yield* Effect.suspend(() =>
+        projects.getById(target.thread.projectId),
+      ).pipe(
+        Effect.map((found) => (Option.isSome(found) ? found.value.title : undefined)),
+        Effect.catchDefect(() => Effect.undefined),
+        Effect.orElseSucceed(() => undefined),
+      );
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
-      const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
-      const timeline = yield* threadManagement
-        .getTimelinePage(input.threadId, {
-          ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
-          ...(newestFirst
-            ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
-            : {}),
-          limit,
-          view,
-          ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
-        })
-        .pipe(Effect.mapError(threadManagementFailure));
+      let anchorPosition = input.itemId === undefined ? input.aroundPosition : undefined;
+      let querySearched = false;
+      if (input.query !== undefined && anchorPosition === undefined && input.itemId === undefined) {
+        querySearched = true;
+        const records = yield* threadManagement
+          .getThreadRecords(input.threadId, ["messages", "turnItems"], {
+            turnItemTypes: ["user_message", "assistant_message"],
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        const matchMessage = messageMatcher(input.query);
+        const matchedMessage = [...records.messages]
+          .toSorted(
+            (left, right) =>
+              DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
+          )
+          .find((message) => matchMessage(message.text) !== null);
+        if (matchedMessage !== undefined) {
+          const matchedItem = records.turnItems.find(
+            (item) =>
+              (item.type === "user_message" || item.type === "assistant_message") &&
+              item.messageId === matchedMessage.id,
+          );
+          if (matchedItem !== undefined) {
+            const located = yield* threadManagement
+              .getTimelinePage(input.threadId, {
+                itemId: matchedItem.id,
+                limit: 1,
+                view: "messages",
+              })
+              .pipe(Effect.mapError(threadManagementFailure));
+            anchorPosition = located.items[0]?.position;
+          }
+        }
+      }
+      if (querySearched && anchorPosition === undefined) {
+        const latestPage = yield* threadManagement
+          .getTimelinePage(input.threadId, { limit: 0, view })
+          .pipe(Effect.mapError(threadManagementFailure));
+        const thread = threadDetail(
+          scope,
+          target,
+          runCount,
+          latestPage.totalItems,
+          shell,
+          yield* Clock.currentTimeMillis,
+          false,
+          targetProjectTitle,
+        );
+        const recentRuns = target.runs
+          .toSorted((left, right) => right.ordinal - left.ordinal)
+          .slice(0, runLimit)
+          .map((run) => threadRun(target, run));
+        return {
+          thread,
+          recentRuns,
+          items: [],
+          nextPosition: null,
+          hasMore: false,
+          earlierPosition: null,
+          matchedPosition: null,
+        } satisfies OrchestratorMcpThreadReadResult;
+      }
+      const newestFirst =
+        anchorPosition === undefined &&
+        (input.beforePosition !== undefined || input.afterPosition === undefined);
+      const timeline =
+        anchorPosition !== undefined
+          ? yield* Effect.gen(function* () {
+              const radius = input.window ?? 5;
+              const earlier =
+                anchorPosition > 0
+                  ? yield* threadManagement.getTimelinePage(input.threadId, {
+                      beforePosition: anchorPosition,
+                      limit: radius,
+                      view,
+                    })
+                  : { items: [], totalItems: 0, hasMore: false, hasEarlier: false };
+              const fromHere = yield* threadManagement.getTimelinePage(input.threadId, {
+                afterPosition: anchorPosition - 1,
+                limit: radius + 1,
+                view,
+              });
+              const seen = new Set<number>();
+              const combined = [...earlier.items, ...fromHere.items].filter((row) => {
+                if (seen.has(row.position)) return false;
+                seen.add(row.position);
+                return true;
+              });
+              return {
+                items: combined,
+                totalItems: Math.max(earlier.totalItems, fromHere.totalItems),
+                hasEarlier: earlier.hasEarlier,
+                hasMore: fromHere.hasMore,
+              };
+            }).pipe(Effect.mapError(threadManagementFailure))
+          : yield* threadManagement
+              .getTimelinePage(input.threadId, {
+                ...(input.afterPosition === undefined
+                  ? {}
+                  : { afterPosition: input.afterPosition }),
+                ...(newestFirst
+                  ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
+                  : {}),
+                limit,
+                view,
+                ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
+              })
+              .pipe(Effect.mapError(threadManagementFailure));
       const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
       for (const row of timeline.items) {
         if (row.item.type !== "user_message" && row.item.type !== "assistant_message") continue;
@@ -3688,9 +3824,11 @@ const make = Effect.gen(function* () {
         timeline.totalItems,
         shell,
         yield* Clock.currentTimeMillis,
-        input.afterPosition === undefined &&
+        anchorPosition === undefined &&
+          input.afterPosition === undefined &&
           input.itemId === undefined &&
           (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems),
+        targetProjectTitle,
       );
       const recentRuns = target.runs
         .toSorted((left, right) => right.ordinal - left.ordinal)
@@ -3764,6 +3902,7 @@ const make = Effect.gen(function* () {
         nextPosition: items.at(-1)?.position ?? null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,
+        ...(anchorPosition === undefined ? {} : { matchedPosition: anchorPosition }),
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {

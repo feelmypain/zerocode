@@ -295,3 +295,54 @@ export function RevertConfirmHost(props: {
     </AlertDialog>
   );
 }
+
+const resetHistoryConfirmAtom = makeThreadOverlayAtom<true>("reset-history-confirm");
+
+export function openResetHistoryConfirm(threadKey: string): void {
+  appAtomRegistry.set(resetHistoryConfirmAtom, { threadKey, value: true });
+}
+
+export function ResetHistoryConfirmHost(props: {
+  readonly threadKey: string;
+  readonly isPending: boolean;
+  readonly onConfirm: () => void;
+}) {
+  const open = useThreadOverlay(resetHistoryConfirmAtom, props.threadKey) !== null;
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) closeThreadOverlay(resetHistoryConfirmAtom);
+      }}
+    >
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            <T>Reset thread messages?</T>
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            <T>
+              This permanently clears all messages in this thread and starts a fresh session. The
+              thread, branch, and any attached subprojects will stay intact.
+            </T>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="outline" disabled={props.isPending} />}>
+            <T>Cancel</T>
+          </AlertDialogClose>
+          <Button
+            variant="destructive"
+            disabled={props.isPending}
+            onClick={() => {
+              closeThreadOverlay(resetHistoryConfirmAtom);
+              props.onConfirm();
+            }}
+          >
+            <T>Reset messages</T>
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
+  );
+}

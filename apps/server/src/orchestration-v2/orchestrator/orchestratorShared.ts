@@ -291,6 +291,7 @@ export function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId
     case "thread.archive":
     case "thread.unarchive":
     case "thread.delete":
+    case "thread.history.clear":
     case "thread.guest-share.open":
     case "thread.guest-share.redeem":
     case "thread.guest-share.close":

@@ -175,6 +175,11 @@ export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
 }
 
+/** `/reset` as the whole message clears visible thread history and resets the provider session. */
+export function isResetComposerCommand(text: string): boolean {
+  return /^\/reset\s*$/i.test(text.trim());
+}
+
 /** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
   const match = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(text.trim());

@@ -105,6 +105,24 @@ describe("mobile slash commands", () => {
     expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
   });
+
+  it("offers ZeroCode's /reset in place of the provider's, only at the message start", () => {
+    const provider = {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      slashCommands: [{ name: "reset", description: "Reset conversation" }],
+    };
+    const build = (offersResetHistory: boolean, atMessageStart = true) =>
+      buildComposerSlashCommandItems({
+        query: "res",
+        atMessageStart,
+        hasThread: true,
+        offersResetHistory,
+        selectedProviderStatus: provider,
+      }).map((item) => item.id);
+    expect(build(true)).toEqual(["cmd:reset"]);
+    expect(build(false)).toEqual(["pcmd:reset"]);
+    expect(build(true, false)).toEqual([]);
+  });
 });
 
 describe("mobile model mentions", () => {

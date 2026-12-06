@@ -4,6 +4,7 @@ import { assert, describe, expect, it } from "vite-plus/test";
 
 import {
   detectComposerTrigger,
+  isResetComposerCommand,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
@@ -189,5 +190,14 @@ describe("parseSideChatCommand", () => {
     expect(parseSideChatCommand("/sidebar")).toBeNull();
     expect(parseSideChatCommand("/btwx")).toBeNull();
     expect(parseSideChatCommand("ask /side later")).toBeNull();
+  });
+});
+
+describe("isResetComposerCommand", () => {
+  it("matches only a standalone /reset command", () => {
+    expect(isResetComposerCommand("/reset")).toBe(true);
+    expect(isResetComposerCommand("  /RESET  ")).toBe(true);
+    expect(isResetComposerCommand("/reset now")).toBe(false);
+    expect(isResetComposerCommand("please /reset")).toBe(false);
   });
 });

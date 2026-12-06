@@ -14,6 +14,7 @@ import {
   type ProjectFileOperation,
   ProjectListEntriesError,
   type ProjectId,
+  ProjectMemoryError,
   type ProjectMutation,
   ProjectMutationError,
   ProjectReadFileError,
@@ -60,6 +61,7 @@ import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectActionRequests from "../project/ProjectActionRequests.ts";
+import * as ProjectMemoryService from "../project/ProjectMemoryService.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import { mutateProjectWithClone } from "../project/ProjectMutation.ts";
@@ -315,6 +317,7 @@ export const makePreviewDeviceTerminalHandlers = Effect.fn("ws.handlers.previewD
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const projectActionRequests = yield* ProjectActionRequests.ProjectActionRequests;
+    const projectMemory = yield* Effect.serviceOption(ProjectMemoryService.ProjectMemoryService);
     const taskFolders = yield* TaskFolders.TaskFolders;
     const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
 
@@ -486,6 +489,30 @@ export const makePreviewDeviceTerminalHandlers = Effect.fn("ws.handlers.previewD
               }),
           ),
         ),
+      [WS_METHODS.projectsGetMemory]: (input) =>
+        Option.isSome(projectMemory)
+          ? projectMemory.value.get(input.projectId)
+          : Effect.fail(
+              new ProjectMemoryError({
+                projectId: input.projectId,
+                reason: "storage_error",
+                detail: "Project memory storage is unavailable.",
+              }),
+            ),
+      [WS_METHODS.projectsSetMemory]: (input) =>
+        Option.isSome(projectMemory)
+          ? projectMemory.value.set({
+              projectId: input.projectId,
+              content: input.content,
+              updatedBy: "user",
+            })
+          : Effect.fail(
+              new ProjectMemoryError({
+                projectId: input.projectId,
+                reason: "storage_error",
+                detail: "Project memory storage is unavailable.",
+              }),
+            ),
       [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
       [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
       [WS_METHODS.filesystemBrowse]: (input) =>

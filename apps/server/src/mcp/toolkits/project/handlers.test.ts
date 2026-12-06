@@ -19,6 +19,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -43,6 +44,8 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectActionRequests from "../../../project/ProjectActionRequests.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
+import * as ProjectMemoryService from "../../../project/ProjectMemoryService.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SourceControlProviderRegistry from "../../../sourceControl/SourceControlProviderRegistry.ts";
@@ -1732,4 +1735,238 @@ it.effect(
       });
       expect(createCalls).toHaveLength(1);
     }),
+);
+
+it.effect(
+  "zerocode_subproject_context and zerocode_project_memory span primary + attached subprojects",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-subproject-ctx-" });
+      const majinRoot = path.join(tmp, "majin");
+      const bastionRoot = path.join(tmp, "bastion");
+      yield* fs.makeDirectory(majinRoot, { recursive: true });
+      yield* fs.makeDirectory(bastionRoot, { recursive: true });
+      yield* fs.writeFileString(path.join(bastionRoot, "AGENTS.md"), "# Bastion instructions");
+
+      const threadId = ThreadId.make("thread:super-ctx");
+      const majinId = ProjectId.make("project:majin");
+      const bastionId = ProjectId.make("project:bastion");
+      const now = DateTime.makeUnsafe("2026-09-02T12:00:00.000Z");
+
+      const projectsById = new Map<ProjectId, ProjectRecord>([
+        [
+          majinId,
+          {
+            id: majinId,
+            title: "Majin",
+            workspaceRoot: majinRoot,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-06-01T12:00:00.000Z" as never,
+            updatedAt: "2026-06-01T12:00:00.000Z" as never,
+            deletedAt: null,
+          },
+        ],
+        [
+          bastionId,
+          {
+            id: bastionId,
+            title: "Bastion",
+            workspaceRoot: bastionRoot,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-06-01T12:00:00.000Z" as never,
+            updatedAt: "2026-06-01T12:00:00.000Z" as never,
+            deletedAt: null,
+          },
+        ],
+      ]);
+
+      const threadRecord = {
+        id: threadId,
+        projectId: majinId,
+        managedProjectIds: [bastionId],
+        title: "Majin Super Project",
+        runtimeMode: "full-access" as RuntimeMode,
+        interactionMode: "default" as const,
+        archivedAt: null,
+        deletedAt: null,
+        activeRunId: "run:live" as never,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        pendingBackgroundTasks: [],
+        latestRun: {
+          runId: "run:live" as never,
+          status: "running" as const,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      };
+
+      const memoryLayer = ProjectMemoryService.layer.pipe(
+        Layer.provide(SqlitePersistence.layerMemory),
+      );
+      const deps = Layer.mergeAll(
+        memoryLayer,
+        ServerConfig.layerTest(process.cwd(), { prefix: "zerocode-subproject-ctx-cfg-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+        Layer.succeed(McpInvocationContext.McpInvocationContext, {
+          environmentId: EnvironmentId.make("environment"),
+          requestNamespace: "provider-session:live",
+          thread: {
+            threadId,
+            providerSessionId: "provider-session:live",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration" as const]),
+          issuedAt: 1,
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (id) =>
+            Effect.succeed(
+              (id === ThreadId.make("thread:bastion-recent")
+                ? {
+                    ...threadRecord,
+                    id,
+                    projectId: bastionId,
+                    title: "Fix packet framing",
+                    branch: "fix/framing",
+                  }
+                : threadRecord) as never,
+            ),
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: threadRecord,
+              runs: [
+                {
+                  id: "run:live",
+                  threadId,
+                  status: "running",
+                  rootNodeId: "node:live",
+                  providerInstanceId: ProviderInstanceId.make("codex"),
+                },
+              ],
+            } as never),
+          listProjectThreads: ({ projectId }) =>
+            Effect.succeed(
+              projectId === bastionId
+                ? [
+                    {
+                      id: ThreadId.make("thread:bastion-recent"),
+                      projectId: bastionId,
+                      title: "Fix packet framing",
+                      branch: "fix/framing",
+                      updatedAt: now,
+                    } as never,
+                  ]
+                : [],
+            ),
+        }),
+        Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
+        Layer.mock(Project.ProjectService)({
+          getById: (id) => Effect.succeed(Option.fromNullishOr(projectsById.get(id))),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/tmp/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+        Layer.mock(Repositories.SourceControlRepositoryService)({}),
+        Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+          resolveLink: () => undefined,
+        }),
+        Layer.mock(GitVcsDriver.GitVcsDriver)({
+          execute: ({ cwd }) =>
+            Effect.succeed({
+              exitCode: ChildProcessSpawner.ExitCode(0),
+              stdout:
+                cwd === bastionRoot
+                  ? "## fix/framing...origin/fix/framing\n M src/packet.rs\n"
+                  : "## main\n",
+              stderr: "",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            }),
+        }),
+        Layer.mock(VcsProcess.VcsProcess)({}),
+        Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(PeerForwarding.PeerForwarding)({}),
+        DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
+        ServerSettings.layerTest({}),
+        NodeServices.layer,
+        NodeCrypto.layer,
+      );
+
+      yield* Effect.gen(function* () {
+        const toolkit = yield* ProjectToolkit;
+
+        // Write Bastion memory via MCP.
+        const added = yield* toolkit
+          .handle("zerocode_project_memory", {
+            action: "add",
+            projectId: bastionId,
+            content: "- Protocol version 47 uses varint headers",
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(added.at(-1)?.result).toMatchObject({
+          projectId: bastionId,
+          projectTitle: "Bastion",
+          role: "subproject",
+          content: "- Protocol version 47 uses varint headers",
+        });
+
+        // Omitting projectId on read returns both primary + subproject memories.
+        const readAll = yield* toolkit
+          .handle("zerocode_project_memory", { action: "read" })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(readAll.at(-1)?.result).toMatchObject({
+          memories: [
+            { projectId: majinId, role: "primary", content: "" },
+            {
+              projectId: bastionId,
+              role: "subproject",
+              content: "- Protocol version 47 uses varint headers",
+            },
+          ],
+        });
+
+        // zerocode_subproject_context returns git, config, memory, and recent threads for both projects.
+        const ctx = yield* toolkit
+          .handle("zerocode_subproject_context", {})
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(ctx.at(-1)?.result).toMatchObject({
+          projects: [
+            {
+              projectId: majinId,
+              title: "Majin",
+              role: "primary",
+              git: { isGitRepository: true, branch: "main", dirtyCount: 0 },
+              memory: null,
+              recentThreads: [],
+            },
+            {
+              projectId: bastionId,
+              title: "Bastion",
+              role: "subproject",
+              git: { isGitRepository: true, branch: "fix/framing", dirtyCount: 1 },
+              config: { instructions: ["AGENTS.md"] },
+              memory: { content: "- Protocol version 47 uses varint headers" },
+              recentThreads: [
+                {
+                  threadId: ThreadId.make("thread:bastion-recent"),
+                  title: "Fix packet framing",
+                  branch: "fix/framing",
+                },
+              ],
+            },
+          ],
+        });
+      }).pipe(
+        Effect.provide(McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer)),
+        Effect.provide(deps),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

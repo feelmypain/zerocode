@@ -129,6 +129,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable,
     sideChatDisabledReason,
     onFreshSession,
+    onResetHistory,
     onToggleEphemeral,
     environmentUnavailable,
     activePendingApproval: incomingPendingApproval,
@@ -739,6 +740,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     clearComposerMenuHighlight,
     setIsComposerModelPickerOpen,
     onFreshSession,
+    onResetHistory,
     sideChatDisabledReason,
     onUsageLimitsCommand,
     promptRef,
@@ -928,6 +930,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     usageLimits: onUsageLimitsCommand !== undefined,
     codexFeedback: selectedProvider === "codex" && multipleModelSelections === null,
     freshSession: onFreshSession !== undefined,
+    resetHistory: onResetHistory !== undefined,
   });
 
   const {
@@ -1360,6 +1363,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               sideChatAvailable={sideChatAvailable === true}
               sideChatDisabledReason={sideChatDisabledReason ?? null}
               freshSessionAvailable={onFreshSession !== undefined}
+              resetHistoryAvailable={onResetHistory !== undefined}
               compactSlashCommandAvailable={compactSlashCommandAvailable}
               selectedProvider={selectedProvider}
               selectedProviderSkills={selectedProviderSkills}

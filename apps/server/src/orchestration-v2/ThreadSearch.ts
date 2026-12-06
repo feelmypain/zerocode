@@ -13,6 +13,7 @@ import {
   type OrchestrationV2ThreadShellSnapshot,
   ProjectId,
   ThreadId,
+  TurnItemId,
 } from "@zerocode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
@@ -81,6 +82,9 @@ const SearchRequest = Schema.Struct({
   /** How many of the newest hits to read. */
   hitLimit: Schema.Number,
   projectId: Schema.NullOr(ProjectId),
+  projectIds: Schema.optional(Schema.NullOr(TokenList)),
+  after: Schema.optional(Schema.NullOr(Schema.String)),
+  before: Schema.optional(Schema.NullOr(Schema.String)),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
 });
@@ -92,6 +96,7 @@ const SearchRow = Schema.Struct({
   source: OrchestrationThreadSearchSource,
   text: Schema.String,
   messageCreatedAt: Schema.NullOr(IsoDateTime),
+  isScheduled: Schema.Number,
 });
 
 const ThreadOpensRow = Schema.Struct({
@@ -167,7 +172,10 @@ function accentInsensitiveGlob(token: string): string {
 function buildMessageSearch(
   query: string,
   hasIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectId" | "excludedThreadIds"> | null {
+): Omit<
+  typeof SearchRequest.Type,
+  "projectId" | "projectIds" | "after" | "before" | "excludedThreadIds"
+> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
   // Two-character CJK words are too short for trigrams.
@@ -240,11 +248,22 @@ export const messageHitsQuery = (
     shortSpellings,
     hitLimit,
     projectId,
+    projectIds = null,
+    after = null,
+    before = null,
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
 ) => sql`
     WITH eligible AS MATERIALIZED (
-      SELECT threads.thread_id, threads.project_id
+      SELECT
+        threads.thread_id,
+        threads.project_id,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages AS scheduled
+          WHERE scheduled.thread_id = threads.thread_id
+            AND json_valid(scheduled.payload_json)
+            AND json_extract(scheduled.payload_json, '$.scheduledTaskId') IS NOT NULL
+        ) THEN 1 ELSE 0 END AS is_scheduled
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
@@ -252,6 +271,8 @@ export const messageHitsQuery = (
         AND threads.archived_at IS NULL
         AND projects.deleted_at IS NULL
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
+        AND (${projectIds} IS NULL
+          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
         AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
           IS NOT 'subagent'
@@ -268,7 +289,8 @@ export const messageHitsQuery = (
             eligible.project_id AS "projectId",
             messages.role AS source,
             ${messageSearchText(sql)} AS text,
-            messages.created_at AS "messageCreatedAt"
+            messages.created_at AS "messageCreatedAt",
+            eligible.is_scheduled AS "isScheduled"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
           WHERE ${indexedMessageCondition(sql)}
@@ -285,7 +307,8 @@ export const messageHitsQuery = (
             eligible.project_id AS "projectId",
             messages.role AS source,
             ${messageSearchText(sql)} AS text,
-            messages.created_at AS "messageCreatedAt"
+            messages.created_at AS "messageCreatedAt",
+            eligible.is_scheduled AS "isScheduled"
           FROM orchestration_v2_message_search
           INNER JOIN orchestration_v2_projection_messages AS messages
             ON messages.rowid = orchestration_v2_message_search.rowid
@@ -300,6 +323,8 @@ export const messageHitsQuery = (
             AND ${nonPlaceholderMessageCondition(sql)}
         `
     }
+      AND (${after} IS NULL OR messages.created_at >= ${after})
+      AND (${before} IS NULL OR messages.created_at <= ${before})
       -- Answers to an agent's question show inside its question card, where
       -- neither find nor a jump can reach them.
       AND messages.message_id NOT LIKE 'async-answer:%'
@@ -361,10 +386,12 @@ const TitleCandidateRow = Schema.Struct({
 export interface ThreadSearchHit {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
+  readonly projectTitle?: string | undefined;
   readonly title: string;
   readonly source: "title" | OrchestrationThreadSearchSource;
   readonly snippet?: string;
   readonly messageCreatedAt?: string | null;
+  readonly matchItemId?: TurnItemId | undefined;
 }
 
 export class ThreadSearch extends Context.Service<
@@ -379,7 +406,14 @@ export class ThreadSearch extends Context.Service<
      * palette ranks them, then message matches for the remaining threads.
      */
     readonly searchThreads: (
-      input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
+      input: OrchestrationSearchThreadsInput & {
+        readonly projectId?: ProjectId | undefined;
+        readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+        readonly excludeThreadIds?: ReadonlyArray<ThreadId> | undefined;
+        readonly after?: string | undefined;
+        readonly before?: string | undefined;
+        readonly sort?: "relevance" | "newest" | "oldest" | undefined;
+      },
     ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
@@ -439,9 +473,12 @@ export const make = Effect.gen(function* () {
   });
 
   const titleCandidates = SqlSchema.findAll({
-    Request: Schema.Struct({ projectId: Schema.NullOr(ProjectId) }),
+    Request: Schema.Struct({
+      projectId: Schema.NullOr(ProjectId),
+      projectIds: Schema.NullOr(TokenList),
+    }),
     Result: TitleCandidateRow,
-    execute: ({ projectId }) => sql`
+    execute: ({ projectId, projectIds }) => sql`
       SELECT
         threads.payload_json AS thread,
         projects.title AS "projectTitle",
@@ -460,6 +497,33 @@ export const make = Effect.gen(function* () {
         AND CASE WHEN json_valid(threads.payload_json)
           THEN COALESCE(json_extract(threads.payload_json, '$.ephemeral'), 0) ELSE 0 END <> 1
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
+        AND (${projectIds} IS NULL
+          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+    `,
+  });
+
+  const messageTurnItems = SqlSchema.findAll({
+    Request: Schema.Struct({
+      pairs: Schema.fromJsonString(
+        Schema.Array(Schema.Struct({ threadId: ThreadId, messageId: MessageId })),
+      ),
+    }),
+    Result: Schema.Struct({
+      threadId: ThreadId,
+      messageId: MessageId,
+      turnItemId: TurnItemId,
+    }),
+    execute: ({ pairs }) => sql`
+      SELECT
+        items.thread_id AS "threadId",
+        json_extract(items.payload_json, '$.messageId') AS "messageId",
+        items.turn_item_id AS "turnItemId"
+      FROM json_each(${pairs}) AS target
+      INNER JOIN orchestration_v2_projection_turn_items AS items
+        ON items.thread_id = json_extract(target.value, '$.threadId')
+        AND items.type IN ('user_message', 'assistant_message')
+        AND json_valid(items.payload_json)
+        AND json_extract(items.payload_json, '$.messageId') = +json_extract(target.value, '$.messageId')
     `,
   });
 
@@ -549,15 +613,18 @@ export const make = Effect.gen(function* () {
   const searchMessages = Effect.fn("ThreadSearch.search")(function* (
     input: OrchestrationSearchThreadsInput & {
       readonly projectId: ProjectId | null;
+      readonly projectIds?: ReadonlyArray<ProjectId> | null;
+      readonly after?: string | null;
+      readonly before?: string | null;
       /** Threads the caller already lists, which must not use up the limit. */
       readonly excludedThreadIds?: ReadonlySet<ThreadId>;
       /** Off for an agent's search, which has no use for the user's picks. */
       readonly picks?: boolean;
     },
   ) {
-    // One message per thread: the best word match, then what the user wrote,
-    // since that is what they remember asking, then the newest by when it was
-    // written. Row order is not age: imported histories arrive in one batch.
+    // One message per thread: the best word match, then interactive over scheduled,
+    // then what the user wrote, since that is what they remember asking, then the newest
+    // by when it was written. Row order is not age: imported histories arrive in one batch.
     // Text relevance (bm25) would cost a pass over every hit in history.
     type Hit = {
       readonly row: typeof SearchRow.Type;
@@ -570,6 +637,7 @@ export const make = Effect.gen(function* () {
       (right.row.messageCreatedAt ?? "").localeCompare(left.row.messageCreatedAt ?? "");
     const compareHits = (left: Hit, right: Hit) =>
       right.quality - left.quality ||
+      left.row.isScheduled - right.row.isScheduled ||
       Number(left.row.source !== "user") - Number(right.row.source !== "user") ||
       newer(left, right);
     const rows = yield* read(
@@ -583,6 +651,9 @@ export const make = Effect.gen(function* () {
           : yield* searchRows({
               ...messageSearch,
               projectId: input.projectId,
+              projectIds: input.projectIds ?? null,
+              after: input.after ?? null,
+              before: input.before ?? null,
               excludedThreadIds: [...(input.excludedThreadIds ?? [])],
             });
       }),
@@ -623,7 +694,7 @@ export const make = Effect.gen(function* () {
       ]),
     );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const ranked = rankMessageMatches(
+    const rankedRaw = rankMessageMatches(
       [...best.values()].map((hit) => ({
         ...hit,
         hits: hitCount(hit.row.threadId),
@@ -634,6 +705,15 @@ export const make = Effect.gen(function* () {
       now,
       { picks: input.picks ?? true },
     );
+    // For agent recall, demote scheduled-task/webhook chatter below interactive conversations
+    // so automated cron output never crowds out human discussions.
+    const ranked =
+      input.picks === false
+        ? [
+            ...rankedRaw.filter((hit) => hit.row.isScheduled === 0),
+            ...rankedRaw.filter((hit) => hit.row.isScheduled !== 0),
+          ]
+        : rankedRaw;
     return {
       matches: ranked.slice(0, input.limit ?? 50).map(({ row, text, quality, offset }) => ({
         hits: hitCount(row.threadId),
@@ -657,9 +737,24 @@ export const make = Effect.gen(function* () {
     const limit = input.limit ?? 50;
     const normalizedQuery = foldSearchQuery(input.query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const excluded = new Set(input.excludeThreadIds ?? []);
+    const projectIds = input.projectIds !== undefined ? [...new Set(input.projectIds)] : null;
+    const singleProjectId = projectIds !== null ? null : (input.projectId ?? null);
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
-    const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const allCandidates = yield* read(titleCandidates({ projectId: singleProjectId, projectIds }));
+    const candidates = allCandidates.filter((row) => !excluded.has(row.thread.id));
+    const afterMs = input.after === undefined ? null : Date.parse(input.after);
+    const beforeMs = input.before === undefined ? null : Date.parse(input.before);
+    const matchesDateWindow = (iso: string | null) => {
+      if (afterMs === null && beforeMs === null) return true;
+      if (iso === null) return false;
+      const ms = Date.parse(iso);
+      if (Number.isNaN(ms)) return false;
+      if (afterMs !== null && !Number.isNaN(afterMs) && ms < afterMs) return false;
+      if (beforeMs !== null && !Number.isNaN(beforeMs) && ms > beforeMs) return false;
+      return true;
+    };
     const subjectById = new Map(
       candidates.map((row): [ThreadId, ThreadSearchSubject] => [
         row.thread.id,
@@ -677,39 +772,79 @@ export const make = Effect.gen(function* () {
         },
       ]),
     );
-    const titleHits: ThreadSearchHit[] = rankSearchItems(candidates, (row, options) =>
-      // An agent's search has no use for the user's palette picks.
-      scoreThreadSearch(normalizedQuery, subjectById.get(row.thread.id)!, now, {
-        ...options,
-        picks: false,
-      }),
+    const titleHits: Array<ThreadSearchHit & { readonly sortAt: number }> = rankSearchItems(
+      candidates.filter((row) =>
+        matchesDateWindow(row.latestUserMessageAt ?? DateTime.formatIso(row.thread.updatedAt)),
+      ),
+      (row, options) =>
+        // An agent's search has no use for the user's palette picks.
+        scoreThreadSearch(normalizedQuery, subjectById.get(row.thread.id)!, now, {
+          ...options,
+          picks: false,
+        }),
     )
       .slice(0, limit)
       .map(({ item }) => ({
         threadId: item.thread.id,
         projectId: item.thread.projectId,
+        projectTitle: item.projectTitle,
         title: item.thread.title,
         source: "title",
+        sortAt: subjectById.get(item.thread.id)?.activityAt ?? 0,
       }));
-    const shown = new Set(titleHits.map((hit) => hit.threadId));
+    const shown = new Set<ThreadId>([...excluded, ...titleHits.map((hit) => hit.threadId)]);
     const { matches } = yield* searchMessages({
       query: input.query,
       limit: 50,
-      projectId: input.projectId ?? null,
+      projectId: singleProjectId,
+      projectIds,
+      after: input.after ?? null,
+      before: input.before ?? null,
       excludedThreadIds: shown,
       picks: false,
     });
-    const messageHits = matches
-      .filter((match) => subjectById.has(match.threadId))
-      .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
-        ...match,
-        title: subjectById.get(match.threadId)!.title,
-      }));
+    const rawMessageHits = matches.filter((match) => subjectById.has(match.threadId));
+    const itemLookup =
+      rawMessageHits.length === 0
+        ? new Map<string, TurnItemId>()
+        : new Map(
+            (yield* read(
+              messageTurnItems({
+                pairs: rawMessageHits.map((match) => ({
+                  threadId: match.threadId,
+                  messageId: match.messageId,
+                })),
+              }),
+            )).map((row) => [`${row.threadId}:${row.messageId}`, row.turnItemId] as const),
+          );
+    const messageHits: Array<ThreadSearchHit & { readonly sortAt: number }> = rawMessageHits.map(
+      ({ quality: _quality, hits: _hits, messageId, ...match }) => {
+        const subject = subjectById.get(match.threadId)!;
+        const matchItemId = itemLookup.get(`${match.threadId}:${messageId}`);
+        return {
+          ...match,
+          projectTitle: subject.projectTitle ?? undefined,
+          title: subject.title,
+          ...(matchItemId === undefined ? {} : { matchItemId }),
+          sortAt:
+            match.messageCreatedAt != null
+              ? Date.parse(match.messageCreatedAt)
+              : (subject.activityAt ?? 0),
+        };
+      },
+    );
     // Titles come first, but a fifth of the slots stay for message matches,
     // as the palette keeps its "In messages" section.
     const messageSlots = Math.min(messageHits.length, Math.floor(limit / 5));
+    const combined = [...titleHits.slice(0, limit - messageSlots), ...messageHits].slice(0, limit);
+    const sorted =
+      input.sort === "newest"
+        ? combined.toSorted((left, right) => right.sortAt - left.sortAt)
+        : input.sort === "oldest"
+          ? combined.toSorted((left, right) => left.sortAt - right.sortAt)
+          : combined;
     return {
-      matches: [...titleHits.slice(0, limit - messageSlots), ...messageHits].slice(0, limit),
+      matches: sorted.map(({ sortAt: _sortAt, ...hit }) => hit),
     };
   });
 

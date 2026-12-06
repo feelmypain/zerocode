@@ -114,6 +114,7 @@ export function buildComposerSlashCommandItems(
     readonly offersUsageLimits?: boolean;
     /** ZeroCode's `/clear` replaces the provider's, which would clear a session ZeroCode still treats as live. */
     readonly offersFreshSession?: boolean;
+    readonly offersResetHistory?: boolean;
     readonly offersSideChat?: boolean;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
   },
@@ -159,9 +160,19 @@ export function buildComposerSlashCommandItems(
       description: resolve(msg("Start a fresh session")),
     });
   }
+  if (input.offersResetHistory && "reset".includes(query)) {
+    items.push({
+      id: "cmd:reset",
+      type: "slash-command",
+      command: "reset",
+      label: "/reset",
+      description: resolve(msg("Clear all messages and start a fresh session")),
+    });
+  }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
     if (!command.name.toLowerCase().includes(query)) continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
+    if (command.name === "reset" && input.offersResetHistory) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
       continue;
@@ -271,6 +282,7 @@ export function useComposerCommandMenu({
   modelOptions,
   modelProviders,
   onFreshSession,
+  onResetHistory,
   offersSideChat = false,
 }: {
   readonly draftMessage: string;
@@ -298,6 +310,8 @@ export function useComposerCommandMenu({
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  /** Opens confirmation to clear all messages and reset the session; absent where `/reset` is unavailable. */
+  readonly onResetHistory?: () => void;
   readonly offersSideChat?: boolean;
 }) {
   const gt = useGT();
@@ -407,6 +421,7 @@ export function useComposerCommandMenu({
           hasCompactableConversation,
           offersUsageLimits,
           offersFreshSession: onFreshSession !== undefined,
+          offersResetHistory: onResetHistory !== undefined,
           offersSideChat,
           selectedProviderStatus: selectedProviderStatus
             ? {
@@ -678,6 +693,10 @@ export function useComposerCommandMenu({
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {
       clearTriggerThen(onFreshSession);
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "reset" && onResetHistory) {
+      clearTriggerThen(onResetHistory);
       return;
     }
     if (

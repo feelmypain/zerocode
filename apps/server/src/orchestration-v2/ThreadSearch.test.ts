@@ -1687,3 +1687,176 @@ it.effect.each([true, false])(
       );
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "searchThreads spans projectIds, returns projectTitle and matchItemId, demotes scheduled chatter, and filters by date/sort/excludeThreadIds",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+
+      const primary = ProjectId.make("project:majin");
+      const bastion = ProjectId.make("project:bastion");
+      const unrelated = ProjectId.make("project:unrelated");
+      yield* createProject(primary);
+      yield* createProject(bastion);
+      yield* createProject(unrelated);
+
+      const interactiveThread = ThreadId.make("thread:bastion-interactive");
+      const scheduledThread = ThreadId.make("thread:bastion-scheduled");
+      const primaryThread = ThreadId.make("thread:majin-primary");
+      const unrelatedThread = ThreadId.make("thread:unrelated");
+      const itemId = TurnItemId.make("item:bastion-msg");
+      const interactiveMsgId = MessageId.make("msg:bastion-interactive");
+
+      yield* Effect.forEach(
+        [
+          thread(primaryThread, primary, { title: "Majin release checklist" }),
+          thread(interactiveThread, bastion, { title: "Bastion protocol notes" }),
+          thread(scheduledThread, bastion, { title: "Nightly heartbeat" }),
+          thread(unrelatedThread, unrelated, { title: "Unrelated work" }),
+          message(primaryThread, "primary-1", "user", "Check packetwarp routing in Bastion", {
+            minute: 1,
+          }),
+          {
+            id: EventId.make("msg:interactive"),
+            type: "message.updated" as const,
+            threadId: interactiveThread,
+            occurredAt: at(2),
+            payload: {
+              id: interactiveMsgId,
+              threadId: interactiveThread,
+              runId: null,
+              nodeId: null,
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              role: "user" as const,
+              text: "Fix packetwarp checksum bug",
+              attachments: [],
+              streaming: false,
+              createdAt: at(2),
+              updatedAt: at(2),
+            },
+          },
+          {
+            id: EventId.make("item:interactive"),
+            type: "turn-item.updated" as const,
+            threadId: interactiveThread,
+            occurredAt: at(2),
+            payload: {
+              id: itemId,
+              threadId: interactiveThread,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              type: "user_message" as const,
+              status: "completed" as const,
+              title: null,
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              messageId: interactiveMsgId,
+              inputIntent: "turn_start" as const,
+              text: "Fix packetwarp checksum bug",
+              attachments: [],
+              startedAt: at(2),
+              completedAt: at(2),
+              updatedAt: at(2),
+            },
+          },
+          {
+            id: EventId.make("msg:scheduled-prompt"),
+            type: "message.updated" as const,
+            threadId: scheduledThread,
+            occurredAt: at(5),
+            payload: {
+              id: MessageId.make("msg:bastion-scheduled-prompt"),
+              threadId: scheduledThread,
+              runId: null,
+              nodeId: null,
+              createdBy: "agent" as const,
+              creationSource: "server" as const,
+              scheduledTaskId: "task:nightly" as never,
+              role: "user" as const,
+              text: "Check nightly packetwarp health",
+              attachments: [],
+              streaming: false,
+              createdAt: at(5),
+              updatedAt: at(5),
+            },
+          },
+          {
+            id: EventId.make("msg:scheduled-reply"),
+            type: "message.updated" as const,
+            threadId: scheduledThread,
+            occurredAt: at(5),
+            payload: {
+              id: MessageId.make("msg:bastion-scheduled-reply"),
+              threadId: scheduledThread,
+              runId: null,
+              nodeId: null,
+              createdBy: "agent" as const,
+              creationSource: "provider" as const,
+              role: "assistant" as const,
+              text: "Scheduled packetwarp packetwarp packetwarp monitor OK",
+              attachments: [],
+              streaming: false,
+              createdAt: at(5),
+              updatedAt: at(5),
+            },
+          },
+          message(unrelatedThread, "unrelated-1", "user", "Unrelated packetwarp mention", {
+            minute: 6,
+          }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+
+      const scoped = yield* search.searchThreads({
+        query: "packetwarp",
+        projectIds: [primary, bastion],
+      });
+      // Unrelated project excluded; interactive Bastion & Majin rank ahead of newer scheduled task chatter.
+      assert.deepEqual(
+        scoped.matches.map((match) => match.threadId),
+        [interactiveThread, primaryThread, scheduledThread],
+      );
+      assert.equal(scoped.matches[0]?.projectTitle, bastion);
+      assert.equal(scoped.matches[0]?.matchItemId, itemId);
+
+      // excludeThreadIds removes specified threads cleanly.
+      const excluded = yield* search.searchThreads({
+        query: "packetwarp",
+        projectIds: [primary, bastion],
+        excludeThreadIds: [interactiveThread],
+      });
+      assert.deepEqual(
+        excluded.matches.map((match) => match.threadId),
+        [primaryThread, scheduledThread],
+      );
+
+      // sort: "oldest" orders chronologically.
+      const oldest = yield* search.searchThreads({
+        query: "packetwarp",
+        projectIds: [primary, bastion],
+        sort: "oldest",
+      });
+      assert.equal(oldest.matches[0]?.threadId, primaryThread);
+
+      // after/before narrows by timestamp.
+      const windowed = yield* search.searchThreads({
+        query: "packetwarp",
+        projectIds: [primary, bastion],
+        after: DateTime.formatIso(at(2)),
+        before: DateTime.formatIso(at(3)),
+      });
+      assert.deepEqual(
+        windowed.matches.map((match) => match.threadId),
+        [interactiveThread],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);

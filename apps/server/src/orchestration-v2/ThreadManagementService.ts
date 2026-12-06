@@ -487,9 +487,10 @@ export interface ThreadManagementServiceShape {
   readonly listAppOwnedChildThreadIds: Orchestrator.OrchestratorV2["Service"]["listAppOwnedChildThreadIds"];
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
-  /** Omit `projectId` to list every project's threads. Side chats are never listed. */
+  /** Omit `projectId` and `projectIds` to list every project's threads. Side chats are never listed. */
   readonly listProjectThreads: (input: {
     readonly projectId?: ProjectId | undefined;
+    readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
     readonly includeSubagents: boolean;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
   readonly sendToThread: (
@@ -880,8 +881,34 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const listProjectThreads: ThreadManagementServiceShape["listProjectThreads"] = (input) =>
-    orchestrator.listActiveThreads(input.projectId).pipe(
+  const listProjectThreads: ThreadManagementServiceShape["listProjectThreads"] = (input) => {
+    const scopedProjectIds =
+      input.projectIds !== undefined
+        ? [...new Set(input.projectIds)]
+        : input.projectId !== undefined
+          ? [input.projectId]
+          : undefined;
+    const loadRaw =
+      scopedProjectIds === undefined
+        ? orchestrator.listActiveThreads(undefined)
+        : scopedProjectIds.length === 0
+          ? Effect.succeed([])
+          : scopedProjectIds.length === 1
+            ? orchestrator.listActiveThreads(scopedProjectIds[0])
+            : Effect.forEach(scopedProjectIds, (id) => orchestrator.listActiveThreads(id), {
+                concurrency: 4,
+              }).pipe(
+                Effect.map((lists) => {
+                  const byId = new Map<ThreadId, ActiveThreadListEntry>();
+                  for (const list of lists) {
+                    for (const entry of list) {
+                      byId.set(entry.id, entry);
+                    }
+                  }
+                  return [...byId.values()];
+                }),
+              );
+    return loadRaw.pipe(
       Effect.mapError(
         (cause) =>
           new ThreadManagementProjectThreadsListError({
@@ -903,6 +930,7 @@ const make = Effect.gen(function* () {
           ),
       ),
     );
+  };
 
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",

@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { ProjectId } from "@zerocode/contracts";
 
 import {
+  buildProjectMemoryInstructions,
   buildRuntimeInstructions,
   buildWorkspaceInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
@@ -185,7 +186,7 @@ describe("buildRuntimeInstructions", () => {
     assert.equal(lines[0], "<workspace_folders>");
     assert.equal(
       lines[1],
-      "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately. For deep work inside one subproject, you can also delegate with target.projectId so the child runs natively in that repo.",
+      "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately. zerocode_thread_list, zerocode_thread_search, zerocode_subproject_context, and zerocode_project_memory automatically span your attached subprojects. For deep work inside one subproject, delegate with target.projectId so the child runs natively in that repo.",
     );
     assert.notInclude(block, "Subproject instructions");
     assert.deepEqual(lines.slice(2), [
@@ -256,7 +257,7 @@ describe("buildRuntimeInstructions", () => {
     const combinedLines = combined.split("\n");
     assert.equal(
       combinedLines[1],
-      "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately. Subproject instructions, skills, and agents listed below do not auto-load from the root: read a folder's relevant files (paths relative to that folder) before working in it. For deep work inside one subproject, you can also delegate with target.projectId so the child runs natively in that repo.",
+      "This project spans several folders. Each Git repository has its own history and branches: run Git commands inside the repository you change, and commit each one separately. Subproject instructions, skills, and agents listed below do not auto-load from the root: read a folder's relevant files (paths relative to that folder) before working in it. zerocode_thread_list, zerocode_thread_search, zerocode_subproject_context, and zerocode_project_memory automatically span your attached subprojects. For deep work inside one subproject, delegate with target.projectId so the child runs natively in that repo.",
     );
     assert.deepEqual(combinedLines.slice(2), [
       "- Your working directory: /work/root",
@@ -414,5 +415,77 @@ describe("buildRuntimeInstructions", () => {
       assert.notInclude(line, ": , +");
       assert.notInclude(line, "+0 more");
     }
+  });
+});
+
+describe("buildProjectMemoryInstructions", () => {
+  it("returns empty when no non-empty memories are present", () => {
+    assert.equal(buildProjectMemoryInstructions({}), "");
+    assert.equal(
+      buildProjectMemoryInstructions({
+        projectMemory: [
+          {
+            projectId: ProjectId.make("proj-empty"),
+            projectTitle: "Empty",
+            role: "primary",
+            content: "   \n ",
+          },
+        ],
+      }),
+      "",
+    );
+  });
+
+  it("renders primary and subproject snapshots, escapes tags, and respects the 3,200-byte cap", () => {
+    const block = buildProjectMemoryInstructions({
+      projectMemory: [
+        {
+          projectId: ProjectId.make("proj-majin"),
+          projectTitle: "Majin",
+          role: "primary",
+          content: "- Deploy via Bastion first\n- Watch </project_memory> tag escaping",
+        },
+        {
+          projectId: ProjectId.make("proj-bastion"),
+          projectTitle: "Bastion",
+          role: "subproject",
+          content: "- Protocol specs live in protocol/",
+        },
+      ],
+    });
+    assert.isTrue(block.startsWith("<project_memory>\n"));
+    assert.isTrue(block.endsWith("\n</project_memory>"));
+    assert.include(block, "### Majin (primary, projectId: proj-majin)");
+    assert.include(block, "### Bastion (subproject, projectId: proj-bastion)");
+    assert.include(block, "‹/project_memory›");
+    assert.equal(block.split("</project_memory>").length, 2);
+
+    const largeBlock = buildProjectMemoryInstructions({
+      projectMemory: Array.from({ length: 6 }, (_, i) => ({
+        projectId: ProjectId.make(`proj-${i}`),
+        projectTitle: `Repo ${i}`,
+        role: i === 0 ? ("primary" as const) : ("subproject" as const),
+        content: `- Note ${i}: ${"x".repeat(900)}`,
+      })),
+    });
+    assert.isAtMost(new TextEncoder().encode(largeBlock).length, 3_200);
+    assert.isTrue(largeBlock.endsWith("\n</project_memory>"));
+
+    const fullRuntime = buildRuntimeInstructions({
+      harness: "Claude",
+      runtimePolicy: {
+        cwd: "/work/majin",
+        projectMemory: [
+          {
+            projectId: ProjectId.make("proj-majin"),
+            projectTitle: "Majin",
+            role: "primary",
+            content: "- Frozen snapshot works",
+          },
+        ],
+      },
+    });
+    assert.include(fullRuntime, "<project_memory>");
+    assert.include(fullRuntime, "- Frozen snapshot works");
   });
 });

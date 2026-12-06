@@ -359,10 +359,15 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       ) {
         return yield* snapshotThenLive();
       }
-      // A deleted thread reads as gone: its replay starts at the deletion.
+      // A deleted or reset thread starts replay at the latest deletion or history clear.
       const deletion = replayed.findLastIndex((item) => item.event.type === "thread.deleted");
+      const historyClear =
+        deletion === -1
+          ? replayed.findLastIndex((item) => item.event.type === "thread.history-cleared")
+          : -1;
+      const replayStart = deletion !== -1 ? deletion : historyClear;
       const replay = coalesceLiveUpdatedEvents(
-        deletion === -1 ? replayed : replayed.slice(deletion),
+        replayStart === -1 ? replayed : replayed.slice(replayStart),
       );
       const plan = decideThreadResume({
         afterSequence: input.afterSequence,

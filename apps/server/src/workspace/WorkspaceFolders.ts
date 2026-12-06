@@ -644,11 +644,17 @@ const make = Effect.gen(function* () {
   }) {
     const folders: Array<ThreadFolder> = [...input.primary.folders];
     const extraRoots = [...input.primary.extraRoots];
-    const seenRealPaths = new Set<string>([
-      input.cwdRoot,
-      ...(input.primaryRealPaths ??
-        (yield* resolveRealPaths(input.primary.folders.map((folder) => folder.path)))),
-    ]);
+    const primaryFolderRealPaths =
+      input.primaryRealPaths ??
+      (yield* resolveRealPaths(input.primary.folders.map((folder) => folder.path)));
+    const seenRealPaths = new Set<string>([input.cwdRoot, ...primaryFolderRealPaths]);
+    const folderIndexByRealPath = new Map<string, number>();
+    for (let index = 0; index < folders.length; index++) {
+      const real = primaryFolderRealPaths[index];
+      if (real !== undefined && !folderIndexByRealPath.has(real)) {
+        folderIndexByRealPath.set(real, index);
+      }
+    }
     const seenExtraRoots = new Set<string>(extraRoots);
     const usedNames = new Set<string>(input.primary.folders.map((folder) => folder.name));
     const addExtraRoot = (candidate: string) => {
@@ -678,10 +684,20 @@ const make = Effect.gen(function* () {
           continue;
         }
         if (seenRealPaths.has(real)) {
+          // A managed subproject that also sits inside the primary project's tracked folders
+          // still needs its projectId so runtime instructions and subproject tools recognize it.
+          const existingIndex = folderIndexByRealPath.get(real);
+          if (existingIndex !== undefined) {
+            const existing = folders[existingIndex];
+            if (existing !== undefined && existing.projectId === undefined) {
+              folders[existingIndex] = { ...existing, projectId: managedId };
+            }
+          }
           continue;
         }
         seenRealPaths.add(real);
         const name = uniqueFolderName(usedNames, folder.name, path.basename(folder.path));
+        folderIndexByRealPath.set(real, folders.length);
         folders.push({
           name,
           path: folder.path,
