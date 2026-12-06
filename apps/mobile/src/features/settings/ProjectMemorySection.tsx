@@ -5,7 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@zerocode/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@zerocode/client-runtime/state/shell";
-import { PROJECT_MEMORY_MAX_CHARS } from "@zerocode/contracts";
+import { PROJECT_MEMORY_MAX_CHARS, serverSupportsProjectMemory } from "@zerocode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
@@ -17,10 +17,20 @@ import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 
 export function ProjectMemorySection(props: {
+  readonly member: EnvironmentProject;
+  readonly title: string;
+}) {
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(props.member.environmentId));
+  if (!serverSupportsProjectMemory(serverConfig?.environment)) return null;
+  return <ProjectMemorySectionEditor {...props} />;
+}
+
+function ProjectMemorySectionEditor(props: {
   readonly member: EnvironmentProject;
   readonly title: string;
 }) {

@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@zerocode/client-runtime/state/runtime";
-import { PROJECT_MEMORY_MAX_CHARS } from "@zerocode/contracts";
+import { PROJECT_MEMORY_MAX_CHARS, serverSupportsProjectMemory } from "@zerocode/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
@@ -24,7 +24,12 @@ export function ProjectMemorySettings({
   readonly members: ReadonlyArray<SidebarProjectGroupMember>;
 }) {
   const gt = useGT();
-  const checkouts = members.filter((member) => !member.isScratch);
+  const { environments } = useEnvironments();
+  const checkouts = members.filter((member) => {
+    if (member.isScratch) return false;
+    const environment = environments.find((entry) => entry.environmentId === member.environmentId);
+    return serverSupportsProjectMemory(environment?.serverConfig?.environment);
+  });
   if (checkouts.length === 0) return null;
   return (
     <SettingsSection id="project-memory" title={gt("Project memory")}>

@@ -22,6 +22,7 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
   type ServerProvider,
+  serverSupportsThreadHistoryClear,
   type ThreadId,
   type VcsStatusResult,
 } from "@zerocode/contracts";
@@ -394,6 +395,7 @@ export function useChatViewLifecycleState(input: ChatViewLifecycleStateInput) {
     isServerThread &&
     activeMessageCount > 0 &&
     canOperateThread &&
+    serverSupportsThreadHistoryClear(serverConfig?.environment) &&
     activePendingApproval === null &&
     pendingUserInputs.length === 0;
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);

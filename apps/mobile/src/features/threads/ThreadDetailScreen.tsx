@@ -80,6 +80,7 @@ import {
   ANTIGRAVITY_DEFAULT_MODEL,
   AuthOrchestrationOperateScope,
   isProviderNativeSubagentThread,
+  serverSupportsThreadHistoryClear,
 } from "@zerocode/contracts";
 import type { QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
@@ -1010,7 +1011,8 @@ function ThreadDetailBody(
     props.queuedRunEdit === null &&
     props.activePendingApproval === null &&
     props.activePendingUserInput === null &&
-    props.selectedThread.latestRun != null;
+    props.selectedThread.latestRun != null &&
+    serverSupportsThreadHistoryClear(props.serverConfig?.environment);
   const handleResetHistory = () => {
     if (props.activeThreadBusy) {
       Dialog.alert(

@@ -210,6 +210,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   oneTimeSchedules: Schema.optionalKey(Schema.Boolean),
   /** Server honors `freshContext` on sends; older servers ignore it and keep the old context. */
   freshContext: Schema.optionalKey(Schema.Boolean),
+  /** Server handles `thread.history.clear` (`/reset`); older servers reject it. */
+  threadHistoryClear: Schema.optionalKey(Schema.Boolean),
+  /** Server answers `projects.getMemory` and `projects.setMemory`. */
+  projectMemory: Schema.optionalKey(Schema.Boolean),
   /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */
   scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),
   /** Server can transcribe 16 kHz mono PCM audio on the environment machine. */
@@ -241,6 +245,36 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
   capabilities: ExecutionEnvironmentCapabilities,
 });
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;
+
+// Migration 121 shipped alongside `thread.history.clear` and `projects.{get,set}Memory`
+// before servers advertised explicit capability flags for them.
+const THREAD_HISTORY_CLEAR_AND_MEMORY_MIGRATION = 121;
+
+export function serverSupportsThreadHistoryClear(
+  environment:
+    | Pick<ExecutionEnvironmentDescriptor, "capabilities" | "databaseMigration">
+    | null
+    | undefined,
+): boolean {
+  if (!environment) return false;
+  return (
+    environment.capabilities.threadHistoryClear === true ||
+    (environment.databaseMigration ?? 0) >= THREAD_HISTORY_CLEAR_AND_MEMORY_MIGRATION
+  );
+}
+
+export function serverSupportsProjectMemory(
+  environment:
+    | Pick<ExecutionEnvironmentDescriptor, "capabilities" | "databaseMigration">
+    | null
+    | undefined,
+): boolean {
+  if (!environment) return false;
+  return (
+    environment.capabilities.projectMemory === true ||
+    (environment.databaseMigration ?? 0) >= THREAD_HISTORY_CLEAR_AND_MEMORY_MIGRATION
+  );
+}
 
 export const RepositoryIdentityLocator = Schema.Struct({
   source: Schema.Literal("git-remote"),

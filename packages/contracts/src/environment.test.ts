@@ -1,7 +1,11 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ExecutionEnvironmentDescriptor } from "./environment.ts";
+import {
+  ExecutionEnvironmentDescriptor,
+  serverSupportsProjectMemory,
+  serverSupportsThreadHistoryClear,
+} from "./environment.ts";
 
 const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
 
@@ -28,7 +32,11 @@ describe("ExecutionEnvironmentDescriptor", () => {
         }).capabilities.serverInstallation,
       ).toEqual(installation);
     }
-    const spaced = { kind: "zerocode-launcher", launcher: "/opt/bin/zerocode ", baseDir: " /data/zerocode " };
+    const spaced = {
+      kind: "zerocode-launcher",
+      launcher: "/opt/bin/zerocode ",
+      baseDir: " /data/zerocode ",
+    };
     expect(
       decodeDescriptor({
         ...descriptor,
@@ -47,5 +55,28 @@ describe("ExecutionEnvironmentDescriptor", () => {
         }).capabilities.serverInstallation,
       ).toBeUndefined();
     }
+  });
+
+  it("gates threadHistoryClear and projectMemory against older servers", () => {
+    const legacy = decodeDescriptor({ ...descriptor, databaseMigration: 120 });
+    expect(serverSupportsThreadHistoryClear(legacy)).toBe(false);
+    expect(serverSupportsProjectMemory(legacy)).toBe(false);
+    expect(serverSupportsThreadHistoryClear(null)).toBe(false);
+    expect(serverSupportsProjectMemory(undefined)).toBe(false);
+
+    const v029 = decodeDescriptor({ ...descriptor, databaseMigration: 121 });
+    expect(serverSupportsThreadHistoryClear(v029)).toBe(true);
+    expect(serverSupportsProjectMemory(v029)).toBe(true);
+
+    const explicit = decodeDescriptor({
+      ...descriptor,
+      capabilities: {
+        ...descriptor.capabilities,
+        threadHistoryClear: true,
+        projectMemory: true,
+      },
+    });
+    expect(serverSupportsThreadHistoryClear(explicit)).toBe(true);
+    expect(serverSupportsProjectMemory(explicit)).toBe(true);
   });
 });

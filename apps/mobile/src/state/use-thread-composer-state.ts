@@ -38,6 +38,7 @@ import {
   type ModelSelection,
   type RuntimeMode,
   type ScopedThreadRef,
+  serverSupportsThreadHistoryClear,
   type ThreadId,
 } from "@zerocode/contracts";
 
@@ -800,6 +801,7 @@ export function useThreadComposerState(input: {
     }
     if (
       beforeDispatch === undefined &&
+      serverSupportsThreadHistoryClear(selectedEnvironmentRuntime?.serverConfig?.environment) &&
       thread.latestRun != null &&
       attachments.length === 0 &&
       draft.context === undefined &&
