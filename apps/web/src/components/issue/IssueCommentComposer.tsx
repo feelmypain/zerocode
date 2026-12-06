@@ -77,7 +77,7 @@ export function IssueCommentComposer({
             <textarea
               ref={textareaRef}
               rows={2}
-              className="field-sizing-content max-h-64 min-h-[2lh] w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground/70 disabled:opacity-64 sm:text-sm"
+              className="field-sizing-content max-h-[min(--spacing(64),calc(var(--app-viewport-height)*0.36))] min-h-[2lh] w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-base text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground/70 disabled:opacity-64 sm:text-sm"
               aria-label={gt("Add a comment")}
               placeholder={blocked ?? gt("Leave a comment")}
               value={body}
@@ -118,7 +118,7 @@ export function IssueCommentComposer({
       {/* The chat composer's bottom inset, so the two cards line up side by side. */}
       <div
         aria-hidden
-        className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
+        className="h-[calc(var(--app-safe-area-bottom)+1rem)] sm:h-[calc(var(--app-safe-area-bottom)+1.25rem)] in-[html[data-software-keyboard=open]]:max-sm:h-2"
       />
     </div>
   );

@@ -253,7 +253,7 @@ function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollA
     <ScrollArea
       radius="none"
       scrollFade
-      className={cn("h-auto max-h-[min(24rem,40dvh)]", className)}
+      className={cn("h-auto max-h-[min(24rem,calc(var(--app-viewport-height)*0.4))]", className)}
       {...props}
     >
       {}

@@ -85,8 +85,8 @@ export function CommandPaletteContent({
             panelSize === "fill"
               ? "flex min-h-0 flex-1 flex-col"
               : panelSize === "tall-list"
-                ? "max-h-[min(34rem,76vh)]"
-                : "flex max-h-[min(28rem,70vh)] min-h-0 flex-col"
+                ? "max-h-[min(34rem,calc(var(--app-viewport-height)*0.76))]"
+                : "flex max-h-[min(28rem,calc(var(--app-viewport-height)*0.7))] min-h-0 flex-col"
           }
         >
           {children}

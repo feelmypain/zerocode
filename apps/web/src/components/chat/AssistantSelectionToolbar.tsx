@@ -18,6 +18,7 @@ import {
   resolveSelectionActionPosition,
   type SelectionActionPoint,
 } from "~/lib/selectionActions";
+import { readVisualViewportBounds, subscribeVisualViewport } from "~/lib/visualViewport";
 import { Button } from "../ui/button";
 import { BackgroundThreadContext } from "./backgroundThread";
 
@@ -40,13 +41,18 @@ export function AssistantSelectionToolbar({
   const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
 
-  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the window before paint
+  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the visual viewport before paint and on viewport resize/scroll
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
-    const rect = toolbar.getBoundingClientRect();
-    toolbar.style.left = `${Math.max(8, Math.min(selection.position.x, window.innerWidth - rect.width - 8))}px`;
-    toolbar.style.top = `${Math.max(8, Math.min(selection.position.y, window.innerHeight - rect.height - 8))}px`;
+    const positionToolbar = () => {
+      const rect = toolbar.getBoundingClientRect();
+      const bounds = readVisualViewportBounds(window);
+      toolbar.style.left = `${Math.max(bounds.left + 8, Math.min(selection.position.x, bounds.right - rect.width - 8))}px`;
+      toolbar.style.top = `${Math.max(bounds.top + 8, Math.min(selection.position.y, bounds.bottom - rect.height - 8))}px`;
+    };
+    positionToolbar();
+    return subscribeVisualViewport(positionToolbar);
   }, [selection]);
 
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
@@ -123,6 +129,7 @@ export function AssistantSelectionToolbar({
             pointer.y >= line.top - 8 &&
             pointer.y <= line.bottom + 8,
         );
+      const visualBounds = readVisualViewportBounds(window);
       setSelection({
         sourceAnchor: { source: captured.source, range: captured.range, viewport },
         citation: {
@@ -135,7 +142,7 @@ export function AssistantSelectionToolbar({
           bounds: viewportRect,
           selectionRect: rects.item(rects.length - 1) ?? rect,
           pointer: pointerOnText ? pointer : null,
-          viewport: { width: window.innerWidth, height: window.innerHeight },
+          viewport: { width: visualBounds.right, height: visualBounds.bottom },
         }),
       });
     };

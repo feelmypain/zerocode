@@ -133,4 +133,46 @@ describe("software keyboard detection", () => {
     expect(listener).not.toHaveBeenCalled();
     unsubscribe();
   });
+
+  it("detects Android resizes-content keyboards on touch devices without breaking rotation", () => {
+    const windowTarget = new EventTarget();
+    const viewport = Object.assign(new EventTarget(), { width: 390, height: 800, scale: 1 });
+    const win = Object.assign(windowTarget, {
+      innerWidth: 390,
+      innerHeight: 800,
+      visualViewport: viewport,
+      navigator: { maxTouchPoints: 5 },
+    });
+    const store = createSoftwareKeyboardStore(win as unknown as Window, false);
+    const observed: boolean[] = [];
+    const unsubscribe = store.subscribe(() => observed.push(store.getSnapshot()));
+
+    const resizeBoth = (width: number, height: number) => {
+      win.innerWidth = width;
+      win.innerHeight = height;
+      viewport.width = width;
+      viewport.height = height;
+      windowTarget.dispatchEvent(new Event("resize"));
+      viewport.dispatchEvent(new Event("resize"));
+    };
+
+    // Browser chrome toolbar shrink (56px) is ignored and updates baseline.
+    resizeBoth(390, 744);
+    expect(store.getSnapshot()).toBe(false);
+
+    // Resizes-content keyboard shrinks innerHeight and visualViewport together.
+    resizeBoth(390, 480);
+    expect(store.getSnapshot()).toBe(true);
+
+    // Dismissing back to toolbar height clears keyboard state.
+    resizeBoth(390, 744);
+    expect(store.getSnapshot()).toBe(false);
+
+    // Rotating to landscape changes width and does not report keyboard open.
+    resizeBoth(800, 390);
+    expect(store.getSnapshot()).toBe(false);
+    expect(observed).toContain(true);
+
+    unsubscribe();
+  });
 });

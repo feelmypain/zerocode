@@ -32,6 +32,7 @@ import {
 } from "../../themePalette";
 import { useViewportSize } from "../../hooks/useViewportSize";
 import { cn } from "../../lib/utils";
+import { readVisualViewportBounds } from "../../lib/visualViewport";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
@@ -308,7 +309,10 @@ function clampPanelPosition(
   };
 }
 
-const readWindowViewport = () => ({ width: window.innerWidth, height: window.innerHeight });
+const readWindowViewport = () => {
+  const bounds = readVisualViewportBounds(window);
+  return { width: bounds.right, height: bounds.bottom };
+};
 
 // Kept out of the component: the compiler cannot lower a throw inside try/catch.
 function retireMergedTheme(retired: ThemeDefinition, mergeTarget: ThemeDefinition) {
@@ -1157,8 +1161,9 @@ export function ThemeEditorPanel({
   const handleResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const start = resizeStartRef.current;
     if (!start) return;
-    const maxWidth = Math.max(PANEL_MIN_WIDTH, window.innerWidth - PANEL_MARGIN - start.left);
-    const maxHeight = Math.max(PANEL_MIN_HEIGHT, window.innerHeight - PANEL_MARGIN - start.top);
+    const bounds = readVisualViewportBounds(window);
+    const maxWidth = Math.max(PANEL_MIN_WIDTH, bounds.right - PANEL_MARGIN - start.left);
+    const maxHeight = Math.max(PANEL_MIN_HEIGHT, bounds.bottom - PANEL_MARGIN - start.top);
     setSize({
       width: Math.min(
         Math.max(start.width + event.clientX - start.pointerX, PANEL_MIN_WIDTH),
@@ -1179,8 +1184,8 @@ export function ThemeEditorPanel({
     <div
       aria-label={isEditing ? gt("Edit theme") : gt("Create theme")}
       className={cn(
-        "dialog-glass fixed z-[110] flex max-h-[min(42rem,calc(100dvh-6rem))] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border text-popover-foreground",
-        position === null && "bottom-4 right-4",
+        "dialog-glass fixed z-[110] flex max-h-[min(42rem,calc(var(--app-viewport-height)-6rem))] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border text-popover-foreground",
+        position === null && "bottom-[calc(var(--app-viewport-bottom)+1rem)] right-4",
         isMinimized && "max-h-none",
       )}
       data-theme-editor-panel
@@ -1199,7 +1204,7 @@ export function ThemeEditorPanel({
         ...(shownPosition ? { left: shownPosition.x, top: shownPosition.y } : {}),
         ...(shownSize ? { width: shownSize.width } : {}),
         ...(shownSize && !isMinimized
-          ? { height: shownSize.height, maxHeight: "calc(100dvh - 1rem)" }
+          ? { height: shownSize.height, maxHeight: "calc(var(--app-viewport-height) - 1rem)" }
           : {}),
       }}
     >

@@ -41,9 +41,11 @@ function SheetViewport({
   return (
     <SheetPrimitive.Viewport
       className={cn(
-        "fixed inset-0 z-(--z-sheet) grid [-webkit-app-region:no-drag]",
-        side === "bottom" && "grid grid-rows-[1fr_auto] pt-12",
-        side === "top" && "grid grid-rows-[auto_1fr] pb-12",
+        "fixed-visual-viewport z-(--z-sheet) grid [-webkit-app-region:no-drag]",
+        side === "bottom" &&
+          "grid grid-rows-[1fr_auto] pt-12 in-[html[data-software-keyboard=open]]:pt-2",
+        side === "top" &&
+          "grid grid-rows-[auto_1fr] pb-12 in-[html[data-software-keyboard=open]]:pb-2",
         side === "left" && "flex justify-start",
         side === "right" && "flex justify-end",
         variant === "inset" && "sm:p-4",

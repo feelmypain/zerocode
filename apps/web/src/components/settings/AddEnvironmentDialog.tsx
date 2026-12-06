@@ -686,7 +686,7 @@ export function AddEnvironmentDialog({
           </>
         }
       />
-      <DialogPopup className="max-h-[80dvh] sm:max-w-3xl">
+      <DialogPopup className="max-h-[calc(var(--app-viewport-height)*0.8)] in-[html[data-software-keyboard=open]]:max-sm:max-h-full sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>
             {routeTarget

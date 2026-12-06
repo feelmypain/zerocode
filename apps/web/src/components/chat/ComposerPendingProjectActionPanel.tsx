@@ -259,7 +259,7 @@ function ProjectActionBannerShell(props: {
         </CollapsibleTrigger>
 
         <CollapsiblePanel>
-          <ComposerBanner.Scroll className="max-h-[min(19rem,34dvh)]">
+          <ComposerBanner.Scroll className="max-h-[min(19rem,calc(var(--app-viewport-height)*0.34))]">
             <ComposerBanner.Body className="ps-4 pe-4 pb-2 pt-0.5 sm:ps-4">
               {item.reason ? (
                 <p className="mb-2 text-xs text-muted-foreground">{item.reason}</p>

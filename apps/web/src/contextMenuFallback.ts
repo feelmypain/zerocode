@@ -2,6 +2,8 @@ import type { ContextMenuItem, ContextMenuSource } from "@zerocode/contracts";
 import { msg } from "gt-react";
 
 import { m } from "./i18n/messages";
+import { readDeepActiveElement } from "./lib/editableFocus";
+import { readVisualViewportBounds, subscribeVisualViewport } from "./lib/visualViewport";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -250,14 +252,13 @@ function createIconElement(name: string, tone: "neutral" | "destructive"): SVGSV
 
 function clampMenuPosition(menu: HTMLDivElement, preferredLeft: number, preferredTop: number) {
   const rect = menu.getBoundingClientRect();
-  const left = Math.min(
-    Math.max(4, preferredLeft),
-    Math.max(4, window.innerWidth - rect.width - 4),
-  );
-  const top = Math.min(
-    Math.max(4, preferredTop),
-    Math.max(4, window.innerHeight - rect.height - 4),
-  );
+  const bounds = readVisualViewportBounds(window);
+  const minLeft = bounds.left + 4;
+  const maxLeft = Math.max(minLeft, bounds.right - rect.width - 4);
+  const minTop = bounds.top + 4;
+  const maxTop = Math.max(minTop, bounds.bottom - rect.height - 4);
+  const left = Math.min(Math.max(minLeft, preferredLeft), maxLeft);
+  const top = Math.min(Math.max(minTop, preferredTop), maxTop);
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
 }
@@ -298,15 +299,57 @@ export function showContextMenuFallback<T extends string>(
 ): Promise<T | null> {
   dismissContextMenu();
   return new Promise<T | null>((resolve) => {
-    let focusedElement = document.activeElement;
-    while (focusedElement?.shadowRoot?.activeElement) {
-      focusedElement = focusedElement.shadowRoot.activeElement;
-    }
+    const focusedElement = readDeepActiveElement(document);
     const previouslyFocusedElement = focusedElement instanceof HTMLElement ? focusedElement : null;
     const menuStack: HTMLDivElement[] = [];
     const submenuTriggerStack: Array<HTMLButtonElement | undefined> = [];
+    const menuPositionFrames: Array<number | undefined> = [];
+    let pointerDismissFrameId: number | null = null;
     let isDisposed = false;
     let canDismissFromPointer = false;
+
+    const positionMenuAtLevel = (
+      level: number,
+      preferredLeft: number,
+      preferredTop: number,
+      parentTrigger?: HTMLButtonElement,
+    ) => {
+      const menu = menuStack[level];
+      if (isDisposed || !menu?.isConnected) return;
+      if (!parentTrigger) {
+        clampMenuPosition(menu, preferredLeft, preferredTop);
+        return;
+      }
+      // A fixed menu near the right edge shrinks to the space left; measure its real width.
+      menu.style.width = "max-content";
+      menu.style.maxWidth = "min(24rem, calc(100vw - 0.5rem))";
+      const { width } = menu.getBoundingClientRect();
+      const bounds = readVisualViewportBounds(window);
+      const roomLeft = parentTrigger.getBoundingClientRect().left - 4 - bounds.left;
+      const roomRight = bounds.right - preferredLeft;
+      const flipLeft = width > roomRight && roomLeft > roomRight;
+      clampMenuPosition(
+        menu,
+        flipLeft ? parentTrigger.getBoundingClientRect().left - 4 - width : preferredLeft,
+        preferredTop,
+      );
+    };
+
+    const clampOpenMenusToViewport = () => {
+      if (isDisposed) return;
+      for (let level = 0; level < menuStack.length; level++) {
+        const menu = menuStack[level];
+        if (!menu?.isConnected) continue;
+        const rect = menu.getBoundingClientRect();
+        clampMenuPosition(menu, rect.left, rect.top);
+      }
+    };
+
+    const unsubscribeViewport = subscribeVisualViewport(clampOpenMenusToViewport);
+
+    const cancelFrame = (frameId: number) => {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameId);
+    };
 
     const dismiss = (restoreFocus = true) => cleanup(null, restoreFocus);
 
@@ -318,6 +361,15 @@ export function showContextMenuFallback<T extends string>(
       if (activeContextMenuDismiss === dismiss) {
         activeContextMenuDismiss = null;
       }
+      unsubscribeViewport();
+      if (pointerDismissFrameId !== null) {
+        cancelFrame(pointerDismissFrameId);
+        pointerDismissFrameId = null;
+      }
+      for (const frameId of menuPositionFrames) {
+        if (frameId !== undefined) cancelFrame(frameId);
+      }
+      menuPositionFrames.length = 0;
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("contextmenu", onContextMenu, true);
@@ -424,6 +476,8 @@ export function showContextMenuFallback<T extends string>(
 
     const closeMenusFromLevel = (level: number) => {
       while (menuStack.length > level) {
+        const frameId = menuPositionFrames.pop();
+        if (frameId !== undefined) cancelFrame(frameId);
         submenuTriggerStack.pop()?.setAttribute("aria-expanded", "false");
         menuStack.pop()?.remove();
       }
@@ -453,9 +507,9 @@ export function showContextMenuFallback<T extends string>(
 
       const inner = document.createElement("div");
       inner.className =
-        "max-h-[calc(100vh-0.5rem)] min-w-0 max-w-sm overflow-y-auto overflow-x-hidden p-1";
+        "max-h-[calc(var(--app-viewport-height)-0.5rem)] min-w-0 max-w-sm overflow-y-auto overflow-x-hidden p-1";
       inner.style.cssText =
-        "max-height:calc(100vh - 0.5rem);min-width:0;max-width:24rem;overflow-x:hidden;overflow-y:auto;padding:0.25rem;";
+        "max-height:calc(var(--app-viewport-height, 100dvh) - 0.5rem);min-width:0;max-width:24rem;overflow-x:hidden;overflow-y:auto;padding:0.25rem;";
 
       for (const item of entries) {
         if (item.separatorBefore === true && inner.children.length > 0) {
@@ -653,20 +707,13 @@ export function showContextMenuFallback<T extends string>(
       menuStack[level] = menu;
       submenuTriggerStack[level] = parentTrigger;
 
-      requestAnimationFrame(() => {
-        if (!parentTrigger) {
-          clampMenuPosition(menu, preferredLeft, preferredTop);
-          return;
-        }
-        // A fixed menu near the right edge shrinks to the space left; measure its real width.
-        menu.style.width = "max-content";
-        menu.style.maxWidth = "min(24rem, calc(100vw - 0.5rem))";
-        const { width } = menu.getBoundingClientRect();
-        const roomLeft = parentTrigger.getBoundingClientRect().left - 4;
-        const roomRight = window.innerWidth - preferredLeft;
-        const flipLeft = width > roomRight && roomLeft > roomRight;
-        clampMenuPosition(menu, flipLeft ? roomLeft - width : preferredLeft, preferredTop);
+      let positionFrameRan = false;
+      const positionFrameId = requestAnimationFrame(() => {
+        positionFrameRan = true;
+        menuPositionFrames[level] = undefined;
+        positionMenuAtLevel(level, preferredLeft, preferredTop, parentTrigger);
       });
+      menuPositionFrames[level] = positionFrameRan ? undefined : positionFrameId;
     };
 
     document.addEventListener("keydown", onKeyDown);
@@ -688,8 +735,13 @@ export function showContextMenuFallback<T extends string>(
     document.addEventListener("focusin", onFocusIn);
     window.addEventListener("blur", onWindowBlur);
 
-    requestAnimationFrame(() => {
+    let pointerFrameRan = false;
+    const pointerFrameId = requestAnimationFrame(() => {
+      pointerFrameRan = true;
+      pointerDismissFrameId = null;
+      if (isDisposed) return;
       canDismissFromPointer = true;
     });
+    pointerDismissFrameId = pointerFrameRan ? null : pointerFrameId;
   });
 }

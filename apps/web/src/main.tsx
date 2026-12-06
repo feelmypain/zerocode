@@ -12,9 +12,17 @@ import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { revealBootedApp } from "./lib/bootSplash";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
+import { trackVisualViewport } from "./lib/visualViewport";
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
-import.meta.hot?.dispose(stopTrackingKeyboardLayout);
+const stopTrackingVisualViewport = trackVisualViewport(
+  typeof window === "undefined" ? undefined : window,
+  isElectron,
+);
+import.meta.hot?.dispose(() => {
+  stopTrackingKeyboardLayout();
+  stopTrackingVisualViewport();
+});
 
 const router = startAppServices();
 

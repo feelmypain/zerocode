@@ -227,7 +227,7 @@ export function GuestPage() {
   }, []);
 
   return (
-    <div className="flex h-dvh flex-col bg-background text-foreground">
+    <div className="flex h-(--app-content-height) flex-col bg-background text-foreground">
       {access === "checking" ? (
         <Notice title={gt("Connecting...")} />
       ) : access === "name" && credential !== null ? (
@@ -701,7 +701,7 @@ function GuestComposer({
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
-        className="max-h-60 min-h-12 w-full resize-none bg-transparent text-sm outline-none field-sizing-content placeholder:text-placeholder"
+        className="max-h-[min(--spacing(60),calc(var(--app-viewport-height)*0.36))] min-h-12 w-full resize-none bg-transparent text-base outline-none field-sizing-content placeholder:text-placeholder sm:text-sm"
       />
       <div className="flex items-center gap-3">
         <input

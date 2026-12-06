@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
+import { observeResize } from "~/lib/observeResize";
 import {
   CHAT_TIMELINE_ANCHOR_OFFSET,
   timelineContentOverflowsViewport,
@@ -354,6 +355,20 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const attachTimelineViewport = (viewport: TimelineViewport) => {
     viewportRef.current = viewport;
     const unsubscribe = viewport.subscribe(handleNavigationStable);
+    let previousHeight = viewport.scrollNode.clientHeight;
+    let resizeFrameId: number | null = null;
+    const stopObservingResize = observeResize(viewport.scrollNode, () => {
+      const nextHeight = viewport.scrollNode.clientHeight;
+      const shrunk = previousHeight > 0 && nextHeight > 0 && nextHeight < previousHeight;
+      if (nextHeight > 0) previousHeight = nextHeight;
+      if (shrunk && readCurrentFollow().mode === "following") {
+        if (resizeFrameId !== null) window.cancelAnimationFrame(resizeFrameId);
+        resizeFrameId = window.requestAnimationFrame(() => {
+          resizeFrameId = null;
+          if (readCurrentFollow().mode === "following") scrollToEndStable();
+        });
+      }
+    });
     const controller = createPageScrollController({
       getContainer: () => viewport.scrollNode,
       getScrollPaddingBottomPx: followStore.readComposerOverlayHeight,
@@ -361,6 +376,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     });
     pageScrollControllerRef.current = controller;
     return () => {
+      if (resizeFrameId !== null) window.cancelAnimationFrame(resizeFrameId);
+      stopObservingResize();
       unsubscribe();
       controller.dispose();
       if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;

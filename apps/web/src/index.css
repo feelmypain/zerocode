@@ -120,6 +120,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(zerocode
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
   --desktop-window-right-resize-inset: 0px;
+  /* Live visual viewport bounds. Defaults match the layout viewport and update
+     from window.visualViewport when a software keyboard overlays it (iOS WebKit). */
+  --app-viewport-height: 100dvh;
+  --app-viewport-top: 0px;
+  --app-viewport-bottom: 0px;
+  --app-safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --app-content-height: calc(var(--app-viewport-height) - max(env(safe-area-inset-top, 0px), 0px));
   --workspace-topbar-height: 52px;
   --workspace-controls-top: 0px;
   --workspace-controls-left: calc(env(safe-area-inset-left) + 0.75rem);
@@ -1128,20 +1135,35 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(zerocode
   }
 }
 
+html[data-software-keyboard="open"],
+html[data-visual-viewport-active="true"] {
+  --app-safe-area-bottom: 0px;
+}
+
 /* Safe-area inset utilities for surfaces that opt into edge-to-edge rendering.
    Insets resolve to 0 when the browser already constrains the layout viewport
-   to the safe area. */
+   to the safe area, and bottom safe area collapses while a software keyboard is open. */
 @utility pt-safe {
   padding-top: max(env(safe-area-inset-top), 0px);
 }
 @utility pb-safe {
-  padding-bottom: max(env(safe-area-inset-bottom), 0px);
+  padding-bottom: max(var(--app-safe-area-bottom), 0px);
 }
 @utility pl-safe {
   padding-left: max(env(safe-area-inset-left), 0px);
 }
 @utility pr-safe {
   padding-right: max(env(safe-area-inset-right), 0px);
+}
+
+/* Pins a fixed overlay viewport to the live visual viewport so dialogs, sheets,
+   modals, and command palettes stay visible above the iOS software keyboard. */
+@utility fixed-visual-viewport {
+  position: fixed;
+  top: var(--app-viewport-top);
+  right: 0;
+  left: 0;
+  height: var(--app-viewport-height);
 }
 
 /* Grain texture for chrome surfaces that float above the body (see the
@@ -1453,9 +1475,11 @@ html[data-theme-token-probe] *::after {
 #theme-inspector-spotlight {
   position: fixed;
   z-index: 100;
-  inset: 0;
+  top: var(--app-viewport-top);
+  right: 0;
+  left: 0;
   width: 100vw;
-  height: 100dvh;
+  height: var(--app-viewport-height);
   overflow: visible;
   pointer-events: none;
 }
@@ -1778,17 +1802,17 @@ body {
 
 html,
 body {
-  min-height: calc(100svh + env(safe-area-inset-top));
+  height: 100%;
   overscroll-behavior: none;
 }
 
 body {
-  height: 100%;
   overflow: hidden;
 }
 
 #root {
-  height: 100%;
+  margin-top: var(--app-viewport-top);
+  height: var(--app-viewport-height);
   width: 100%;
   max-width: 100%;
   overflow-x: hidden;

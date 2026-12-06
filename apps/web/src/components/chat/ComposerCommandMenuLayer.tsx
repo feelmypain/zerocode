@@ -1,6 +1,7 @@
 import { type ReactNode, useDeferredValue, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
+import { readVisualViewportBounds, subscribeVisualViewport } from "~/lib/visualViewport";
 
 type ComposerCommandMenuPosition = {
   bottom: number;
@@ -48,23 +49,28 @@ export function ComposerCommandMenuLayer(props: {
       const rect = (mainSurface ?? form ?? anchor).getBoundingClientRect();
       const rootFontSizePx =
         Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
-      const drawerInsetRem = Number.parseFloat(
-        window.getComputedStyle(form ?? anchor).getPropertyValue("--chat-composer-drawer-inset"),
-      );
+      const drawerInsetRem =
+        Number.parseFloat(
+          window.getComputedStyle(form ?? anchor).getPropertyValue("--chat-composer-drawer-inset"),
+        ) || 0;
       const drawerInset = drawerInsetRem * rootFontSizePx;
       const width = rect.width - drawerInset * 2;
       if (width <= 0) {
         setPosition(null);
         return;
       }
+      const bounds = readVisualViewportBounds(window);
       const composerOverlap = rootFontSizePx + 1;
-      const spaceAbove = rect.top + composerOverlap;
-      const bottom = window.innerHeight - spaceAbove;
+      const anchorBottomLine = rect.top + composerOverlap;
+      const spaceAbove = anchorBottomLine - bounds.top;
+      const bottom = window.innerHeight - anchorBottomLine;
       const floorHeight = Math.max(96, spaceAbove - 24);
-      const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, window.innerHeight);
+      const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, bounds.height);
+      const minBottom = Math.max(0, window.innerHeight - bounds.bottom);
+      const maxBottom = window.innerHeight - bounds.top - maxHeight;
       const next = {
-        // With too little room above, the menu slides down over the composer instead of past the window top.
-        bottom: canOverflowTop ? bottom : Math.min(bottom, window.innerHeight - maxHeight),
+        // With too little room above, the menu slides down over the composer instead of past the visual viewport top.
+        bottom: canOverflowTop ? bottom : Math.max(minBottom, Math.min(bottom, maxBottom)),
         left: rect.left + drawerInset,
         maxHeight,
         width,
@@ -75,7 +81,7 @@ export function ComposerCommandMenuLayer(props: {
     };
 
     updatePosition();
-    window.addEventListener("resize", updatePosition);
+    const unsubscribeViewport = subscribeVisualViewport(updatePosition);
     window.addEventListener("scroll", updatePosition, true);
 
     const observed: Element[] = [anchor];
@@ -86,7 +92,7 @@ export function ComposerCommandMenuLayer(props: {
 
     return () => {
       stopObserving();
-      window.removeEventListener("resize", updatePosition);
+      unsubscribeViewport();
       window.removeEventListener("scroll", updatePosition, true);
     };
   }, [anchor, canOverflowTop]);

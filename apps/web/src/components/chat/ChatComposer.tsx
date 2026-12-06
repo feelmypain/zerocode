@@ -654,6 +654,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setProviderInputSubmissionError,
     expandMobileComposer,
     expandMobileComposerStable,
+    expandMobileComposerFromTapStable,
     scheduleComposerCollapseCheck,
   } = useChatComposerUiState({
     environmentId,
@@ -1319,7 +1320,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 showResumeAction={showResumeAction}
                 resumeCompactionTokens={resumeCompactionTokens}
                 keepFullHistory={keepFullHistory}
-                onExpandMobileComposer={expandMobileComposerStable}
+                onExpandMobileComposer={expandMobileComposerFromTapStable}
                 onExpandImage={onExpandImage}
                 onCopySnapshot={copyComposerSnapshotStable}
                 onInterrupt={handleInterruptPrimaryActionStable}

@@ -56,6 +56,7 @@ import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
+import { subscribeVisualViewport } from "~/lib/visualViewport";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
 import {
   GhosttyTerminalSurface,
@@ -147,8 +148,17 @@ function chatColumnOf(drawer: HTMLElement | null): HTMLElement | null {
   return drawer?.closest<HTMLElement>("[data-chat-column]") ?? null;
 }
 
+function readDrawerViewportHeight(): number {
+  if (typeof window === "undefined") return 0;
+  const viewport = window.visualViewport;
+  if (!viewport) return window.innerHeight;
+  // Multiply by scale so pinch-zoom does not artificially squash the drawer cap.
+  const scale = viewport.scale > 0 ? viewport.scale : 1;
+  return Math.round(Math.min(window.innerHeight, viewport.height * scale));
+}
+
 function readDrawerLayout(column: HTMLElement | null): Omit<DrawerLayout, "composerHeight"> {
-  const viewportHeight = typeof window === "undefined" ? 0 : window.innerHeight;
+  const viewportHeight = readDrawerViewportHeight();
   if (!column) return { viewportHeight };
   return {
     viewportHeight,
@@ -1845,12 +1855,12 @@ export default function ThreadTerminalDrawer({
   );
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- measures the drawer before visible paint and observes window and chat column resizes while visible
   useLayoutEffect(() => {
-    if (!visible) {
+    if (!visible || isPanel) {
       return;
     }
     // The column and window may have resized while the drawer was hidden and
     // not listening, so measure before the first visible paint.
-    const column = isPanel ? null : chatColumnOf(drawerRef.current);
+    const column = chatColumnOf(drawerRef.current);
     const onWindowResize = () => updateDrawerLayout(column, "window");
     onWindowResize();
     const header = column?.querySelector<HTMLElement>("[data-chat-header]");
@@ -1859,10 +1869,10 @@ export default function ThreadTerminalDrawer({
           updateDrawerLayout(column, "column"),
         )
       : undefined;
-    window.addEventListener("resize", onWindowResize);
+    const unsubscribeViewport = subscribeVisualViewport(onWindowResize, { includeScroll: false });
     return () => {
       stopObserving?.();
-      window.removeEventListener("resize", onWindowResize);
+      unsubscribeViewport();
     };
   }, [isPanel, visible]);
 

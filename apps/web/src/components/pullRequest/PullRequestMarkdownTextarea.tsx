@@ -17,10 +17,11 @@ import {
 } from "@zerocode/shared/pullRequestComposerTrigger";
 import { msg, useMessages } from "gt-react";
 import { CircleCheckIcon, CircleDotIcon } from "lucide-react";
-import { useId, useState, type Ref } from "react";
+import { useEffect, useId, useState, type Ref } from "react";
 import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
+import { readVisualViewportBounds, subscribeVisualViewport } from "~/lib/visualViewport";
 import { usePullRequestFilterOptions } from "~/state/pullRequests";
 import { useDebouncedValue } from "~/state/queries";
 
@@ -53,8 +54,10 @@ const SUGGESTION_LIST_HEIGHT = 320;
 
 function suggestionSide(target: HTMLTextAreaElement): "top" | "bottom" {
   const rect = target.getBoundingClientRect();
-  const below = window.innerHeight - rect.bottom;
-  return below < SUGGESTION_LIST_HEIGHT && rect.top > below ? "top" : "bottom";
+  const bounds = readVisualViewportBounds(window);
+  const above = rect.top - bounds.top;
+  const below = bounds.bottom - rect.bottom;
+  return below < SUGGESTION_LIST_HEIGHT && above > below ? "top" : "bottom";
 }
 
 const COMPLETION_SEARCH_DEBOUNCE_MS = 200;
@@ -208,6 +211,14 @@ export function PullRequestMarkdownTextarea({
     setSide(suggestionSide(target));
     setCaret(target.selectionStart === target.selectionEnd ? target.selectionStart : null);
   };
+
+  // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- flips the completion popover above the textarea when the mobile keyboard resizes the visual viewport after focus
+  useEffect(() => {
+    if (!open || !element) return;
+    const syncSide = () => setSide(suggestionSide(element));
+    syncSide();
+    return subscribeVisualViewport(syncSide);
+  }, [element, open]);
 
   const select = (completion: PullRequestCompletion) => {
     if (trigger === null || element === null) return;

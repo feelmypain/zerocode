@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
 import {
   clampCollapsedComposerCursor,
@@ -325,18 +326,33 @@ export function useChatComposerUiState(input: ChatComposerUiStateInput) {
     return observeResize(composerForm, measureCompactLayouts);
   }, [composerFooterHasWideActions, composerFormRef]);
 
-  const expandMobileComposer = () => {
+  const expandMobileComposer = (options?: { readonly synchronous?: boolean }) => {
     if (composerBlurFrameRef.current !== null) {
       window.cancelAnimationFrame(composerBlurFrameRef.current);
       composerBlurFrameRef.current = null;
     }
     if (mobileComposerExpandFrameRef.current !== null) {
       window.cancelAnimationFrame(mobileComposerExpandFrameRef.current);
+      mobileComposerExpandFrameRef.current = null;
     }
     if (mobileComposerExpandReleaseFrameRef.current !== null) {
       window.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
+      mobileComposerExpandReleaseFrameRef.current = null;
     }
     mobileComposerExpandInFlightRef.current = true;
+    if (options?.synchronous) {
+      // Schedule release before flushSync so an unexpected throw cannot wedge in-flight state.
+      mobileComposerExpandReleaseFrameRef.current = window.requestAnimationFrame(() => {
+        mobileComposerExpandReleaseFrameRef.current = null;
+        mobileComposerExpandInFlightRef.current = false;
+      });
+      // iOS Safari only opens the keyboard when focus happens synchronously in the tap gesture.
+      flushSync(() => {
+        setIsComposerFocused(true);
+      });
+      composerEditorRef.current?.focusAtEnd();
+      return;
+    }
     setIsComposerFocused(true);
     mobileComposerExpandFrameRef.current = window.requestAnimationFrame(() => {
       mobileComposerExpandFrameRef.current = null;
@@ -348,6 +364,9 @@ export function useChatComposerUiState(input: ChatComposerUiStateInput) {
     });
   };
   const expandMobileComposerStable = useStableCallback(expandMobileComposer);
+  const expandMobileComposerFromTapStable = useStableCallback(() =>
+    expandMobileComposer({ synchronous: true }),
+  );
 
   const scheduleComposerCollapseCheck = () => {
     if (!isMobileViewport || mobileComposerExpandInFlightRef.current) {
@@ -390,14 +409,18 @@ export function useChatComposerUiState(input: ChatComposerUiStateInput) {
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- cancels pending blur and mobile expand animation frames when the composer unmounts
   useEffect(() => {
     return () => {
+      mobileComposerExpandInFlightRef.current = false;
       if (composerBlurFrameRef.current !== null) {
         window.cancelAnimationFrame(composerBlurFrameRef.current);
+        composerBlurFrameRef.current = null;
       }
       if (mobileComposerExpandFrameRef.current !== null) {
         window.cancelAnimationFrame(mobileComposerExpandFrameRef.current);
+        mobileComposerExpandFrameRef.current = null;
       }
       if (mobileComposerExpandReleaseFrameRef.current !== null) {
         window.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
+        mobileComposerExpandReleaseFrameRef.current = null;
       }
     };
   }, []);
@@ -416,6 +439,7 @@ export function useChatComposerUiState(input: ChatComposerUiStateInput) {
     setProviderInputSubmissionError,
     expandMobileComposer,
     expandMobileComposerStable,
+    expandMobileComposerFromTapStable,
     scheduleComposerCollapseCheck,
   };
 }
