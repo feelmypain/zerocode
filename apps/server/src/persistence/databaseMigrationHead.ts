@@ -18,6 +18,8 @@ export function recordedMigrations(
     return NodeFS.existsSync(databasePath) ? null : [];
   }
   try {
+    // Wait briefly when startup migrations or a WAL checkpoint hold a lock.
+    db.exec("PRAGMA busy_timeout = 5000;");
     const hasTable = db
       .prepare(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'",

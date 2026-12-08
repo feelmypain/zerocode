@@ -71,6 +71,8 @@ const descriptor = {
     repositoryIdentity: true,
     sideChats: true,
     freshContext: true,
+    threadHistoryClear: true,
+    projectMemory: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
   },
 };

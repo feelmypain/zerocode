@@ -246,33 +246,44 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
 });
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;
 
-// Migration 121 shipped alongside `thread.history.clear` and `projects.{get,set}Memory`
-// before servers advertised explicit capability flags for them.
+// Migration 121 and server v0.2.9 shipped `thread.history.clear` and `projects.{get,set}Memory`
+// before servers advertised explicit capability flags for them in v0.2.10.
 const THREAD_HISTORY_CLEAR_AND_MEMORY_MIGRATION = 121;
+const THREAD_HISTORY_CLEAR_AND_MEMORY_VERSION = "0.2.9";
+
+type ThreadHistoryClearAndMemoryEnvironment = Pick<
+  ExecutionEnvironmentDescriptor,
+  "capabilities" | "databaseMigration"
+> & {
+  readonly serverVersion?: ExecutionEnvironmentDescriptor["serverVersion"] | undefined;
+};
+
+function hasLegacyThreadHistoryClearAndMemorySupport(
+  environment: ThreadHistoryClearAndMemoryEnvironment,
+): boolean {
+  if (environment.databaseMigration !== undefined) {
+    return environment.databaseMigration >= THREAD_HISTORY_CLEAR_AND_MEMORY_MIGRATION;
+  }
+  return environment.serverVersion === THREAD_HISTORY_CLEAR_AND_MEMORY_VERSION;
+}
 
 export function serverSupportsThreadHistoryClear(
-  environment:
-    | Pick<ExecutionEnvironmentDescriptor, "capabilities" | "databaseMigration">
-    | null
-    | undefined,
+  environment: ThreadHistoryClearAndMemoryEnvironment | null | undefined,
 ): boolean {
   if (!environment) return false;
   return (
     environment.capabilities.threadHistoryClear === true ||
-    (environment.databaseMigration ?? 0) >= THREAD_HISTORY_CLEAR_AND_MEMORY_MIGRATION
+    hasLegacyThreadHistoryClearAndMemorySupport(environment)
   );
 }
 
 export function serverSupportsProjectMemory(
-  environment:
-    | Pick<ExecutionEnvironmentDescriptor, "capabilities" | "databaseMigration">
-    | null
-    | undefined,
+  environment: ThreadHistoryClearAndMemoryEnvironment | null | undefined,
 ): boolean {
   if (!environment) return false;
   return (
     environment.capabilities.projectMemory === true ||
-    (environment.databaseMigration ?? 0) >= THREAD_HISTORY_CLEAR_AND_MEMORY_MIGRATION
+    hasLegacyThreadHistoryClearAndMemorySupport(environment)
   );
 }
 
