@@ -131,56 +131,57 @@ function runShellEnvironment(input: {
   readonly failure?: PlatformError.PlatformError;
   readonly processSpawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
 }) {
-  const layerEnvironment = Layer.effect(
-    DesktopEnvironment.DesktopEnvironment,
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const stateDir = input.stateDir ?? (yield* fs.makeTempDirectoryScoped());
-      return DesktopEnvironment.DesktopEnvironment.of({
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    // Allocate the temp stateDir before replacing process.env (Windows os.tmpdir reads TEMP/TMP).
+    const stateDir = input.stateDir ?? (yield* fs.makeTempDirectoryScoped());
+    const layerEnvironment = Layer.succeed(
+      DesktopEnvironment.DesktopEnvironment,
+      DesktopEnvironment.DesktopEnvironment.of({
         platform: input.platform,
         stateDir,
         homeDirectory: "/test-home",
-      } as DesktopEnvironment.DesktopEnvironment["Service"]);
-    }),
-  ).pipe(Layer.provide(NodeServices.layer));
-  const layerSpawner = Layer.succeed(
-    ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make((command) => {
-      if (input.processSpawner) return input.processSpawner.spawn(command);
-      if (input.failure !== undefined) return Effect.fail(input.failure);
-      const result = input.handler(command);
-      return Effect.succeed(
-        typeof result === "string"
-          ? makeProcess(result)
-          : makeProcess(result.output, result.exitCode),
-      );
-    }),
-  );
-
-  const program = Effect.gen(function* () {
-    const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
-    if (input.use) return yield* input.use(shellEnvironment);
-    const prepared = yield* shellEnvironment.awaitDiscovery;
-    assert.equal(yield* shellEnvironment.awaitDiscovery, prepared);
-    return prepared;
-  }).pipe(
-    Effect.provide(
-      DesktopShellEnvironment.layer.pipe(
-        Layer.provide(Layer.mergeAll(layerEnvironment, NodeServices.layer, layerSpawner)),
-      ),
-    ),
-  );
-
-  return Effect.acquireUseRelease(
-    Effect.sync(() =>
-      vi.spyOn(NodeOS, "userInfo").mockReturnValue({
-        ...NodeOS.userInfo(),
-        shell: input.userShell ?? null,
+      } as DesktopEnvironment.DesktopEnvironment["Service"]),
+    );
+    const layerSpawner = Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make((command) => {
+        if (input.processSpawner) return input.processSpawner.spawn(command);
+        if (input.failure !== undefined) return Effect.fail(input.failure);
+        const result = input.handler(command);
+        return Effect.succeed(
+          typeof result === "string"
+            ? makeProcess(result)
+            : makeProcess(result.output, result.exitCode),
+        );
       }),
-    ),
-    () => withProcessEnv(input.env, program),
-    (spy) => Effect.sync(() => spy.mockRestore()),
-  );
+    );
+
+    const program = Effect.gen(function* () {
+      const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
+      if (input.use) return yield* input.use(shellEnvironment);
+      const prepared = yield* shellEnvironment.awaitDiscovery;
+      assert.equal(yield* shellEnvironment.awaitDiscovery, prepared);
+      return prepared;
+    }).pipe(
+      Effect.provide(
+        DesktopShellEnvironment.layer.pipe(
+          Layer.provide(Layer.mergeAll(layerEnvironment, NodeServices.layer, layerSpawner)),
+        ),
+      ),
+    );
+
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() =>
+        vi.spyOn(NodeOS, "userInfo").mockReturnValue({
+          ...NodeOS.userInfo(),
+          shell: input.userShell ?? null,
+        }),
+      ),
+      () => withProcessEnv(input.env, program),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    );
+  }).pipe(Effect.provide(NodeServices.layer));
 }
 
 describe("DesktopShellEnvironment", () => {
@@ -1059,8 +1060,9 @@ describe("DesktopShellEnvironment", () => {
   it.effect("gives up on a Windows shell that survives the kill", () =>
     Effect.gen(function* () {
       const commands: Array<string> = [];
-      // Both PowerShell probes spawn pwsh, time out, then spawn powershell. Each probe's timeout
-      // is armed before its spawn runs, so waiting for the spawns keeps the clock in step.
+      // Both PowerShell probes spawn pwsh with the slow startup timeout, then spawn powershell.
+      // Each probe's timeout is armed before its spawn runs, so waiting for the spawns keeps the
+      // clock in step.
       const spawned = yield* Effect.forEach([0, 1, 2, 3], () => Deferred.make<void>());
       const fiber = yield* runShellEnvironment({
         env: { PATH: "C:\\Windows", APPDATA: "C:\\Roaming" },
@@ -1078,7 +1080,7 @@ describe("DesktopShellEnvironment", () => {
       }).pipe(Effect.forkChild({ startImmediately: true }));
 
       yield* Effect.forEach(spawned.slice(0, 2), Deferred.await);
-      yield* TestClock.adjust("5 seconds");
+      yield* TestClock.adjust("20 seconds");
       yield* Effect.forEach(spawned.slice(2), Deferred.await);
       yield* TestClock.adjust("5 seconds");
       yield* Fiber.join(fiber);

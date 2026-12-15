@@ -95,6 +95,19 @@ const trackFrameSession = (
   }
 };
 
+/**
+ * A worker has no frame to wait on, and target bookkeeping never waits on one. Playwright sets up
+ * every worker a page starts, and once a screenshot has taken Chromium's capture wake lock, each
+ * focus hold takes it again, so holding focus for these kept the display awake beside idle pages.
+ */
+const mayWaitOnFrame = (
+  frameSessions: ReadonlyMap<string, string>,
+  method: string,
+  sessionId: string | undefined,
+) =>
+  !method.startsWith("Target.") &&
+  (sessionId === undefined || [...frameSessions.values()].includes(sessionId));
+
 const watchFrameDetach =
   (tab: {
     readonly frameSessions: Map<string, string>;
@@ -177,6 +190,7 @@ export class DesktopBrowserHost extends Context.Service<
     readonly attach: (key: DesktopBrowserTabKey, debuggee: DesktopBrowserTabDebugger) => void;
     readonly detach: (key: DesktopBrowserTabKey) => void;
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
+    readonly isShown: (key: DesktopBrowserTabKey) => boolean;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
@@ -218,6 +232,7 @@ export const make = Effect.gen(function* () {
   // Kept apart from attachment: the renderer can show a webview before its debugger attaches,
   // and the server forgets `shown` on detach, for example while DevTools holds the debugger.
   const shownTabs = new Map<string, boolean>();
+  const isShown = (key: DesktopBrowserTabKey) => shownTabs.get(keyOf(key)) === true;
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
@@ -622,7 +637,9 @@ export const make = Effect.gen(function* () {
                     throw cause;
                   },
                 )
-              : holdFocus(tab, owner, forward);
+              : mayWaitOnFrame(tab.frameSessions, method, sessionId)
+                ? holdFocus(tab, owner, forward)
+                : forward();
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
@@ -893,6 +910,7 @@ export const make = Effect.gen(function* () {
     attach,
     detach,
     loadFailed,
+    isShown,
     setShown,
     setCaptureDrawn,
     placeDownload,

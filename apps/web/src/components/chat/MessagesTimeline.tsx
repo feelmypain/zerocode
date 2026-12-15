@@ -799,6 +799,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
+  // A shrinking bottom inset is a layout settle: it can reveal an earlier row whose measured
+  // height the animated follow only chases, so the end follows instantly until new rows land.
+  const [insetShrink, setInsetShrink] = useState({
+    inset: contentInsetEndAdjustment,
+    rows: null as ReadonlyArray<MessagesTimelineRow> | null,
+  });
+  if (insetShrink.inset !== contentInsetEndAdjustment) {
+    setInsetShrink({
+      inset: contentInsetEndAdjustment,
+      rows: contentInsetEndAdjustment < insetShrink.inset ? rows : insetShrink.rows,
+    });
+  }
+  const insetSettling = insetShrink.rows === rows;
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
@@ -1591,7 +1604,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
                     : isWorking &&
                         !syncing &&
                         !prefersReducedMotion &&
-                        settlingListIdentity === null
+                        settlingListIdentity === null &&
+                        !insetSettling
                       ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
                       : TIMELINE_MAINTAIN_SCROLL_AT_END
                 }

@@ -893,7 +893,9 @@ export const makeThreadWindowReadStore = Effect.fn("ProjectionStore.makeThreadWi
             SELECT payload_json
             FROM orchestration_v2_projection_runs
             WHERE ${threadColumn(
-              filter?.latestRunLimit === undefined && filter?.includeLatestExecutedRun !== true
+              filter?.latestRunLimit === undefined &&
+                filter?.includeLatestExecutedRun !== true &&
+                !(filter?.runStatuses !== undefined && filter.includeLatestRun === true)
                 ? filter?.runIds
                 : [],
             )} = ${threadId}
@@ -945,14 +947,19 @@ export const makeThreadWindowReadStore = Effect.fn("ProjectionStore.makeThreadWi
                       )
                     )
                     ORDER BY ordinal ASC`
-                        : sql`AND (status IN (SELECT value FROM json_each(${encodeIdList(filter.runStatuses)}))
-                    OR run_id = (
+                        : sql`AND run_id IN (
                       SELECT run_id FROM orchestration_v2_projection_runs
                       WHERE thread_id = ${threadId}
-                        AND (status <> 'cancelled' OR json_extract(payload_json, '$.startedAt') IS NOT NULL)
-                      ORDER BY ordinal DESC
-                      LIMIT 1
-                    ))
+                        AND status IN (SELECT value FROM json_each(${encodeIdList(filter.runStatuses)}))
+                      UNION
+                      SELECT run_id FROM (
+                        SELECT run_id FROM orchestration_v2_projection_runs
+                        WHERE thread_id = ${threadId}
+                          AND (status <> 'cancelled' OR json_extract(payload_json, '$.startedAt') IS NOT NULL)
+                        ORDER BY ordinal DESC
+                        LIMIT 1
+                      )
+                    )
                     ORDER BY ordinal ASC`
               }
           `

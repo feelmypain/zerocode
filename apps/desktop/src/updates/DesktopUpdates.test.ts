@@ -803,7 +803,7 @@ describe("DesktopUpdates", () => {
         assert.isTrue((yield* updates.install).accepted);
         assert.deepEqual(
           recordsAtStop.map((record) => JSON.parse(record)),
-          [{ fromVersion: "1.2.3", targetVersion: "1.2.4" }],
+          [{ fromVersion: "1.2.3", targetVersion: "1.2.4", startedAt: 0 }],
         );
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));

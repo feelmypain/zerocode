@@ -398,7 +398,7 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       }),
   );
 
-  it.effect("reports a malformed fragmented final line before input stream termination", () =>
+  it.effect("reports a malformed fragmented final line once stray lines exceed the limit", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const termination = yield* Deferred.make<CodexError.CodexAppServerError>();
@@ -409,6 +409,10 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       const response = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
       yield* Queue.take(output);
 
+      yield* Queue.offer(
+        input,
+        encoder.encode("stray\n".repeat(CodexProtocol.MAX_CONSECUTIVE_STRAY_LINES)),
+      );
       yield* Queue.offer(input, encoder.encode('{"id":1,'));
       yield* Queue.offer(input, encoder.encode('"result":'));
       yield* Queue.end(input);
@@ -812,6 +816,7 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       });
 
       yield* Queue.offer(input, encoder.encode(`{"secret":"${secret}"\n`));
+      yield* Queue.end(input);
       yield* Deferred.await(termination);
 
       const event = events.find(({ stage }) => stage === "decode_failed");
@@ -838,10 +843,14 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         onTermination: (error) => Deferred.succeed(termination, error).pipe(Effect.asVoid),
       });
 
-      yield* Queue.offer(
-        input,
-        encodeJsonl({ id: true, method: "thread/start", params: { token: secret } }),
-      );
+      const unroutable = encodeJsonl({
+        id: true,
+        method: "thread/start",
+        params: { token: secret },
+      });
+      for (let count = 0; count <= CodexProtocol.MAX_CONSECUTIVE_STRAY_LINES; count += 1) {
+        yield* Queue.offer(input, unroutable);
+      }
 
       const error = yield* Deferred.await(termination);
       assert.instanceOf(error, CodexError.CodexAppServerProtocolParseError);
@@ -855,6 +864,45 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       assert.notProperty(error, "detail");
       assert.notProperty(error, "cause");
       assert.notInclude(error.message, secret);
+    }),
+  );
+
+  it.effect.each([
+    "warning: codex shim update available",
+    encodeUnknownJsonString({ unexpected: true }),
+  ])("keeps a pending request alive after a stray stdout line: %s", (strayLine) =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({ stdio });
+
+      const response = yield* transport.request("thread/start", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+      yield* Queue.offer(input, encoder.encode(`${strayLine}\n`));
+      yield* Queue.offer(input, encodeJsonl({ id: 1, result: { ok: true } }));
+
+      assert.deepEqual(yield* Fiber.join(response), { ok: true });
+    }),
+  );
+
+  it.effect("fails pending requests when stdout is only stray lines", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({ stdio });
+
+      const response = yield* transport.request("thread/start", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+      yield* Queue.offer(
+        input,
+        encoder.encode("not json\n".repeat(CodexProtocol.MAX_CONSECUTIVE_STRAY_LINES + 1)),
+      );
+
+      const error = yield* Fiber.join(response).pipe(
+        Effect.match({
+          onFailure: (error) => error,
+          onSuccess: () => assert.fail("Expected Codex App Server request to fail"),
+        }),
+      );
+      assert.instanceOf(error, CodexError.CodexAppServerProtocolParseError);
     }),
   );
 

@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -315,6 +316,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       ),
     );
   };
+  const lookupScope = yield* Effect.scope;
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
   const forgeOfThread = yield* Cache.make({
     capacity: 1_000,
@@ -364,10 +366,17 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const { linkedEnvironments, workflows } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
+    // A hung forge CLI must not hold the request past the client's connect timeout, and an
+    // abandoned wait must not interrupt the lookup, or every retry starts it over.
     const forge =
       limited.thread === undefined
         ? undefined
-        : yield* Cache.get(forgeOfThread, limited.thread.threadId);
+        : yield* Cache.get(forgeOfThread, limited.thread.threadId).pipe(
+            Effect.forkIn(lookupScope),
+            Effect.flatMap(Fiber.join),
+            Effect.timeoutOption(Duration.seconds(1)),
+            Effect.map(Option.getOrUndefined),
+          );
     return {
       ...limited,
       linkedEnvironments,

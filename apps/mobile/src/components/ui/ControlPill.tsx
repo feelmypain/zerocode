@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode, useRef } from "react";
+import { type ComponentProps, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useOptionalUiStyleTokens } from "./uiStyleContext";
 import { cn } from "../../lib/cn";
@@ -14,7 +14,6 @@ export function ControlPill(props: {
   readonly label?: string;
   readonly accessibilityLabel?: string;
   readonly onPress?: () => void;
-  readonly activateOnPressIn?: boolean;
   readonly variant?: "circle" | "pill" | "primary" | "danger";
   readonly disabled?: boolean;
   readonly className?: string;
@@ -23,24 +22,6 @@ export function ControlPill(props: {
   const flatSurface = uiStyleTokens?.flatSurface ?? false;
   const variant = props.variant ?? "circle";
   const { smallIconSize } = useAndroidControlSizing();
-  const activatedOnPressInRef = useRef(false);
-
-  const handlePressIn = () => {
-    activatedOnPressInRef.current = true;
-    props.onPress?.();
-  };
-  const handlePressOut = () => {
-    // Defer reset: Pressability calls onPressOut before onPress for the same gesture.
-    setTimeout(() => {
-      activatedOnPressInRef.current = false;
-    }, 0);
-  };
-  const handlePress = () => {
-    if (activatedOnPressInRef.current) {
-      return;
-    }
-    props.onPress?.();
-  };
 
   const iconTintClassName =
     variant === "primary"
@@ -88,7 +69,6 @@ export function ControlPill(props: {
     !props.icon &&
     !props.iconNode &&
     !props.className &&
-    !props.activateOnPressIn &&
     (!props.accessibilityLabel || props.accessibilityLabel === props.label)
   ) {
     return (
@@ -107,8 +87,7 @@ export function ControlPill(props: {
     props.icon &&
     !props.iconNode &&
     !props.label &&
-    !props.className &&
-    !props.activateOnPressIn
+    !props.className
   ) {
     return (
       <IconButton
@@ -125,9 +104,7 @@ export function ControlPill(props: {
     <Pressable
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityRole="button"
-      onPress={props.activateOnPressIn ? handlePress : props.onPress}
-      onPressIn={props.activateOnPressIn ? handlePressIn : undefined}
-      onPressOut={props.activateOnPressIn ? handlePressOut : undefined}
+      onPress={props.onPress}
       disabled={props.disabled}
       className={containerClassName}
       style={uiStyleTokens?.flatSurface ? { borderRadius: uiStyleTokens.controlRadius } : undefined}

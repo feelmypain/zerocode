@@ -121,6 +121,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       prefix = new Uint8Array(await new Blob(parts).arrayBuffer());
       delimiter = csvPreviewDelimiter(new TextDecoder().decode(prefix));
     }
+    const separator = delimiter?.charCodeAt(0);
     while (true) {
       const { value, done } = prefix ? { value: prefix, done: false } : await reader.read();
       prefix = undefined;
@@ -164,7 +165,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
             fieldStart = false;
             continue;
           }
-          if (byte === delimiter.charCodeAt(0)) {
+          if (byte === separator) {
             rowColumns++;
             fieldStart = true;
             continue;

@@ -209,6 +209,8 @@ function ThreadListV2Duration(props: {
   );
 }
 
+const FADED_CARD_STYLE = { opacity: 0.55 } as const;
+
 const CARD_MENU_ACTIONS: MenuAction[] = [
   { id: "settle", title: msg("Settle", { $context: "verb, thread action" }), image: "checkmark" },
   {
@@ -2153,11 +2155,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     </>
   );
 
-  const fadedCardContent = recede ? (
-    <View style={{ opacity: 0.55 }}>{cardContent}</View>
-  ) : (
-    cardContent
-  );
+  // Keep one View around cardContent so opacity changes do not remount its subtree mid-tap.
+  const fadedCardContent = <View style={recede ? FADED_CARD_STYLE : undefined}>{cardContent}</View>;
 
   const rowContent = (close: () => void) =>
     variant === "card" ? (

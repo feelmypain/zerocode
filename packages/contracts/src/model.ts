@@ -129,11 +129,12 @@ const PI_DRIVER_KIND = ProviderDriverKind.make("pi");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const OPENCODE_DRIVER_KIND = ProviderDriverKind.make("opencode");
 
-export const DEFAULT_MODEL = "gpt-6-astra";
+export const DEFAULT_MODEL = "gpt-6.3-astra";
 
 /** First model present in model/list wins; otherwise use Codex's isDefault. */
 export const PREFERRED_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = [
   DEFAULT_MODEL,
+  "gpt-6-astra",
   "gpt-5.6-sol",
   "gpt-5.6-terra",
 ];
@@ -168,7 +169,7 @@ export const DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER: Partial<
   [CODEX_DRIVER_KIND]: DEFAULT_TEXT_GENERATION_MODEL,
   [ProviderDriverKind.make("antigravity")]: ANTIGRAVITY_DEFAULT_MODEL,
   [CLAUDE_DRIVER_KIND]: "claude-haiku-5-5",
-  [CURSOR_DRIVER_KIND]: "composer-2",
+  [CURSOR_DRIVER_KIND]: "composer-2.5",
   [OPENCODE_DRIVER_KIND]: "opencode/big-pickle",
 };
 
@@ -185,7 +186,7 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<
   },
   [CLAUDE_DRIVER_KIND]: {},
   [CURSOR_DRIVER_KIND]: {
-    composer: "composer-2",
+    composer: "composer-2.5",
     "composer-1.5": "composer-1.5",
     "composer-1": "composer-1.5",
     "opus-4.6-thinking": "claude-opus-4-6",

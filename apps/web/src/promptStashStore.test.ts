@@ -150,6 +150,7 @@ describe("promptStashStore", () => {
     ).toBe(1);
 
     store.finalizeEntryImages("pending-restore", {
+      sourceImageIds: ["img-finalized"],
       attachments: [
         {
           id: "img-finalized",
@@ -196,6 +197,7 @@ describe("promptStashStore", () => {
       }),
     );
     store.finalizeEntryImages("with-file", {
+      sourceImageIds: [],
       attachments: [],
       droppedImageNames: [],
       unreadableImageNames: [],
@@ -210,6 +212,7 @@ describe("promptStashStore", () => {
     store.takeEntry("racing");
 
     const { attached } = store.finalizeEntryImages("racing", {
+      sourceImageIds: [],
       attachments: [],
       droppedImageNames: [],
       unreadableImageNames: [],
@@ -273,6 +276,7 @@ describe("promptStashStore", () => {
       const secondTab = await import("./promptStashStore");
       const finalized = makeEntry({ id: "encoding-image", attachmentChars: 12 }).attachments;
       thisTab.usePromptStashStore.getState().finalizeEntryImages("encoding-image", {
+        sourceImageIds: finalized.map((attachment) => attachment.id),
         attachments: finalized,
         droppedImageNames: [],
         unreadableImageNames: [],
@@ -310,7 +314,12 @@ describe("promptStashStore", () => {
         vi.resetModules();
         const { usePromptStashStore: otherTab } = await import("./promptStashStore");
         const { attachments } = makeEntry({ id: "rejected-image", attachmentChars: 4 });
-        const images = { attachments, droppedImageNames: [], unreadableImageNames: [] };
+        const images = {
+          sourceImageIds: attachments.map((attachment) => attachment.id),
+          attachments,
+          droppedImageNames: [],
+          unreadableImageNames: [],
+        };
         expect(store.getState().finalizeEntryImages("too-big", images)).toEqual({
           attached: true,
           durable: false,

@@ -21,11 +21,12 @@ const STRING_TERMINATOR = "\u001b\\";
 // Bound the unfinished sequence in snapshots so it cannot push history out of the client's budget.
 const MAX_SNAPSHOT_SEQUENCE_LENGTH = 4_096;
 
-export function shouldOffloadVtSanitization(
-  _pendingControlSequence: string,
-  data: string,
-): boolean {
-  return data.length >= VT_SANITIZER_OFFLOAD_THRESHOLD && data.indexOf("\u001b") !== -1;
+export function shouldOffloadVtSanitization(pendingControlSequence: string, data: string): boolean {
+  return (
+    data.length >= VT_SANITIZER_OFFLOAD_THRESHOLD &&
+    (pendingControlSequence.length > 0 ||
+      /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))/.test(data))
+  );
 }
 
 // Self-contained factory so inline execution and the eval worker share one implementation.
@@ -41,6 +42,9 @@ function createVtChunkSanitizer(
     /^\d+;rgb:(?![\da-f]{4}\/[\da-f]{4}\/[\da-f]{4}$)[\da-f]{1,4}\/[\da-f]{1,4}\/[\da-f]{1,4}$/i;
   const oscEndPattern = /[\x07\x18\x1a\x1b]/g;
   const nonOscStringEndPattern = /[\x18\x1a\x1b\u0080-\uffff]/g;
+  // Most output only colours text: a chunk whose every sequence is a whole CSI that history keeps
+  // passes through as it came.
+  const unkeptSequenceStart = /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))/;
 
   const isCsiFinalByte = (codePoint: number): boolean => codePoint >= 0x40 && codePoint <= 0x7e;
   const isControlSequenceCancel = (codePoint: number): boolean =>
@@ -192,7 +196,7 @@ function createVtChunkSanitizer(
 
   return (pendingControlSequence: string, data: string): SanitizedTerminalChunk => {
     // libghostty prints UTF-8 C1 code points (U+0080-U+009F) as text, so only ESC starts a sequence.
-    if (pendingControlSequence.length === 0 && data.indexOf("\u001b") === -1) {
+    if (pendingControlSequence.length === 0 && !unkeptSequenceStart.test(data)) {
       return { visibleText: data, pendingControlSequence: "" };
     }
 

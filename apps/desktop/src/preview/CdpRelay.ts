@@ -105,6 +105,8 @@ export function createCdpRelayConnection(
   let downloadEventsEnabled = false;
   /** Relay-created page sessions share one real debugger; child frame sessions retain their own ids. */
   const sessions = new Map<string, "browser" | "page">([[PAGE_SESSION_ID, "page"]]);
+  // Chromium sends a binding's calls only to the session that added it; the shared debugger sends them to all.
+  const bindingsBySession = new Map<string, Set<string>>();
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
   const unackedFrames = new Map<string, number>();
   const skippedFrames = new Map<string, Record<string, unknown>>();
@@ -186,6 +188,7 @@ export function createCdpRelayConnection(
         const sessionId = command.params?.["sessionId"];
         if (typeof sessionId === "string" && sessionId !== PAGE_SESSION_ID) {
           sessions.delete(sessionId);
+          bindingsBySession.delete(sessionId);
           unackedFrames.delete(sessionId);
           skippedFrames.delete(sessionId);
           releaseHeldFramesWithoutHolders();
@@ -215,6 +218,16 @@ export function createCdpRelayConnection(
     const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
     const owner =
       child === undefined && command.sessionId !== PAGE_SESSION_ID ? command.sessionId : undefined;
+    const binding = command.params?.["name"];
+    if (child === undefined && typeof binding === "string") {
+      const sessionId = command.sessionId!;
+      if (command.method === "Runtime.addBinding") {
+        const names = bindingsBySession.get(sessionId) ?? new Set();
+        bindingsBySession.set(sessionId, names.add(binding));
+      } else if (command.method === "Runtime.removeBinding") {
+        bindingsBySession.get(sessionId)?.delete(binding);
+      }
+    }
     // Child frames/workers pause on auto-attach until resumed; only the main page can skip this command.
     if (command.method === "Runtime.runIfWaitingForDebugger" && child === undefined) {
       return Promise.resolve({});
@@ -323,8 +336,15 @@ export function createCdpRelayConnection(
         else target.ackScreencastFrame(frameId);
         return;
       }
-      for (const [id, kind] of sessions)
-        if (kind === "page") send({ method, params, sessionId: id });
+      const binding =
+        method === "Runtime.bindingCalled"
+          ? ((params as { name?: string } | null)?.name ?? "")
+          : undefined;
+      for (const [id, kind] of sessions) {
+        if (kind !== "page") continue;
+        if (binding !== undefined && !bindingsBySession.get(id)?.has(binding)) continue;
+        send({ method, params, sessionId: id });
+      }
     },
   };
 }

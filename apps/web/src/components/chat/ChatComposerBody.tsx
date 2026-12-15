@@ -66,6 +66,7 @@ interface ChatComposerBodyProps {
   readonly restoreStashEntryStable: ComponentProps<typeof ComposerStashMenu>["onRestore"];
   readonly deleteStashEntryStable: ComponentProps<typeof ComposerStashMenu>["onDelete"];
   readonly composerTrigger: ComposerTrigger | null;
+  readonly slashCommandAtPromptStart: boolean;
   readonly composerMenuControllerRef: RefObject<ComposerCommandMenuControllerHandle | null>;
   readonly resolvedTheme: "light" | "dark";
   readonly pullRequestProjectId: ProjectId | null;
@@ -170,6 +171,7 @@ export function ChatComposerBody(props: ChatComposerBodyProps) {
     restoreStashEntryStable,
     deleteStashEntryStable,
     composerTrigger,
+    slashCommandAtPromptStart,
     composerMenuControllerRef,
     resolvedTheme,
     pullRequestProjectId,
@@ -284,6 +286,7 @@ export function ChatComposerBody(props: ChatComposerBodyProps) {
             key={composerSessionKey}
             controllerRef={composerMenuControllerRef}
             composerTrigger={composerTrigger}
+            slashCommandAtPromptStart={slashCommandAtPromptStart}
             suggestionListId={composerSuggestionListId}
             anchor={composerMenuAnchor}
             resolvedTheme={resolvedTheme}

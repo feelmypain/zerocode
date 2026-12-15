@@ -32,6 +32,7 @@ export interface ComposerCommandMenuControllerHandle {
 interface ComposerCommandMenuControllerProps {
   readonly controllerRef: RefObject<ComposerCommandMenuControllerHandle | null>;
   readonly composerTrigger: ComposerTrigger;
+  readonly slashCommandAtPromptStart: boolean;
   readonly suggestionListId: string;
   readonly anchor: HTMLDivElement | null;
   readonly resolvedTheme: "light" | "dark";
@@ -70,6 +71,7 @@ interface ComposerCommandMenuControllerProps {
 export function ComposerCommandMenuController({
   controllerRef,
   composerTrigger,
+  slashCommandAtPromptStart,
   suggestionListId,
   anchor,
   resolvedTheme,
@@ -107,6 +109,7 @@ export function ComposerCommandMenuController({
     emptyState: menuEmptyState,
   } = useComposerMenuItems({
     composerTrigger,
+    slashCommandAtPromptStart,
     environmentId,
     linkedEnvironments,
     gitCwd,

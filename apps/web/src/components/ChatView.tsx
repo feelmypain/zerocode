@@ -497,6 +497,7 @@ export default function ChatView(props: ChatViewProps) {
     pendingServerThreadEnvMode: workspace.pendingServerThreadEnvMode,
     gitStatusQuery: workspace.gitStatusQuery,
     isWorking: timeline.isWorking,
+    isEditingQueuedRun: route.queuedRunEdit.isEditing,
     isPreparingWorktree: timeline.isPreparingWorktree,
     isRevertingCheckpoint: route.isRevertingCheckpoint,
     threadDetailLoading: route.threadDetailLoading,

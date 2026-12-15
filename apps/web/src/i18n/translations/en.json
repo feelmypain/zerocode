@@ -5051,6 +5051,7 @@
   "2f011c299e8b8542": "Restore this prompt after the agent's question is answered.",
   "93e1adec217df51c": "Stashed files belong to another environment",
   "76397941c373a853": "Restore this prompt in the environment that received its files.",
+  "6c87804065564ac9": "Restore this prompt once its images are saved.",
   "8c8ed1f4569eb83a": "Restored prompt may reappear in the stash",
   "c809a3c353e67a28": "Browser storage rejected the update, so this entry could still be there after a reload.",
   "1a4bc01f0ca772c2": "{names} exceeded the stash size limit when this prompt was saved.",

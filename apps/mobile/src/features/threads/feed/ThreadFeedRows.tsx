@@ -1095,7 +1095,6 @@ export function renderFeedEntry(
     const presentation = resolveUserMessagePresentation(message);
     const renderedText = presentation.text;
     const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
-    const timestampLabel = props.formatMessageTime(isUser ? message.createdAt : message.updatedAt);
     const attachments = message.attachments ?? [];
     const hasReviewCommentContext = presentation.text.includes("<review_comment");
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
@@ -1146,7 +1145,7 @@ export function renderFeedEntry(
           text={presentation.text}
           context={message.context}
           scheduledTaskId={presentation.scheduledTaskId}
-          timestampLabel={timestampLabel}
+          timestampLabel={props.formatMessageTime(message.createdAt)}
           interactionStore={props.interactionStore}
           rowId={rowId}
           onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
@@ -1447,7 +1446,7 @@ export function renderFeedEntry(
                   !entry.acknowledged &&
                   entry.id !== props.pendingFoldMessageId
                     ? m(msg("Pending", { $context: "message not yet sent" }))
-                    : timestampLabel}
+                    : props.formatMessageTime(message.createdAt)}
                 </Text>
                 {props.onEditPendingMessage !== null &&
                 entry.pendingMessage &&
@@ -1621,7 +1620,7 @@ export function renderFeedEntry(
               />
             ) : null}
             <Text className="font-zerocode-medium text-xs tabular-nums text-foreground-secondary">
-              {timestampLabel}
+              {props.formatMessageTime(message.updatedAt)}
             </Text>
           </View>
         ) : null}

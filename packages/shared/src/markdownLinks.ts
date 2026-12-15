@@ -528,6 +528,7 @@ function markdownLinkDestinationScanner(markdown: string) {
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 export function extractMarkdownLinkHrefs(markdown: string): string[] {
+  if (!markdown.includes("](")) return [];
   const hrefs: string[] = [];
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const bracket = /[[\]\\]|\n[ \t\r]*\n/g;

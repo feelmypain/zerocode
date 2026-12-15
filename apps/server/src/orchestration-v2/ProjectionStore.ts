@@ -25,12 +25,12 @@ import type {
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
-  ThreadId,
   TurnItemId,
 } from "@zerocode/contracts";
 import {
   applyOrchestrationV2ThreadVisit,
   isQueuedProviderThreadPlaceholder,
+  ThreadId,
 } from "@zerocode/contracts";
 import * as NodeSqliteClient from "@zerocode/shared/nodeSqliteClient";
 import {
@@ -421,6 +421,11 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     targetInstanceId?: ProviderInstanceId,
   ) => Effect.Effect<ProjectionThreadProviderContext, ProjectionStoreV2Error>;
+  /** Folders of each thread's unstopped sessions that serve one provider thread. */
+  readonly getLiveSessionCwds: () => Effect.Effect<
+    ReadonlyMap<ThreadId, ReadonlyArray<{ readonly cwd: string }>>,
+    ProjectionStoreV2Error
+  >;
   readonly getRuntimeResponseContext: (
     threadId: ThreadId,
     requestId: RuntimeRequestId,
@@ -428,6 +433,11 @@ export interface ProjectionStoreV2Shape {
   readonly getCheckpointContext: (
     threadId: ThreadId,
   ) => Effect.Effect<ProjectionCheckpointContext, ProjectionStoreV2Error>;
+  /** Every thread's checkpoint scope folders in scope order, read at once for restore checks. */
+  readonly getCheckpointScopeCwds: () => Effect.Effect<
+    ReadonlyMap<ThreadId, ReadonlyArray<{ readonly cwd: string }>>,
+    ProjectionStoreV2Error
+  >;
   readonly getCheckpointCaptureContext: (
     threadId: ThreadId,
     target: { readonly runId: RunId; readonly scopeId: CheckpointScopeId },
@@ -1582,6 +1592,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       (effect, node) => effect.pipe(Effect.mapError(controlReadError(node.threadId))),
     );
 
+    const shellSnapshotReadError = (cause: unknown) =>
+      new ProjectionStoreReadError({ threadId: ThreadId.make("thread:shell"), cause });
+
+    const getLiveSessionCwds: ProjectionStoreV2Shape["getLiveSessionCwds"] = () =>
+      sql<{ readonly thread_id: ThreadId; readonly cwd: string }>`
+        SELECT binding.thread_id, json_extract(session.payload_json, '$.cwd') AS cwd
+        FROM orchestration_v2_projection_provider_sessions AS session
+        JOIN orchestration_v2_projection_provider_session_bindings AS binding
+          ON binding.provider_session_id = session.provider_session_id
+        WHERE session.status <> 'stopped' AND json_extract(session.payload_json,
+          '$.capabilities.sessions.supportsMultipleProviderThreadsPerSession') = 0
+      `.pipe(
+        Effect.map((rows) => Map.groupBy(rows, (row) => row.thread_id)),
+        Effect.mapError(shellSnapshotReadError),
+      );
+
+    const getCheckpointScopeCwds: ProjectionStoreV2Shape["getCheckpointScopeCwds"] = () =>
+      sql<{ readonly thread_id: ThreadId; readonly cwd: string }>`
+        SELECT thread_id, json_extract(payload_json, '$.cwd') AS cwd
+        FROM orchestration_v2_projection_checkpoint_scopes
+        ORDER BY thread_id, ordinal_within_parent ASC, scope_id ASC
+      `.pipe(
+        Effect.map((rows) => Map.groupBy(rows, (row) => row.thread_id)),
+        Effect.mapError(shellSnapshotReadError),
+      );
+
     const shellReads = makeShellProjectionReadStore(sql, helpers);
     const windowReads = yield* makeThreadWindowReadStore(sql, helpers, timelineIndexes);
     const recoveryReads = makeRecoveryReadStore(sql, helpers, windowReads.getThreadRecords);
@@ -1597,6 +1633,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       apply,
       getAgentAwarenessSnapshot: readOnReader(shellReads.getAgentAwarenessSnapshot),
       getShellSnapshot: readOnReader(shellReads.getShellSnapshot),
+      getLiveSessionCwds: readOnReader(getLiveSessionCwds),
       getPullRequestSnapshot: readOnReader(shellReads.getPullRequestSnapshot),
       listActiveSubagentThreadIds: readOnReader(shellReads.listActiveSubagentThreadIds),
       listEphemeralThreadIds: readOnReader(shellReads.listEphemeralThreadIds),
@@ -1625,6 +1662,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThreadProviderContext: readOnReader(recoveryReads.getThreadProviderContext),
       getRuntimeResponseContext: readOnReader(recoveryReads.getRuntimeResponseContext),
       getCheckpointContext: readOnReader(recoveryReads.getCheckpointContext),
+      getCheckpointScopeCwds: readOnReader(getCheckpointScopeCwds),
       getCheckpointCaptureContext: readOnReader(recoveryReads.getCheckpointCaptureContext),
       getCheckpointRollbackContext: readOnReader(recoveryReads.getCheckpointRollbackContext),
       getRunMessage: readOnReader(recoveryReads.getRunMessage),

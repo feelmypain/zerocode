@@ -1,7 +1,9 @@
 import { githubHeadingSlug } from "./markdownFragments";
 
-// Definitions, footnotes, raw HTML, container directives and display math can tie blocks together.
-const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:\[[^\]\n]+\]:|<[A-Za-z!?/]|:::|\$\$)|\[\^/m;
+// Definitions, footnotes, container directives and display math can tie blocks together.
+const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:\[[^\]\n]+\]:|:::|\$\$|\\\[)|\[\^/m;
+// So can a raw HTML block, which is only code when a fence holds it.
+const HTML_BLOCK_PATTERN = /^ {0,3}<[A-Za-z!?/]/m;
 // A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
 const FENCE_PATTERN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
 // After a blank line these still continue the previous block: a list item or indented content.
@@ -232,12 +234,26 @@ export function splitMarkdownBlocks(text: string, cacheKey?: string): string[] |
 
   for (const line of scanSource.split("\n")) {
     const opener = FENCE_PATTERN.exec(line)?.[1];
+    // An insight's fences are left to the renderer, which quotes them.
+    const isFencedCode = fence !== null && insightIndent === null;
     const mayUnderline = afterContentLine;
     afterContentLine = false;
     if (fence !== null) {
       // A line left of an indented fence may end the list item holding it, which isn't tracked.
       if (/\S/.test(line.slice(0, fenceIndent))) {
-        const rest = scanSource.slice(lineStart).split("\n");
+        const restSource = scanSource.slice(lineStart);
+        if (HTML_BLOCK_PATTERN.test(restSource)) {
+          saveStreamBlockCache(key, {
+            lastText: text,
+            lastResult: null,
+            finalizedBlocks: blocks.slice(0, finalizedBlockCount),
+            finalizedLength,
+            finalizedPrefix: finalizedLength > 0 ? text.slice(0, finalizedLength) : "",
+            finalizedHeadings,
+          });
+          return null;
+        }
+        const rest = restSource.split("\n");
         for (const restLine of rest) {
           if (recordHeadingNeedsWholeDocument(headings, restLine, true)) {
             saveStreamBlockCache(key, {
@@ -295,6 +311,17 @@ export function splitMarkdownBlocks(text: string, cacheKey?: string): string[] |
       if (insightIndent === null) insightIndent = INSIGHT_OPEN_PATTERN.exec(line)?.[1] ?? null;
       fence = opener ?? null;
       if (opener) fenceIndent = line.indexOf(opener);
+    }
+    if (!isFencedCode && line.includes("<") && HTML_BLOCK_PATTERN.test(line)) {
+      saveStreamBlockCache(key, {
+        lastText: text,
+        lastResult: null,
+        finalizedBlocks: blocks.slice(0, finalizedBlockCount),
+        finalizedLength,
+        finalizedPrefix: finalizedLength > 0 ? text.slice(0, finalizedLength) : "",
+        finalizedHeadings,
+      });
+      return null;
     }
     lineStart += line.length + 1;
   }

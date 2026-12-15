@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import { environmentEndpointUrl } from "./endpoint.ts";
 import {
   executeEnvironmentHttpRequest,
+  hedgeIdempotentRequest,
   makeEnvironmentBootstrapHttpApiGroupClient,
 } from "../rpc/bootstrapHttp.ts";
 
@@ -15,6 +16,6 @@ export const fetchRemoteEnvironmentDescriptor = Effect.fn(
   return yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/.well-known/zerocode/environment"),
     input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
-    client.descriptor(),
+    hedgeIdempotentRequest(client.descriptor()),
   );
 });

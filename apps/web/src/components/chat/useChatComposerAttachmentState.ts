@@ -283,21 +283,25 @@ export function useChatComposerAttachmentState(input: ChatComposerAttachmentStat
   const copyComposerSnapshotStable = useStableCallback(copyComposerSnapshot);
   const buildContextClipboardFragmentStable = useStableCallback(buildContextClipboardFragment);
 
+  const expandComposerImage = (imageId: string) => {
+    const preview =
+      buildExpandedImagePreview(composerImages, imageId, copyComposerSnapshotStable) ??
+      buildExpandedImagePreview(
+        (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
+          isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
+        ),
+        imageId,
+      );
+    if (preview) onExpandImage(preview);
+  };
+  // Stable callback keeps composerContextActions memoizable so typing does not re-render chips.
+  const expandImageStable = useStableCallback(expandComposerImage);
+
   const composerContextActions = {
     environmentId,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
-    expandImage: (imageId: string) => {
-      const preview =
-        buildExpandedImagePreview(composerImages, imageId, copyComposerSnapshotStable) ??
-        buildExpandedImagePreview(
-          (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
-            isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
-          ),
-          imageId,
-        );
-      if (preview) onExpandImage(preview);
-    },
+    expandImage: expandImageStable,
     openFile: (fileId: string) => {
       if (composerFiles.some((file) => file.id === fileId)) {
         setPreviewFileId(fileId);

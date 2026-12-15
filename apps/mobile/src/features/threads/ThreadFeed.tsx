@@ -23,6 +23,7 @@ import {
 } from "./worktree-setup-card";
 import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
+import { KeyboardController } from "react-native-keyboard-controller";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@zerocode/client-runtime/environment";
 import type { HandoffEndpoints } from "@zerocode/client-runtime/handoff";
@@ -999,11 +1000,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
+  // iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
+  // composer, so a drag toward older messages dismisses it explicitly.
+  const keyboardDismissDragOriginRef = useRef<number | null>(null);
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     reportHeaderMaterialVisibility(
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
     handleMetricsChange();
+    const dragOrigin = keyboardDismissDragOriginRef.current;
+    if (dragOrigin !== null && dragOrigin - event.nativeEvent.contentOffset.y > 16) {
+      keyboardDismissDragOriginRef.current = null;
+      void KeyboardController.dismiss();
+    }
   };
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
@@ -1571,7 +1580,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             drawDistance={500}
             {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
             keyboardShouldPersistTaps="always"
-            keyboardDismissMode="none"
+            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
             // Android scrolls a tapped selectable message into view when it takes focus, which reads
             // as a user scroll and drops end following before the keyboard closes.
             scrollsChildToFocus={false}
@@ -1593,6 +1602,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
+            onScrollBeginDrag={(event) => {
+              keyboardDismissDragOriginRef.current =
+                Platform.OS === "ios" && KeyboardController.isVisible()
+                  ? event.nativeEvent.contentOffset.y
+                  : null;
+            }}
+            onScrollEndDrag={() => {
+              keyboardDismissDragOriginRef.current = null;
+            }}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>

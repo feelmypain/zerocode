@@ -221,6 +221,17 @@ export function useComposerStash(input: {
     ) {
       return;
     }
+    // Taking the entry now would leave its images nowhere to land once they finish saving.
+    const savingImages = usePromptStashStore
+      .getState()
+      .entries.find((candidate) => candidate.id === menuEntry.id)?.pendingImageCount;
+    if (savingImages) {
+      toastManager.add({
+        type: "info",
+        title: m(msg("Restore this prompt once its images are saved.")),
+      });
+      return;
+    }
 
     const { entry, durable } = takeStashEntry(menuEntry.id);
     if (!entry) return;
@@ -713,6 +724,7 @@ export function useComposerStash(input: {
       const { kept, droppedNames } = partitionStashAttachments(candidateAttachments);
 
       const { attached, durable: imagesDurable } = finalizeStashEntryImages(entryId, {
+        sourceImageIds: images.map((image) => image.id),
         attachments: kept,
         droppedImageNames: [...oversizedImageNames, ...droppedNames],
         unreadableImageNames,

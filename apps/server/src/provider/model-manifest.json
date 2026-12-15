@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-01T14:00:00Z",
+  "updatedAt": "2026-12-14T15:00:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -133,6 +133,7 @@
   ],
   "currentModels": {
     "codex": [
+      "gpt-6.3-astra",
       "gpt-6-astra",
       "gpt-6.1-sol",
       "gpt-6-luna",
@@ -141,7 +142,9 @@
     ],
     "claudeAgent": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     "antigravity": [
+      "gemini-4-neon",
       "gemini-4-carbon",
+      "gemini-4-hydrogen",
       "gemini-4-argon",
       "gemini-3.8-flash",
       "gemini-3.8-flash-high",
@@ -151,8 +154,17 @@
   },
   "providers": {
     "codex": {
+      "defaults": {
+        "chat": "gpt-6.3-astra"
+      },
       "profiles": {},
       "models": [
+        {
+          "slug": "gpt-6.3-astra",
+          "name": "GPT-6.3 Astra",
+          "status": "current",
+          "adapter": { "codex": { "minVersion": "0.177.3" } }
+        },
         {
           "slug": "gpt-6.1-sol",
           "name": "GPT-6.1 Sol",
@@ -955,10 +967,20 @@
       "profiles": {},
       "models": [
         {
+          "slug": "gemini-4-neon",
+          "name": "Gemini 4 Neon",
+          "status": "current"
+        },
+        {
           "slug": "gemini-4-carbon",
           "name": "Gemini 4 Carbon",
           "status": "current",
           "releasedAt": "2026-11-10"
+        },
+        {
+          "slug": "gemini-4-hydrogen",
+          "name": "Gemini 4 Hydrogen",
+          "status": "current"
         },
         { "slug": "gemini-4-argon", "name": "Gemini 4 Argon", "status": "current" },
         { "slug": "gemini-3.8-flash", "name": "Gemini 3.8 Flash", "status": "current" },

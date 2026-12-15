@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@zerocode/contracts";
+import { isTriggerAtPromptStart } from "@zerocode/shared/composerTrigger";
 import { createModelSelection, normalizeModelSlug } from "@zerocode/shared/model";
 import { useGT, useMessages } from "gt-react";
 import { memo, use, useId, useLayoutEffect, useRef, useState } from "react";
@@ -531,9 +532,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerThreadContexts.length +
       composerEnvironmentContexts.length,
   });
+  const slashCommandAtPromptStart =
+    composerTrigger?.kind === "slash-command" && isTriggerAtPromptStart(prompt, composerTrigger);
   const compactSlashCommandAvailable =
-    composerTrigger?.kind === "slash-command" &&
-    prompt.slice(0, composerTrigger.rangeStart).trim() === "" &&
+    slashCommandAtPromptStart &&
     !compactThreadUnavailable &&
     prompt.slice(composerTrigger.rangeEnd).trim() === "" &&
     composerImages.length + composerFiles.length === 0 &&
@@ -1355,6 +1357,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               restoreStashEntryStable={restoreStashEntryStable}
               deleteStashEntryStable={deleteStashEntryStable}
               composerTrigger={composerTrigger}
+              slashCommandAtPromptStart={slashCommandAtPromptStart}
               composerMenuControllerRef={composerMenuControllerRef}
               resolvedTheme={resolvedTheme}
               pullRequestProjectId={pullRequestProjectId}

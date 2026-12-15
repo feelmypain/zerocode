@@ -60,6 +60,10 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
   const segments = workspaceRoot?.split(windows ? /[\\/]+/ : /\/+/);
   while (segments?.at(-1) === "") segments.pop();
   if (!patch || !segments?.some(Boolean)) return patch;
+  // A matching POSIX header must contain the last workspace segment, raw or Git-quoted.
+  const leaf = segments.at(-1)!;
+  if (!windows && !patch.includes(leaf) && !patch.includes(JSON.stringify(leaf).slice(1, -1)))
+    return patch;
   // Windows separates with / or \ (\\ in a quoted header); POSIX only with /, where a \ is part of
   // a name and a quoted header doubles it.
   const separator = windows ? String.raw`[\\/]+` : "/+";
@@ -81,11 +85,13 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
         inHeader = true;
         // Split the names as Pierre's parser does, so a name containing a space stays whole.
         const names =
-          /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)$/.exec(line);
-        return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}` : line;
+          /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)(\r?)$/.exec(
+            line,
+          );
+        return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}${names[3]}` : line;
       }
       if (line.startsWith("@@")) inHeader = false;
-      const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/.exec(line) : null;
+      const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/s.exec(line) : null;
       return name ? `${name[1]}${name[2]}${relative(name[3]!)}` : line;
     })
     .join("\n");

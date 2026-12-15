@@ -5050,6 +5050,7 @@
   "2f011c299e8b8542": "Restaurez ce prompt une fois la question de l’agent répondue.",
   "93e1adec217df51c": "Les fichiers mis de côté appartiennent à un autre environnement",
   "76397941c373a853": "Restaurez ce prompt dans l’environnement qui a reçu ses fichiers.",
+  "6c87804065564ac9": "Restaurez ce prompt une fois ses images enregistrées.",
   "8c8ed1f4569eb83a": "Le prompt restauré peut réapparaître dans la réserve",
   "c809a3c353e67a28": "Le stockage du navigateur a refusé la mise à jour ; cette entrée pourrait donc encore être là après un rechargement.",
   "1a4bc01f0ca772c2": "{names} dépassait la taille limite de la réserve lors de l’enregistrement de ce prompt.",

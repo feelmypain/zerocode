@@ -122,6 +122,11 @@ it.effect.each([
                 checkpoints: [],
                 checkpointScopes: [],
               }),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () =>
+              Effect.succeed(
+                owner === "provider" ? new Map([[otherThread.id, [{ cwd: nested }]]]) : new Map(),
+              ),
             getThreadProviderContext: () =>
               Effect.succeed({
                 thread: otherThread as never,
@@ -190,7 +195,9 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-v2-restore-removed-" });
+    const parent = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "zerocode-v2-restore-removed-",
+    });
     const worktreePath = path.join(parent, "worktree");
     const isolated = yield* isCheckpointRestoreIsolated(
       { id: ThreadId.make("restore-removed"), worktreePath },
@@ -201,6 +208,8 @@ it.effect("lets rollback recreate a worktree storage cleanup removed", () =>
         path,
         projections: {
           getShellSnapshot: () => Effect.succeed({ threads: [], archivedThreads: [] }),
+          getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+          getLiveSessionCwds: () => Effect.succeed(new Map()),
         } as never,
         projects: {} as never,
       },
@@ -248,6 +257,8 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
           projections: {
             getShellSnapshot: () => Effect.succeed({ threads: [other], archivedThreads: [] }),
             getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] }),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
           } as never,
           projects: {} as never,
@@ -300,6 +311,8 @@ it.effect.each([
                 turnItems: Array.from({ length: toolItems }, () => ({ type: "command_execution" })),
               }),
             getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] }),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
           } as never,
           projects: {} as never,
@@ -331,7 +344,9 @@ it.effect.each([
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const worktreePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-restore-child-" });
+    const worktreePath = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "zerocode-restore-child-",
+    });
     const parentId = ThreadId.make("restore-parent");
     const childId = ThreadId.make("restore-child");
     const ancestorId = ThreadId.make("restore-ancestor");
@@ -396,6 +411,8 @@ it.effect.each([
           checkpointScopes: [],
           runs: name === "held queue" ? [{ status: "queued" }] : [],
         }),
+      getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+      getLiveSessionCwds: () => Effect.succeed(new Map()),
       getThreadProviderContext: () => Effect.succeed({ providerSessions: [] }),
       getThreadRecords: (
         _threadId: unknown,

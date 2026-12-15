@@ -114,6 +114,7 @@ interface ChatViewLifecycleStateInput {
     readonly refresh: () => void;
   };
   readonly isWorking: boolean;
+  readonly isEditingQueuedRun: boolean;
   readonly isPreparingWorktree: boolean;
   readonly isRevertingCheckpoint: boolean;
   readonly threadDetailLoading: boolean;
@@ -205,6 +206,7 @@ export function useChatViewLifecycleState(input: ChatViewLifecycleStateInput) {
     pendingServerThreadEnvMode,
     gitStatusQuery,
     isWorking,
+    isEditingQueuedRun,
     isPreparingWorktree,
     isRevertingCheckpoint,
     threadDetailLoading,
@@ -317,6 +319,10 @@ export function useChatViewLifecycleState(input: ChatViewLifecycleStateInput) {
     hasMoreHistory: serverThreadHistoryHasMore,
     latestUserMessageAt: serverThreadLatestUserMessageAt,
   });
+  const freshSessionAvailable =
+    activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
+  const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
+  const freshSessionPending = freshSessionAvailable && freshSessionArmed;
   const pendingHandoffSelection =
     (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
     activeThread?.modelSelection;
@@ -330,6 +336,7 @@ export function useChatViewLifecycleState(input: ChatViewLifecycleStateInput) {
     serverProjection,
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     providerStatuses,
+    freshSessionPending,
   );
   const compactThreadUnavailable =
     !canOperateThread ||
@@ -347,10 +354,6 @@ export function useChatViewLifecycleState(input: ChatViewLifecycleStateInput) {
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0;
   const compactDisabled = compactThreadUnavailable;
-  const freshSessionAvailable =
-    activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
-  const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
-  const freshSessionPending = freshSessionAvailable && freshSessionArmed;
   // The context window is the current conversation's, so neither a handoff destination nor
   // the fresh session armed by /clear inherits it.
   const resumeCompactionTokens =
@@ -388,16 +391,20 @@ export function useChatViewLifecycleState(input: ChatViewLifecycleStateInput) {
       return next;
     });
   };
-  // While a question or approval owns the composer, its text answers that, not the agent.
+  // While a question, approval or queued edit owns the composer, its text belongs to that, not the next send.
   const freshSessionCommandAvailable =
-    freshSessionAvailable && activePendingApproval === null && pendingUserInputs.length === 0;
+    freshSessionAvailable &&
+    activePendingApproval === null &&
+    pendingUserInputs.length === 0 &&
+    !isEditingQueuedRun;
   const resetHistoryCommandAvailable =
     isServerThread &&
     activeMessageCount > 0 &&
     canOperateThread &&
     serverSupportsThreadHistoryClear(serverConfig?.environment) &&
     activePendingApproval === null &&
-    pendingUserInputs.length === 0;
+    pendingUserInputs.length === 0 &&
+    !isEditingQueuedRun;
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
   const cancelHeldSendStable = useStableCallback(() => {

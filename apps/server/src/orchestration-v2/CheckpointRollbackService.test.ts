@@ -117,6 +117,8 @@ it.effect.each(["initial", "waiting"])(
                 threads: [],
                 archivedThreads: [],
               }),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
           }),
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ open }),
           Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: resolveRuntimePolicy }),
@@ -305,6 +307,8 @@ it.effect.each([
                 archivedThreads: [],
               } as never),
             getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] } as never),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] } as never),
           }),
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
@@ -487,6 +491,8 @@ it.effect.each([
                   threads: [],
                   archivedThreads: [],
                 }),
+              getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+              getLiveSessionCwds: () => Effect.succeed(new Map()),
             }),
             Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
               open: () =>

@@ -1965,8 +1965,9 @@ it.effect(
           ],
         });
       }).pipe(
-        Effect.provide(McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer)),
-        Effect.provide(deps),
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provideMerge(deps)),
+        ),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
 );

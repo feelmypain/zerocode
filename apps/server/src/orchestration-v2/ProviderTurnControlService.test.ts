@@ -155,6 +155,8 @@ function layerProjectionStore(
       getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),
       getThreadsWithPullRequests: () => Effect.die("unused getThreadsWithPullRequests"),
       getThreadWorktreePaths: () => Effect.die("unused getThreadWorktreePaths"),
+      getLiveSessionCwds: () => Effect.die("unused getLiveSessionCwds"),
+      getCheckpointScopeCwds: () => Effect.die("unused getCheckpointScopeCwds"),
       getThreadProjection: () => Effect.die("control effects must not load transcript"),
       getTurnStartContext: () => Effect.die("unused"),
       getTurnStartHistory: () => Effect.die("unused"),

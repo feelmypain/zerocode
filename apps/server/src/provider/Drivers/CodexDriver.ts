@@ -343,21 +343,20 @@ export const CodexDriver: ProviderDriver<
     const snapshotForCwd = (cwd: string) =>
       !effectiveConfig.enabled
         ? snapshot.getSnapshot
-        : snapshot.getSnapshot.pipe(
-            Effect.flatMap((machineSnapshot) =>
-              !machineSnapshot.installed && machineSnapshot.status === "error"
-                ? Effect.succeed(machineSnapshot)
-                : probeSkills({
-                    binaryPath: effectiveConfig.binaryPath,
-                    homePath: effectiveConfig.homePath,
-                    launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-                    cwd,
-                    environment: processEnv,
-                  }).pipe(
-                    Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
-                    Effect.map((skills) => ({ ...machineSnapshot, skills })),
-                  ),
-            ),
+        : Effect.gen(function* () {
+            const machineSnapshot = yield* snapshot.getSnapshot;
+            if (!machineSnapshot.installed && machineSnapshot.status === "error") {
+              return machineSnapshot;
+            }
+            const skills = yield* probeSkills({
+              binaryPath: effectiveConfig.binaryPath,
+              homePath: effectiveConfig.homePath,
+              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+              cwd,
+              environment: processEnv,
+            }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)));
+            return { ...machineSnapshot, skills };
+          }).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderDriverError({
