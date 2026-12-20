@@ -25,7 +25,7 @@ import {
   sshArgs,
 } from "./workspace/policy.ts";
 import { trustPath } from "./workspace/session.ts";
-import { hasTermiusProfile, readTermiusPreview } from "./workspace/termius.ts";
+import { hasTermiusProfile, readTermiusPreview, termiusSelection } from "./workspace/termius.ts";
 
 const host: SshHost = {
   id: "test",
@@ -72,6 +72,36 @@ function askFromHelper(input: PtySpawnInput, question: string) {
 }
 
 describe("SSH workspace", () => {
+  it.runIf(windows)("refreshes stale Termius details without invoking the host twice", async () => {
+    const result = await run("powershell.exe", [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+${termiusSelection}
+$watch = @{ ElapsedMilliseconds = 0 }
+function Start-Sleep($Milliseconds) { $watch.ElapsedMilliseconds += $Milliseconds }
+$from = @{ label = 'A'; hostname = 'old.test' }
+$button = [PSCustomObject]@{ Current = @{ Name = 'B'; IsEnabled = $true }; clicks = 0; refreshes = 0 }
+$button | Add-Member ScriptMethod GetCurrentPattern { $this }
+$button | Add-Member ScriptMethod Invoke { $this.clicks++ }
+$button | Add-Member ScriptMethod TryGetCurrentPattern { param($pattern, $out) $out.Value = $this; $true }
+$button | Add-Member ScriptMethod ScrollIntoView { $this.refreshes++ }
+function Read-TermiusDetails {
+  if (!$button.refreshes) { return $from }
+  @{ label = 'B'; hostname = 'build.test'; group = 'Lab' }
+}
+$row = Select-TermiusCard @{ name = 'B'; label = 'B'; button = $button } $from
+"$($row.hostname) $($row.group) $($button.clicks) $($button.refreshes)"
+`,
+    ]);
+    expect(result.stderr).toBe("");
+    expect(result.stdout.trim()).toBe("build.test Lab 1 1");
+  });
+
   it("detects the Termius profile without reading its contents and validates only SSH fields", async () => {
     await isolated(async (home) => {
       expect(await hasTermiusProfile(home)).toBe(false);

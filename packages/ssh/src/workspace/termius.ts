@@ -16,6 +16,39 @@ export async function hasTermiusProfile(appData = NodeProcess.env.APPDATA) {
   );
 }
 
+export const termiusSelection = String.raw`
+function Select-TermiusCard($card, $from) {
+  if ($card.button.Current.Name -cne $card.name -or !$card.button.Current.IsEnabled) { return }
+  $card.button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $until = $watch.ElapsedMilliseconds + 1300
+  $previous = $null
+  $refreshed = $false
+  # The host label can change before the group and inherited SSH settings finish rendering.
+  do {
+    Start-Sleep -Milliseconds 110
+    try { $row = Read-TermiusDetails $card } catch { continue }
+    if (!$row) { continue }
+    if ($row.label -cne $card.label) {
+      # Idle Chromium windows can keep exposing the previous panel. Refresh the visible
+      # item once without a second click, which could start a connection.
+      if (!$refreshed -and $row.label -ceq $from.label -and $row.hostname -ceq $from.hostname -and
+          !$card.button.Current.IsOffscreen -and $card.button.Current.Name -ceq $card.name) {
+        $refreshed = $true
+        $scroll = $null
+        if ($card.button.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
+          $scroll.ScrollIntoView()
+        }
+      }
+      $previous = $null
+      continue
+    }
+    if ($previous -and $previous.hostname -ceq $row.hostname -and $previous.port -eq $row.port -and
+        $previous.group -ceq $row.group -and $previous.username -ceq $row.username) { return $row }
+    $previous = $row
+  } while ($watch.ElapsedMilliseconds -lt $until)
+}
+`;
+
 // Never open the encrypted database. Only the single selection on a host card is invoked,
 // never a connection button. Keep this separate from the passive file scan.
 const script = String.raw`
@@ -77,21 +110,7 @@ function Read-TermiusDetails($card) {
   $row
 }
 
-function Select-TermiusCard($card) {
-  if ($card.button.Current.Name -cne $card.name -or !$card.button.Current.IsEnabled) { return }
-  $card.button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-  $until = $watch.ElapsedMilliseconds + 1300
-  $previous = $null
-  # The host label can change before the group and inherited SSH settings finish rendering.
-  do {
-    Start-Sleep -Milliseconds 110
-    try { $row = Read-TermiusDetails $card } catch { continue }
-    if (!$row -or $row.label -cne $card.label) { continue }
-    if ($previous -and $previous.hostname -ceq $row.hostname -and $previous.port -eq $row.port -and
-        $previous.group -ceq $row.group -and $previous.username -ceq $row.username) { return $row }
-    $previous = $row
-  } while ($watch.ElapsedMilliseconds -lt $until)
-}
+${termiusSelection}
 
 $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $app = Get-Process -Name Termius -ErrorAction SilentlyContinue | Where-Object {
@@ -145,7 +164,7 @@ try {
       if (!$current -or $current.label -cne $last.label -or $current.hostname -cne $last.hostname) { $truncated = $true; break }
       if ($card.label -cne $current.label) {
         $expected = $card.label
-        $current = Select-TermiusCard $card
+        $current = Select-TermiusCard $card $current
         if (!$current) { $truncated = $true; break }
       } else {
         $current = Read-TermiusDetails $card
@@ -157,7 +176,7 @@ try {
   } finally {
     $current = Read-TermiusIdentity
     if ($current -and $current.label -ceq $expected -and $current.label -cne $start.label) {
-      $null = Select-TermiusCard $original
+      $null = Select-TermiusCard $original $current
     }
   }
   @{hosts = $rows; skipped = $cards.Count - $rows.Count; truncated = $truncated} | ConvertTo-Json -Compress -Depth 3
