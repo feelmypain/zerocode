@@ -76,6 +76,7 @@ const isVcsAndPullRequestWsRpc = (rpc: ServerWsRpc): rpc is VcsAndPullRequestWsR
   vcsAndPrExactSet.has(rpc._tag);
 
 const PREVIEW_DEVICE_TERMINAL_WS_RPC_PREFIXES = [
+  "ssh",
   "terminal",
   "preview",
   "device",

@@ -22,6 +22,10 @@
     "./tunnel": {
       "types": "./src/tunnel.ts",
       "import": "./src/tunnel.ts"
+    },
+    "./workspace": {
+      "types": "./src/workspace.ts",
+      "import": "./src/workspace.ts"
     }
   },
   "scripts": {

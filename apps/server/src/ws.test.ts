@@ -143,6 +143,8 @@ import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as ProjectActionRequests from "./project/ProjectActionRequests.ts";
+import * as SshWorkspace from "./ssh/SshWorkspace.ts";
+import * as SshAgentRequests from "./ssh/SshAgentRequests.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -952,6 +954,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
   Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
+  Layer.mock(SshWorkspace.SshWorkspace)({}),
+  Layer.mock(SshAgentRequests.SshAgentRequests)({ submitted: () => Effect.void }),
   Layer.mock(SecretResolver.SecretResolver)({}),
   Layer.mock(GuestShareService.GuestShareService)({}),
   Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({}),

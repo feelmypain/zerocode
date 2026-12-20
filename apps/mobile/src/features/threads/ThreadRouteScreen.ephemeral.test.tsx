@@ -130,6 +130,7 @@ vi.mock("../../native/native-glass", () => ({ NATIVE_LIQUID_GLASS_SUPPORTED: fal
 vi.mock("../../native/useOpenPullRequest", () => ({ useOpenPullRequest: () => vi.fn() }));
 vi.mock("../../lib/useDelayedStatus", () => ({ useDelayedStatus: () => null }));
 vi.mock("../../state/workspace", () => ({ useConnectionsReady: () => true }));
+vi.mock("../connection/useRetryEnvironment", () => ({ useRetryEnvironment: () => vi.fn() }));
 vi.mock("../../state/shell", () => ({
   useEnvironmentShellReadiness: () => ({ cacheRead: true, status: "live", hasError: false }),
 }));
@@ -452,6 +453,13 @@ describe("ThreadRouteScreen ephemeral and Super Project behavior", () => {
 
     expect(mocks.rememberedProjects).toContain(REAL_PROJECT);
     expect(mocks.threadHeaderProps?.managedProjectCount).toBe(1);
+    const controls = mocks.threadHeaderProps?.gitControls as { onOpenSshHosts?: () => void };
+    expect(controls.onOpenSshHosts).toBeDefined();
+    controls.onOpenSshHosts?.();
+    expect(mocks.navigate).toHaveBeenCalledWith("SshHosts", {
+      threadEnvironmentId: ENV_ID,
+      threadId: THREAD_ID,
+    });
     const onPressManagedProjects = mocks.threadHeaderProps?.onPressManagedProjects as
       | (() => void)
       | undefined;

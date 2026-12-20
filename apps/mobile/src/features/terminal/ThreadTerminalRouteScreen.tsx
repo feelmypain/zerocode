@@ -108,6 +108,7 @@ function TerminalHeader(props: {
   readonly onDecreaseFontSize: () => void;
   readonly onIncreaseFontSize: () => void;
   readonly onOpenNewTerminal: () => void;
+  readonly onOpenSsh: () => void;
   readonly onSelectTerminal: (terminalId: string) => void;
 }) {
   const gt = useGT();
@@ -204,6 +205,12 @@ function TerminalHeader(props: {
                         })
                       : gt("Start another shell in this workspace"),
                     onPress: props.onOpenNewTerminal,
+                  },
+                  {
+                    id: "ssh-hosts",
+                    title: gt("SSH hosts"),
+                    icon: "terminal",
+                    onPress: props.onOpenSsh,
                   },
                 ],
               },
@@ -905,6 +912,12 @@ function ThreadTerminal(props: {
         onDecreaseFontSize={handleDecreaseFontSize}
         onIncreaseFontSize={handleIncreaseFontSize}
         onOpenNewTerminal={handleOpenNewTerminal}
+        onOpenSsh={() =>
+          navigation.navigate("SshHosts", {
+            threadEnvironmentId: selectedThread.environmentId,
+            threadId: selectedThread.id,
+          })
+        }
         onSelectTerminal={handleSelectTerminal}
       />
 

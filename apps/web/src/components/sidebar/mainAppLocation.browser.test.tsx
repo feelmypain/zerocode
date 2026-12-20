@@ -80,6 +80,7 @@ describe("main app return location", () => {
     };
 
     const closingUsage = await returnLocation("/usage", "Close modal");
+    expect(await returnLocation("/ssh?view=keys", "Close modal")).toBe(closingUsage);
     const sidebarBack = await returnLocation("/pull-requests", "Back to app");
 
     expect({ closingUsage, sidebarBack }).toEqual({

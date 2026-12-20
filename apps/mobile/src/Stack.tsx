@@ -906,6 +906,22 @@ const RootStackConfig = createWorkspaceStackNavigator({
       linking: "new/draft/settings",
       options: THREAD_SETTINGS_ROUTE,
     }),
+    SshHosts: createNativeStackScreen({
+      get screen(): typeof import("./features/ssh/SshHostsRouteScreen").SshHostsRouteScreen {
+        return (
+          require("./features/ssh/SshHostsRouteScreen") as typeof import("./features/ssh/SshHostsRouteScreen")
+        ).SshHostsRouteScreen;
+      },
+      options: pageRoute({ header: "solid" }),
+    }),
+    SshSession: createNativeStackScreen({
+      get screen(): typeof import("./features/ssh/SshSessionRouteScreen").SshSessionRouteScreen {
+        return (
+          require("./features/ssh/SshSessionRouteScreen") as typeof import("./features/ssh/SshSessionRouteScreen")
+        ).SshSessionRouteScreen;
+      },
+      options: pageRoute({ header: "solid" }),
+    }),
     ThreadTerminal: createNativeStackScreen({
       get screen(): typeof import("./features/terminal/ThreadTerminalRouteScreen").ThreadTerminalRouteScreen {
         return (

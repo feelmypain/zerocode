@@ -27,6 +27,8 @@ import {
   DesktopSshPasswordPromptResolutionInputSchema,
 } from "@zerocode/contracts/ipc";
 import { SshHttpBridgeError } from "@zerocode/ssh/errors";
+import { SshAction, SshReply } from "@zerocode/contracts/ssh";
+import * as DesktopSshWorkspace from "../../ssh/DesktopSshWorkspace.ts";
 import { resolveLoopbackSshHttpBaseUrl } from "@zerocode/ssh/tunnel";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -109,6 +111,16 @@ const withLoopbackSshApi =
           }),
       ),
     );
+
+export const sshRequest = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SSH_REQUEST_CHANNEL,
+  payload: SshAction,
+  result: SshReply,
+  handler: Effect.fn("desktop.ipc.ssh.request")(function* (input, event) {
+    const service = yield* DesktopSshWorkspace.DesktopSshWorkspace;
+    return yield* service.request(event?.sender.id, input);
+  }),
+});
 
 export const discoverSshHosts = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL,

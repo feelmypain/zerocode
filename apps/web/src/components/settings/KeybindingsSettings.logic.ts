@@ -261,7 +261,7 @@ const KEYBINDING_GROUPS = [
   },
   { id: "threads", title: msg("Threads"), prefixes: ["thread", "chat", "pullRequest"] },
   { id: "composer", title: msg("Composer"), prefixes: ["composer", "modelPicker"] },
-  { id: "terminal", title: msg("Terminal"), prefixes: ["terminal"] },
+  { id: "terminal", title: msg("Terminal"), prefixes: ["terminal", "ssh"] },
   { id: "preview", title: msg("Preview & diff"), prefixes: ["preview", "diff"] },
   {
     id: "appearance",
@@ -469,6 +469,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "terminal.split": msg("Terminal: Split"),
   "terminal.splitVertical": msg("Terminal: Split Vertical"),
   "terminal.new": msg("Terminal: New"),
+  "ssh.open": msg("Open SSH hosts"),
   "terminal.close": msg("Terminal: Close"),
   "rightPanel.toggle": msg("Right Panel: Toggle"),
   "rightPanel.new": msg("Right Panel: New"),

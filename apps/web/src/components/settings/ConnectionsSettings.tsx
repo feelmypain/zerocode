@@ -2,7 +2,7 @@ import { errorDisplayMessage, thrownErrorMessage } from "@zerocode/client-runtim
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@zerocode/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
-import { useSearch } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useState } from "react";
@@ -2138,6 +2138,19 @@ function ConnectionsSettingsContent({
             />
           </>
         )}
+      </SettingsSection>
+      <SettingsSection {...searchableSetting("ssh-hosts")}>
+        <SettingsRow
+          title={gt("SSH hosts")}
+          description={gt(
+            "Open a shell without installing ZeroCode on the destination. Manage hosts, groups and keys.",
+          )}
+          control={
+            <Button size="sm" variant="outline" render={<Link to="/ssh" />}>
+              <T>Open SSH hosts</T>
+            </Button>
+          }
+        />
       </SettingsSection>
       {hasCloudPublicConfig() ? (
         <RemoveZeroCodeConnectEnvironmentDialog

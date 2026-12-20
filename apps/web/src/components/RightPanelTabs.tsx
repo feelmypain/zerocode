@@ -1,4 +1,5 @@
 import { msg, T, useGT, useMessages } from "gt-react";
+import { useNavigate } from "@tanstack/react-router";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { m, type MessageResolver } from "../i18n/messages";
 import { sourceControlClients } from "@zerocode/client-runtime/source-control-clients";
@@ -52,6 +53,7 @@ import {
   Globe2,
   MessagesSquare,
   Plus,
+  ServerIcon,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -330,6 +332,7 @@ function SurfaceMenuItem(props: {
 }
 
 function RightPanelEmptyState(props: {
+  onOpenSsh: () => void;
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
   browserProfiles: ReadonlyArray<{ readonly id: string; readonly name: string }>;
@@ -371,6 +374,14 @@ function RightPanelEmptyState(props: {
       available: props.terminalAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.terminal),
       onClick: props.onAddTerminal,
+    },
+    {
+      label: msg("SSH hosts"),
+      icon: ServerIcon,
+      shortcut: "H",
+      available: props.terminalAvailable || !!window.desktopBridge?.sshRequest,
+      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.terminal),
+      onClick: props.onOpenSsh,
     },
     {
       label: msg("Files"),
@@ -1113,6 +1124,10 @@ function RightPanelTab(
 
 export function RightPanelTabs(props: RightPanelTabsProps) {
   const gt = useGT();
+  const navigate = useNavigate();
+  const openSsh = () => {
+    void navigate({ to: "/ssh", search: props.environmentId ? { via: props.environmentId } : {} });
+  };
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
@@ -1172,6 +1187,14 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       available: props.terminalAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.terminal),
       onClick: props.onAddTerminal,
+    },
+    {
+      label: msg("SSH hosts"),
+      icon: ServerIcon,
+      shortcut: "H",
+      available: props.terminalAvailable || !!window.desktopBridge?.sshRequest,
+      disabledReason: messages(SURFACE_DISABLED_REASONS.terminal),
+      onClick: openSsh,
     },
     {
       label: msg("Files"),
@@ -1678,6 +1701,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
+            onOpenSsh={openSsh}
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}
             browserProfiles={browserProfiles}

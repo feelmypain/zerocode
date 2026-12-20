@@ -47,6 +47,8 @@ import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
+import { SshProfileProposal, SshControlProposal, SshAgentResult } from "@zerocode/contracts/ssh";
+import * as SshAgentRequests from "../../../ssh/SshAgentRequests.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
@@ -205,6 +207,36 @@ const DeleteScheduledTaskTool = Tool.make("delete_scheduled_task", {
 })
   .annotate(Tool.Title, "Delete a scheduled task")
   .annotate(Tool.Destructive, true);
+
+const sshDependencies = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+  SshAgentRequests.SshAgentRequests,
+];
+const SshProfileTool = Tool.make("ssh_request_profile", {
+  description:
+    "Ask the user to save an SSH host in ZeroCode. Supply only public connection details. The user chooses where to connect and enters passwords and private keys in the private form. Never ask for secrets in chat.",
+  parameters: SshProfileProposal,
+  success: SshAgentResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: sshDependencies,
+})
+  .annotate(Tool.Title, "Propose an SSH host")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+const SshTerminalTool = Tool.make("ssh_terminal", {
+  description:
+    "Request one approved SSH action. Use connect for a new session, or execute with mode once and host for one command. On a session the user attached, omit host and use execute, read, status, interrupt or disconnect. A command requires separate approval from reading its output. Never send secrets. Submission alone does not establish success.",
+  parameters: SshControlProposal,
+  success: SshAgentResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: sshDependencies,
+})
+  .annotate(Tool.Title, "Request an SSH terminal action")
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const RequestSecretTool = Tool.make("request_secret", {
   description:
@@ -373,6 +405,8 @@ export const OrchestratorToolkit = Toolkit.make(
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
   RequestSecretTool,
+  SshProfileTool,
+  SshTerminalTool,
   CreateThreadsTool,
   ThreadListTool,
   ThreadReadTool,

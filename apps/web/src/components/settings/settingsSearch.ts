@@ -1685,6 +1685,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("add pair backend host code ssh config agent tunnel saved zerocode connect")],
   },
   {
+    id: "ssh-hosts",
+    title: msg("SSH hosts"),
+    to: "/settings/connections",
+    searchTerms: [msg("ssh terminal server shell connection remote groups keys password key pair")],
+  },
+  {
     id: "load-balancing",
     title: msg("Load balancing"),
     to: "/settings/connections",

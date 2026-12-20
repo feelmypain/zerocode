@@ -48,6 +48,7 @@ import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as ProjectActionRequests from "../project/ProjectActionRequests.ts";
+import { SshAgentRequests } from "../ssh/SshAgentRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
 // A linked environment's session drives this one's real orchestrator through
@@ -178,9 +179,10 @@ const layerTools = Layer.mergeAll(
   Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
   Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
   Layer.provide(
-    Layer.merge(
+    Layer.mergeAll(
       Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
       Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
+      Layer.mock(SshAgentRequests)({}),
     ),
   ),
   Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),

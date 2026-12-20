@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { discoverSshHosts, parseKnownHosts } from "./config.ts";
+import { discoverSshHosts, discoverSshDestinations, parseKnownHosts } from "./config.ts";
 
 function makeTempHomeDir() {
   return Effect.gen(function* () {
@@ -14,6 +14,33 @@ function makeTempHomeDir() {
 }
 
 describe("ssh config", () => {
+  it.effect("resolves connection fields for the workspace without executing config commands", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* makeTempHomeDir();
+      const dir = path.join(home, ".ssh");
+      yield* fs.makeDirectory(dir);
+      yield* fs.writeFileString(
+        path.join(dir, "config"),
+        [
+          "Host deployment",
+          "  HostName 2001:db8::1",
+          "  Port 2222",
+          "  User deploy",
+          "  ProxyCommand never-run",
+          "Host fallback",
+          "  HostName example.net",
+          "Host *",
+          "  User guest",
+        ].join("\n"),
+      );
+      assert.deepEqual(yield* discoverSshDestinations(home), [
+        "deploy@[2001:db8::1]:2222",
+        "guest@example.net",
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
   it.effect("deduplicates hosts through quoted, escaped, Unicode, and home-relative Includes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

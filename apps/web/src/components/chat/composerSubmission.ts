@@ -1,4 +1,5 @@
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@zerocode/contracts";
+import { containsPrivateKey } from "@zerocode/contracts/ssh";
 import { expandAssistantCitationsForProvider } from "@zerocode/shared/assistantCitations";
 import { msg } from "gt-react";
 
@@ -12,18 +13,26 @@ type ComposerSubmissionInput = {
   submissionTarget: "provider-turn" | "pending-user-input";
 };
 
-export function getComposerPromptLengthValidationMessage(
-  prompt: string,
+export function getComposerSubmissionValidationMessage(
+  options: ComposerSubmissionInput,
   resolve: MessageResolver = m,
-  locale: string = getActiveLocale(),
 ): string | null {
-  const normalizedPrompt = prompt.trim();
-  const inputLength = Math.max(
-    normalizedPrompt.length,
-    expandAssistantCitationsForProvider(normalizedPrompt).length,
-  );
+  const normalizedPrompt = (options.providerInput ?? options.prompt).trim();
+  const expanded = expandAssistantCitationsForProvider(normalizedPrompt);
+  if (
+    containsPrivateKey(options.prompt) ||
+    (options.providerInput && containsPrivateKey(options.providerInput)) ||
+    (expanded !== normalizedPrompt && containsPrivateKey(expanded))
+  ) {
+    return resolve(
+      msg("Remove the private key before sending. Use SSH hosts to import it privately."),
+    );
+  }
+  if (options.submissionTarget !== "provider-turn") return null;
+  const inputLength = Math.max(normalizedPrompt.length, expanded.length);
   const excessCharacters = inputLength - PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
   if (excessCharacters <= 0) return null;
+  const locale = getActiveLocale();
 
   return resolve(
     msg(
@@ -35,15 +44,6 @@ export function getComposerPromptLengthValidationMessage(
       },
     ),
   );
-}
-
-export function getComposerSubmissionValidationMessage(
-  options: ComposerSubmissionInput,
-  resolve: MessageResolver = m,
-): string | null {
-  return options.submissionTarget === "provider-turn"
-    ? getComposerPromptLengthValidationMessage(options.providerInput ?? options.prompt, resolve)
-    : null;
 }
 
 // Answering a question responds to the open request instead of starting a provider turn, so

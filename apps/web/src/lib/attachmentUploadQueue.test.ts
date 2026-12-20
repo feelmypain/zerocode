@@ -237,6 +237,21 @@ describe("attachmentUploadQueue", () => {
     vi.unstubAllGlobals();
   });
 
+  it("blocks renamed SSH private keys before requesting any upload URL", async () => {
+    const file = new File(["-----BEGIN OPENSSH PRIVATE KEY-----\ntest-only"], "notes.txt", {
+      type: "text/plain",
+    });
+    const image = { ...makeFile("renamed-key"), name: file.name, sizeBytes: file.size, file };
+    startAttachmentUpload({ environmentId: firstEnvironment, image });
+    await awaitAttachmentUploads([image.id]);
+    expect(readAttachmentUpload(image.id)).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("private key"),
+    });
+    expect(mocks.runAtomCommand).not.toHaveBeenCalled();
+    expect(TestXmlHttpRequest.requests).toHaveLength(0);
+  });
+
   it("reuploads an expired image while retaining other ready images", async () => {
     const images = [makeImage("first"), makeImage("second")].map((image) => ({
       ...image,

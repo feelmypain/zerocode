@@ -36,6 +36,7 @@ import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { deriveComposerSendState, getAntigravitySendBlockReason } from "../ChatView.logic";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
+import { SshChatControls } from "../ssh/SshChatControls";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { ChatComposerBannerDock } from "./ChatComposerBannerDock";
 import { ChatComposerBody } from "./ChatComposerBody";
@@ -1245,6 +1246,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      {routeKind === "server" && canOperateThread && !backgroundThread && !hiddenThread && (
+        <SshChatControls thread={routeThreadRef} />
+      )}
       <ChatComposerBannerDock
         composerDraftTarget={composerDraftTarget}
         routeThreadRef={routeThreadRef}

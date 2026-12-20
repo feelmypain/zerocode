@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@zerocode/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m } from "../i18n/messages";
 import {
@@ -18,6 +19,7 @@ import {
 } from "@zerocode/client-runtime/state/terminal";
 import {
   Plus,
+  ServerIcon,
   Square,
   SquareSplitHorizontal,
   SquareSplitVertical,
@@ -1593,6 +1595,10 @@ export default function ThreadTerminalDrawer({
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
   const terminalArea = workspaceAreaProps("terminal", 5, gt("Terminal"));
+  const navigate = useNavigate();
+  const openSsh = () => {
+    void navigate({ to: "/ssh", search: { via: threadRef.environmentId } });
+  };
   const isPanel = mode === "panel";
   const [advancedTypography] = useLocalStorage(
     TYPOGRAPHY_ADVANCED_STORAGE_KEY,
@@ -1913,6 +1919,10 @@ export default function ThreadTerminalDrawer({
           >
             {newTerminalActionLabel}
           </Button>
+          <Button size="xs" variant="ghost" onClick={openSsh}>
+            <ServerIcon />
+            <T>Connect over SSH</T>
+          </Button>
         </div>
       </aside>
     );
@@ -1968,6 +1978,14 @@ export default function ThreadTerminalDrawer({
               label={newTerminalActionLabel}
             >
               <Plus className="size-3.25" />
+            </TerminalActionButton>
+            <div className="h-4 w-px bg-border/80" />
+            <TerminalActionButton
+              className="p-1 text-foreground/90 hover:bg-accent"
+              onClick={openSsh}
+              label={gt("Connect over SSH")}
+            >
+              <ServerIcon className="size-3.25" />
             </TerminalActionButton>
             <div className="h-4 w-px bg-border/80" />
             <TerminalActionButton
@@ -2043,6 +2061,13 @@ export default function ThreadTerminalDrawer({
                     label={newTerminalActionLabel}
                   >
                     <Plus className="size-3.25" />
+                  </TerminalActionButton>
+                  <TerminalActionButton
+                    className="inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 hover:bg-accent"
+                    onClick={openSsh}
+                    label={gt("Connect over SSH")}
+                  >
+                    <ServerIcon className="size-3.25" />
                   </TerminalActionButton>
                   <TerminalActionButton
                     disabled={!canOperateTerminal}

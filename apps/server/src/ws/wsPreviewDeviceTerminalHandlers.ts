@@ -1,5 +1,6 @@
 import {
   AssetWorkspaceContextNotFoundError,
+  AuthOrchestrationOperateScope,
   AssetWorkspaceContextResolutionError,
   ChatAttachmentId,
   CommandId,
@@ -61,6 +62,8 @@ import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectActionRequests from "../project/ProjectActionRequests.ts";
+import * as SshWorkspace from "../ssh/SshWorkspace.ts";
+import * as SshAgentRequests from "../ssh/SshAgentRequests.ts";
 import * as ProjectMemoryService from "../project/ProjectMemoryService.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -310,6 +313,8 @@ export const makePreviewDeviceTerminalHandlers = Effect.fn("ws.handlers.previewD
     const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
     const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
     const terminalManager = yield* TerminalManager.TerminalManager;
+    const ssh = yield* SshWorkspace.SshWorkspace;
+    const approvals = yield* SshAgentRequests.SshAgentRequests;
     const prepareTerminalLaunch = yield* makePrepareTerminalLaunch(threadManagement.getThreadShell);
     const previewManager = yield* PreviewManager.PreviewManager;
     const portDiscovery = yield* PortScanner.PortDiscovery;
@@ -624,6 +629,22 @@ export const makePreviewDeviceTerminalHandlers = Effect.fn("ws.handlers.previewD
         }),
       [WS_METHODS.assetsPersistChatAttachments]: (input) =>
         persistChatAttachments(input).pipe(Effect.map((attachments) => ({ attachments }))),
+      [WS_METHODS.sshRequest]: ({ action }) => ssh.request(currentSession.sessionId, action),
+      [WS_METHODS.sshEvents]: () => ssh.events(currentSession.sessionId),
+      [WS_METHODS.sshAgent]: ({ action }) =>
+        authorizeEffect(
+          currentSession,
+          AuthOrchestrationOperateScope,
+          approvals.act(currentSession.sessionId, action),
+        ),
+      [WS_METHODS.sshWatch]: ({ threadId }) =>
+        Stream.unwrap(
+          authorizeEffect(
+            currentSession,
+            AuthOrchestrationOperateScope,
+            Effect.succeed(approvals.watch(currentSession.sessionId, threadId)),
+          ),
+        ),
       [WS_METHODS.terminalOpen]: (input) =>
         prepareTerminalLaunch(input).pipe(
           Effect.flatMap((launch) =>

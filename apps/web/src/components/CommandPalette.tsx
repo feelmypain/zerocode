@@ -78,6 +78,7 @@ import {
   MessageSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
+  ServerIcon,
   SettingsIcon,
   MonitorIcon,
   PinIcon,
@@ -1797,6 +1798,27 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push({
+    kind: "action",
+    value: "action:ssh",
+    searchTerms: ["ssh", "remote", "shell", "terminal", "host", "connect", "server", "groups"],
+    title: gt("Open SSH hosts"),
+    icon: <ServerIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "ssh.open",
+    run: async () => {
+      await navigate({ to: "/ssh" });
+    },
+  });
+  actionItems.push({
+    kind: "action",
+    value: "action:ssh-keys",
+    searchTerms: ["ssh", "generate", "import", "public", "private", "key pair"],
+    title: gt("Manage SSH keys"),
+    icon: <ServerIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/ssh", search: { view: "keys" } });
+    },
+  });
   actionItems.push({
     kind: "action",
     value: "action:usage",

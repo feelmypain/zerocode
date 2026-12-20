@@ -1,4 +1,6 @@
 import { T, useGT } from "gt-react-native";
+import { useNavigation } from "@react-navigation/native";
+import { Button } from "../../components/ui/Button";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Platform, Pressable, View } from "react-native";
 
@@ -15,6 +17,7 @@ export function WorkspaceEmptyDetail(props: {
   readonly onAddConnection?: () => void;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const pullRequests = props.tab === "pullRequests";
   const issues = props.tab === "issues";
   const settings = props.tab === "settings";
@@ -44,6 +47,13 @@ export function WorkspaceEmptyDetail(props: {
                   onPress={props.onAddConnection}
                 />
               }
+            />
+            <Button
+              fullWidth
+              label={gt("Connect over SSH")}
+              icon="terminal"
+              tone="text"
+              onPress={() => navigation.navigate("SshHosts")}
             />
           </View>
         ) : (

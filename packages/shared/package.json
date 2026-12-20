@@ -607,6 +607,10 @@
       "types": "./src/PtyAdapter.ts",
       "import": "./src/PtyAdapter.ts"
     },
+    "./NodePtyAdapter": {
+      "types": "./src/NodePtyAdapter.ts",
+      "import": "./src/NodePtyAdapter.ts"
+    },
     "./markdownMath": {
       "types": "./src/markdownMath.ts",
       "import": "./src/markdownMath.ts"
@@ -732,6 +736,7 @@
     "@types/node": "catalog:",
     "hast-util-to-html": "^9.0.5",
     "micromark-util-types": "catalog:",
+    "node-pty": "^1.2.0-beta.15",
     "vite-plus": "catalog:"
   }
 }

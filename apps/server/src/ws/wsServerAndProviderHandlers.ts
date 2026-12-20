@@ -606,6 +606,7 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
         secretProviderSettings: true,
         secretReferences: true,
         secretRequestReferences: true,
+        sshWorkspace: true,
         featureFlags: {
           secretProviders: featureFlags.secretProviders,
           tanstackSource: featureFlags.tanstackSource,

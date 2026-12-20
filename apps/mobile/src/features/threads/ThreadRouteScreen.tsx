@@ -951,6 +951,13 @@ function ThreadRouteContent(
     terminalSessions: isEphemeralThread ? [] : terminalMenuSessions,
     onOpenTerminal: handleOpenTerminal,
     onOpenNewTerminal: handleOpenNewTerminal,
+    onOpenSshHosts: selectedThread
+      ? () =>
+          navigation.navigate("SshHosts", {
+            threadEnvironmentId: selectedThread.environmentId,
+            threadId: selectedThread.id,
+          })
+      : undefined,
     onRunProjectScript: handleRunProjectScript,
     onPull: gitActions.onPullSelectedThreadBranch,
     onRunAction: gitActions.onRunSelectedThreadGitAction,

@@ -72,6 +72,7 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./Peer
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import * as ProjectActionRequests from "../project/ProjectActionRequests.ts";
+import { SshAgentRequests } from "../ssh/SshAgentRequests.ts";
 
 // The laptop's agent delegates a task to the box through a link. The box is
 // its real /mcp behind real OAuth, with one thread the test finishes; the
@@ -585,7 +586,10 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Layer.provide(
       Layer.merge(
         Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-        Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
+        Layer.merge(
+          Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
+          Layer.mock(SshAgentRequests)({}),
+        ),
       ),
     ),
     Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
@@ -750,7 +754,10 @@ const makeLaptop = (
       Layer.provide(
         Layer.merge(
           Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-          Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
+          Layer.merge(
+            Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
+            Layer.mock(SshAgentRequests)({}),
+          ),
         ),
       ),
       Layer.provide(NodeCrypto.layer),

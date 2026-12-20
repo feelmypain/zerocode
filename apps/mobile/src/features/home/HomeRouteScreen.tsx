@@ -216,6 +216,7 @@ export function HomeRouteScreen() {
         />
 
         <HomeScreen
+          onOpenSsh={() => navigation.navigate("SshHosts")}
           catalogState={catalogState}
           environments={environments}
           onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}

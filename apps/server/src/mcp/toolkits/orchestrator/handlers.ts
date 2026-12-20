@@ -6,13 +6,43 @@ import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
+import * as SshAgentRequests from "../../../ssh/SshAgentRequests.ts";
+import { fencingLinkOrigin } from "../../linkOrigin.ts";
 import { readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 
+const requestSshAction = Effect.fn("mcp.requestSshAction")(function* (
+  proposal: SshAgentRequests.Proposal,
+) {
+  const context = yield* readCaller();
+  const caller = yield* McpInvocationContext.requireThreadScope(
+    context.scope,
+    proposal.action === "profile" ? "ssh_request_profile" : "ssh_terminal",
+  );
+  if (fencingLinkOrigin(context) || context.limits.interactionMode === "plan") {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "SSH requests are unavailable in this thread mode.",
+    });
+  }
+  const requests = yield* SshAgentRequests.SshAgentRequests;
+  return yield* requests
+    .ask(caller.thread.threadId, proposal)
+    .pipe(
+      Effect.mapError(
+        (error) => new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+      ),
+    );
+});
+
 const handlers = {
+  ssh_request_profile: McpToolAccess.actsAsCaller((input) =>
+    requestSshAction({ ...input, action: "profile" }),
+  ),
+  ssh_terminal: McpToolAccess.actsAsCaller((input) => requestSshAction(input)),
   orchestrator_capabilities: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -65,7 +95,10 @@ const handlers = {
   zerocode_background_wait: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
-      const caller = yield* McpInvocationContext.requireThreadScope(scope, "zerocode_background_wait");
+      const caller = yield* McpInvocationContext.requireThreadScope(
+        scope,
+        "zerocode_background_wait",
+      );
       return yield* threads
         .awaitBackgroundTasks({
           threadId: caller.thread.threadId,

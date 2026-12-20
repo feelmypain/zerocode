@@ -112,6 +112,7 @@ export type ThreadGitControlsProps = ThreadGitMenuProps & {
   readonly terminalSessions: ReadonlyArray<TerminalMenuSession>;
   readonly onOpenTerminal: (terminalId?: string | null) => void;
   readonly onOpenNewTerminal: () => void;
+  readonly onOpenSshHosts?: () => void;
   readonly onRunProjectScript: (script: ProjectScript) => Promise<void>;
 };
 
@@ -336,6 +337,16 @@ export function threadTerminalMenu(
         disabled: !props.canOperateTerminal,
         onPress: props.onOpenNewTerminal,
       },
+      ...(props.onOpenSshHosts
+        ? [
+            {
+              id: "ssh-hosts",
+              title: resolve(msg("SSH hosts")),
+              icon: "terminal",
+              onPress: props.onOpenSshHosts,
+            },
+          ]
+        : []),
     ],
   };
 }

@@ -1,12 +1,16 @@
 {
   "name": "@zerocode/contracts",
-  "version": "0.2.12",
+  "version": "0.3.0",
   "private": true,
   "files": [
     "dist"
   ],
   "type": "module",
   "exports": {
+    "./ssh": {
+      "types": "./src/ssh.ts",
+      "import": "./src/ssh.ts"
+    },
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"

@@ -1,5 +1,8 @@
 # Terminal
 
+To open a shell on a remote server, choose **Connect over SSH** in the terminal
+or open [SSH hosts](./ssh.md). You can connect without creating a chat.
+
 ## Choose a shell
 
 Set `ZEROCODE_TERMINAL_SHELL` in the environment that launches the ZeroCode server

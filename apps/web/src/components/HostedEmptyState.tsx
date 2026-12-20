@@ -52,9 +52,14 @@ export function HostedEmptyState() {
           </EmptyHeader>
           <EmptyContent>
             {localEnvironmentOff ? (
-              <Button render={<Link to="/settings/connections" />} size="sm">
-                <T>Open Environments</T>
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button render={<Link to="/settings/connections" />} size="sm">
+                  <T>Open Environments</T>
+                </Button>
+                <Button render={<Link to="/ssh" />} size="sm" variant="outline">
+                  <T>Connect over SSH</T>
+                </Button>
+              </div>
             ) : (
               <ol className="w-full space-y-4 text-left">
                 {cloudEnabled ? <ZeroCodeConnectSteps /> : <PairingSteps />}

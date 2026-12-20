@@ -1,3 +1,4 @@
+import { SshAction, SshError, SshEvent, SshReply, SshAgentRequest, SshAgentAction } from "./ssh.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -575,6 +576,10 @@ export const WS_METHODS = {
   reviewGetDiffFileContents: "review.getDiffFileContents",
 
   terminalOpen: "terminal.open",
+  sshRequest: "ssh.request",
+  sshEvents: "ssh.events",
+  sshAgent: "ssh.agent",
+  sshWatch: "ssh.watch",
   terminalAttach: "terminal.attach",
   terminalObserve: "terminal.observe",
   terminalWrite: "terminal.write",
@@ -2017,6 +2022,29 @@ const WsReviewGetDiffFileContentsRpc = Rpc.make(WS_METHODS.reviewGetDiffFileCont
   error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
 });
 
+const sshFailure = Schema.Union([SshError, EnvironmentAuthorizationError]);
+const WsSshRequestRpc = Rpc.make(WS_METHODS.sshRequest, {
+  payload: { action: SshAction },
+  success: SshReply,
+  error: sshFailure,
+});
+const WsSshEventsRpc = Rpc.make(WS_METHODS.sshEvents, {
+  payload: {},
+  success: SshEvent,
+  error: sshFailure,
+  stream: true,
+});
+const WsSshAgentRpc = Rpc.make(WS_METHODS.sshAgent, {
+  payload: { action: SshAgentAction },
+  error: sshFailure,
+});
+const WsSshWatchRpc = Rpc.make(WS_METHODS.sshWatch, {
+  payload: { threadId: Schema.String },
+  success: Schema.Array(SshAgentRequest),
+  error: sshFailure,
+  stream: true,
+});
+
 const WsTerminalOpenRpc = Rpc.make(WS_METHODS.terminalOpen, {
   payload: TerminalOpenInput,
   success: TerminalSessionSnapshot,
@@ -2766,6 +2794,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsReviewGetDiffPreviewRpc,
   WsReviewGetDiffFileContentsRpc,
   WsTerminalOpenRpc,
+  WsSshRequestRpc,
+  WsSshEventsRpc,
+  WsSshAgentRpc,
+  WsSshWatchRpc,
   WsTerminalAttachRpc,
   WsTerminalObserveRpc,
   WsTerminalWriteRpc,

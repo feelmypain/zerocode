@@ -115,6 +115,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   archive: "archivebox",
   files: "doc.text",
   terminal: "terminal",
+  ssh: "terminal",
   review: PullRequestGlyph.pullRequest,
   copyThreadReference: "link",
 };
@@ -358,6 +359,19 @@ export function CommandPalette(props: {
         title: gt("Add project"),
         searchTerms: ["folder", "clone", "repository", "git"],
         run: () => navigation.navigate("AddProject"),
+      },
+      {
+        key: "ssh",
+        kind: "action",
+        title: gt("SSH hosts"),
+        searchTerms: ["server", "remote shell", "ssh", "key", "terminal"],
+        run: () =>
+          navigation.navigate(
+            "SshHosts",
+            activeThread
+              ? { threadEnvironmentId: activeThread.environmentId, threadId: activeThread.id }
+              : undefined,
+          ),
       },
       {
         key: "settings",

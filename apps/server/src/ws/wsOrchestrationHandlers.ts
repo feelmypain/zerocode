@@ -69,6 +69,7 @@ import {
 } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
+import * as SshAgentRequests from "../ssh/SshAgentRequests.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import {
   THREAD_RESUME_MAX_REPLAY_EVENTS,
@@ -709,6 +710,7 @@ export const makeOrchestrationHandlers = Effect.fn("ws.handlers.orchestration")(
   currentSession: EnvironmentAuth.AuthenticatedSession,
 ) {
   const currentSessionId = currentSession.sessionId;
+  const sshApprovals = yield* SshAgentRequests.SshAgentRequests;
   const sql = yield* SqlClient.SqlClient;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const intakeContext = yield* Effect.context<
@@ -835,6 +837,11 @@ export const makeOrchestrationHandlers = Effect.fn("ws.handlers.orchestration")(
               ).pipe(Effect.provide(intakeContext)),
             )
             .pipe(
+              Effect.tap(() =>
+                command.type === "message.dispatch"
+                  ? sshApprovals.submitted(command.threadId, currentSessionId)
+                  : Effect.void,
+              ),
               Effect.map((result) => ({ sequence: result.sequence })),
               Effect.mapError((cause) => {
                 if (cause._tag === "EnvironmentAuthorizationError") return cause;
@@ -1043,6 +1050,11 @@ export const makeOrchestrationHandlers = Effect.fn("ws.handlers.orchestration")(
                 ),
             )
             .pipe(
+              Effect.tap((result) =>
+                input.initialMessage
+                  ? sshApprovals.submitted(result.threadId, currentSessionId)
+                  : Effect.void,
+              ),
               Effect.map((result) => ({
                 ...result,
                 projection: projectThreadProjectionForWire(result.projection),

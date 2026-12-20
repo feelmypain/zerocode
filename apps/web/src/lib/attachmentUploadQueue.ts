@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { containsPrivateKey } from "@zerocode/contracts/ssh";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -254,6 +255,20 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
   if (!mimeType) return yield* failUpload(job, msg("Unsupported image type"));
   const file = job.image.file;
   if (!file) return yield* failUpload(job, msg("Original file is no longer available"));
+  // Inspect the file before minting an upload URL, even for renamed keys and restored drafts.
+  if (job.image.type === "file" && file.size >= "PuTTY-User-Key-File-".length) {
+    const header = yield* Effect.tryPromise({
+      try: () => file.slice(0, 8192).text(),
+      catch: attachmentUploadError,
+    }).pipe(Effect.orElseSucceed(() => null));
+    if (header === null) return yield* failUpload(job, msg("Original file is no longer available"));
+    if (containsPrivateKey(header)) {
+      return yield* failUpload(
+        job,
+        msg("Remove the private key before sending. Use SSH hosts to import it privately."),
+      );
+    }
+  }
   if (!canOperate(job.environmentId)) {
     return yield* failUpload(job, msg("This connection cannot upload attachments."));
   }

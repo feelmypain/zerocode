@@ -26,6 +26,36 @@ const assistantCitation = {
 };
 
 describe("submitComposerDraft", () => {
+  it("checks the content of an expanded citation for private keys", () => {
+    const text = "-----BEGIN OPENSSH PRIVATE KEY-----";
+    const onSend = vi.fn();
+    const result = submitComposerDraft({
+      prompt: serializeAssistantCitation({ ...assistantCitation, text, end: text.length }),
+      submissionTarget: "provider-turn",
+      event: undefined,
+      onSend,
+    });
+    expect(result.validationMessage).toContain("private key");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+  it.each(["provider-turn", "pending-user-input"] as const)(
+    "keeps a private key out of %s even when pasted via terminal context",
+    (submissionTarget) => {
+      const onSend = vi.fn();
+      const attempt = submitComposerDraft({
+        prompt: "Please set up SSH",
+        providerInput: "Please set up SSH\n-----BEGIN OPENSSH PRIVATE KEY-----\nnever echo me",
+        submissionTarget,
+        event: undefined,
+        onSend,
+      });
+      expect(attempt.validationMessage).toContain("private key");
+      expect(attempt.validationMessage).not.toContain("never echo me");
+      expect(attempt.didDispatch).toBe(false);
+      expect(onSend).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps an oversized draft editable and sends a corrected follow-up", () => {
     let draft = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1);
     let validationMessage: string | null = null;

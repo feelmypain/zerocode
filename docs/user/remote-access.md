@@ -232,6 +232,9 @@ scheme uses HTTP, so include `https://` when your server uses HTTPS.
 
 ## Desktop-managed SSH
 
+If you only need a command prompt on the server, open [SSH hosts](./ssh.md).
+That works without installing ZeroCode on the destination.
+
 In the desktop app, open **Settings → Environments → Add environment**, choose
 **SSH**, and enter a host or SSH alias such as `user@example.com`. ZeroCode starts
 or reuses a server there and opens the port forward for you. Projects, provider

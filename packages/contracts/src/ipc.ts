@@ -1152,6 +1152,8 @@ export interface DesktopBridge {
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string) => Promise<boolean>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
+  sshRequest: (action: import("./ssh.ts").SshAction) => Promise<import("./ssh.ts").SshReply>;
+  onSshEvent: (listener: (event: import("./ssh.ts").SshEvent) => void) => () => void;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;
   getSnapShotState: () => Promise<DesktopSnapShotState>;

@@ -1,0 +1,11 @@
+diff --git a/android/src/main/java/com/margelo/nitro/ssh/OsukiSshPackage.kt b/android/src/main/java/com/margelo/nitro/ssh/OsukiSshPackage.kt
+--- a/android/src/main/java/com/margelo/nitro/ssh/OsukiSshPackage.kt
++++ b/android/src/main/java/com/margelo/nitro/ssh/OsukiSshPackage.kt
+@@ -16,5 +16,6 @@ class OsukiSshPackage : BaseReactPackage() {
+   companion object {
+     init {
+-      OsukiSshOnLoad.initializeNative()
++      // The upstream AAR only ships 64-bit libraries.
++      if (android.os.Process.is64Bit()) OsukiSshOnLoad.initializeNative()
+     }
+   }

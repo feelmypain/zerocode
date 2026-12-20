@@ -1,4 +1,6 @@
 import { msg } from "gt-react";
+import { useNavigate } from "@tanstack/react-router";
+import { containsPrivateKey } from "@zerocode/contracts/ssh";
 import { m } from "~/i18n/messages";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
@@ -122,6 +124,19 @@ export function useComposerAttachmentIntake(input: {
     targetKey: "",
     names: new Set(),
   });
+  const navigate = useNavigate();
+  const warnPrivateKey = () => {
+    toastManager.add({
+      type: "warning",
+      title: m(msg("Private key blocked")),
+      description: m(msg("Import your key in SSH hosts to keep it out of chat.")),
+      actionProps: {
+        children: m(msg("Import key")),
+        onClick: () => void navigate({ to: "/ssh", search: { view: "import" } }),
+      },
+      data: { hideCopyButton: true },
+    });
+  };
 
   const addComposerAttachments = async (
     files: File[],
@@ -168,6 +183,10 @@ export function useComposerAttachmentIntake(input: {
     const acceptedFiles: ComposerFileAttachment[] = [];
     let error: string | null = null;
     for (const file of files) {
+      if (/^(?:id_(?:dsa|rsa|ed25519|ecdsa)(?:_sk)?|.+\.ppk)$/i.test(file.name)) {
+        warnPrivateKey();
+        continue;
+      }
       const attachmentKind = classifyComposerAttachmentFile(file);
       const fileMimeType =
         attachmentKind === "file" ? composerFileAttachmentMimeType(file) : file.type;
@@ -453,6 +472,10 @@ export function useComposerAttachmentIntake(input: {
     bypassAutoAttachment: boolean,
     selectionOverride?: { start: number; end: number },
   ): boolean => {
+    if (containsPrivateKey(plainText)) {
+      warnPrivateKey();
+      return true;
+    }
     if (isLiteralPendingAnswer) return false;
     const questionCanAttach =
       pendingUserInputs.length === 0 ||

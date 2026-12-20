@@ -53,6 +53,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
+import { Button } from "../../components/ui/Button";
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
 import type { SavedRemoteConnection } from "../../lib/connection";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
@@ -110,6 +111,7 @@ import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState } from "./home-empty-state";
 
 interface HomeScreenProps {
+  readonly onOpenSsh: () => void;
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
   readonly visible: boolean;
   readonly projects: ReadonlyArray<EnvironmentProject>;
@@ -690,6 +692,13 @@ export function HomeScreen(props: HomeScreenProps) {
                 }
                 variant="plain"
               />
+              <Button
+                fullWidth
+                label={gt("Connect over SSH")}
+                icon="terminal"
+                tone="text"
+                onPress={props.onOpenSsh}
+              />
               {emptyState.loading ? (
                 <View className="mt-4 items-center">
                   <AppActivityIndicator colorClassName="accent-icon-muted" />
@@ -707,6 +716,15 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      <View className="items-start px-3 py-1">
+        <Button
+          size="compact"
+          label={gt("SSH hosts")}
+          icon="terminal"
+          tone="text"
+          onPress={props.onOpenSsh}
+        />
+      </View>
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}

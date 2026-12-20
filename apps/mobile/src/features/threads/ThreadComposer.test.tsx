@@ -21,6 +21,9 @@ const mocks = vi.hoisted(() => ({
   openSettingsPage: vi.fn(),
   openModelSettings: vi.fn(),
   dismissKeyboard: vi.fn(),
+  confirm: vi.fn(),
+  editDraft: vi.fn(),
+  uploadText: vi.fn(async () => {}),
 }));
 
 vi.mock("react-native", () => ({
@@ -58,7 +61,8 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn(), confirm: mocks.confirm }));
+vi.mock("../ssh/SshAgentNotice", () => ({ SshAgentNotice: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
@@ -72,7 +76,18 @@ vi.mock("../../components/ComposerAttachmentStrip", () => ({
   ComposerAttachmentStrip: () => null,
   ComposerAttachmentThumbnail: () => null,
 }));
-vi.mock("../../components/ComposerEditor", () => ({ ComposerEditor: () => null }));
+vi.mock("../../components/ComposerEditor", () => ({
+  ComposerEditor: ({ onPasteText }: { onPasteText: (paste: { text: string }) => void }) => (
+    <button
+      type="button"
+      onClick={() =>
+        onPasteText({ text: "-----BEGIN OPENSSH PRIVATE KEY-----\n" + "x".repeat(12_000) })
+      }
+    >
+      Paste SSH fixture
+    </button>
+  ),
+}));
 vi.mock("../../components/ComposerModelControl", () => ({ ComposerModelControl: () => null }));
 vi.mock("../../components/ComposerSurface", () => ({
   COMPOSER_BOTTOM_GUTTER: 8,
@@ -229,11 +244,11 @@ function renderComposer(
         followUpBehavior="queue"
         canSteerActiveTurn={false}
         hidden={false}
-        onChangeDraftMessage={vi.fn()}
+        onChangeDraftMessage={mocks.editDraft}
         onPickDraftMedia={vi.fn(async () => {})}
         onPickDraftFiles={vi.fn(async () => {})}
         onNativePasteImages={vi.fn(async () => false)}
-        onNativePasteText={vi.fn(async () => {})}
+        onNativePasteText={mocks.uploadText}
         onRemoveDraftImage={vi.fn()}
         onStopThread={vi.fn()}
         onResumeQueue={null}
@@ -256,6 +271,9 @@ beforeEach(() => {
   mocks.openSettingsPage.mockReset();
   mocks.openModelSettings.mockReset();
   mocks.dismissKeyboard.mockReset();
+  mocks.confirm.mockClear();
+  mocks.editDraft.mockClear();
+  mocks.uploadText.mockClear();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -264,6 +282,25 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+});
+
+it("offers the protected importer before adding a pasted private key to the draft or an attachment", () => {
+  renderComposer({
+    environment: { capabilities: { peerLinks: false } },
+    providers: [],
+    usageLimitSources: [],
+  } as unknown as ServerConfig);
+  const paste = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Paste SSH fixture",
+  );
+  expect(paste).toBeDefined();
+  act(() => paste!.click());
+  expect(mocks.confirm).toHaveBeenCalledWith(
+    expect.objectContaining({ confirmText: "Import key" }),
+  );
+  expect(mocks.editDraft).not.toHaveBeenCalled();
+  expect(mocks.uploadText).not.toHaveBeenCalled();
+  expect(JSON.stringify(mocks.confirm.mock.calls)).not.toContain("BEGIN OPENSSH");
 });
 
 describe("ThreadComposer unauthenticated Antigravity sign-in action", () => {

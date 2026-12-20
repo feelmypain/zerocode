@@ -46,6 +46,7 @@ import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import * as ProjectActionRequests from "../project/ProjectActionRequests.ts";
+import { SshAgentRequests } from "../ssh/SshAgentRequests.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
@@ -273,7 +274,10 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(
         Layer.merge(
           Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-          Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
+          Layer.merge(
+            Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
+            Layer.mock(SshAgentRequests)({}),
+          ),
         ),
       ),
       Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
@@ -359,7 +363,10 @@ const makeLaptop = Effect.gen(function* () {
           followUp: (_scope, _environmentId, _request, sent) => Effect.succeed(sent),
         }),
         Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-        Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
+        Layer.merge(
+          Layer.mock(ProjectActionRequests.ProjectActionRequests)({}),
+          Layer.mock(SshAgentRequests)({}),
+        ),
       ),
     ),
     Layer.fresh,

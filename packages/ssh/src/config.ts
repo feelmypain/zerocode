@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 
 import { SshHostDiscoveryError } from "./errors.ts";
+import { parseSshDestination } from "@zerocode/contracts/ssh";
 
 const NO_HOSTS: ReadonlyArray<string> = [] as const;
 
@@ -160,7 +161,7 @@ type HostCondition = ReadonlyArray<string> | null;
 interface HostRule {
   readonly conditions: ReadonlyArray<HostCondition>;
   // null: an unreadable Include that may set any directive.
-  readonly directive: "hostname" | "port" | null;
+  readonly directive: "hostname" | "port" | "user" | null;
   readonly value: string | null;
 }
 
@@ -181,7 +182,7 @@ function matchesHostPatterns(alias: string, patterns: ReadonlyArray<string>): bo
 
 function resolveConfiguredValue(
   alias: string,
-  directive: "hostname" | "port",
+  directive: "hostname" | "port" | "user",
   rules: ReadonlyArray<HostRule>,
 ) {
   for (const rule of rules) {
@@ -249,10 +250,10 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
       }
     } else if (directive === "match") {
       condition = null;
-    } else if (directive === "hostname") {
+    } else if (directive === "hostname" || directive === "user") {
       hostNameRules.push({
         conditions,
-        directive: "hostname",
+        directive,
         value: args?.length === 1 ? args[0]! : null,
       });
     } else if (directive === "port") {
@@ -363,7 +364,7 @@ const readKnownHosts = Effect.fnUntraced(function* (filePath: string) {
 });
 
 export const discoverSshHosts = Effect.fnUntraced(
-  function* (input: { readonly homeDir?: string }) {
+  function* (input: { readonly homeDir?: string; readonly resolveDestinations?: boolean }) {
     const path = yield* Path.Path;
     const env = yield* Config.all({
       home: Config.String("HOME").pipe(Config.option),
@@ -404,8 +405,10 @@ export const discoverSshHosts = Effect.fnUntraced(
       discovered.set(alias, {
         alias,
         hostname: hostname ?? alias,
-        username: null,
-        port: null,
+        username: input.resolveDestinations
+          ? (resolveConfiguredValue(alias, "user", hostNameRules) ?? null)
+          : null,
+        port: input.resolveDestinations && port !== "*" ? Number(port) : null,
         source: "ssh-config",
       });
     }
@@ -442,3 +445,20 @@ export const discoverSshHosts = Effect.fnUntraced(
       }),
   ),
 );
+
+export const discoverSshDestinations = Effect.fn("ssh.discoverDestinations")(function* (
+  homeDir?: string,
+) {
+  const hosts = yield* discoverSshHosts({
+    resolveDestinations: true,
+    ...(homeDir ? { homeDir } : {}),
+  });
+  const destinations = new Set<string>();
+  for (const { hostname, username, port } of hosts) {
+    const host = hostname.includes(":") ? "[" + hostname + "]" : hostname;
+    const destination =
+      (username ? username + "@" : "") + host + (port !== null && port !== 22 ? ":" + port : "");
+    if (parseSshDestination(destination)) destinations.add(destination);
+  }
+  return [...destinations];
+});

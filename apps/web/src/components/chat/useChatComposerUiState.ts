@@ -43,7 +43,7 @@ import {
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { ComposerCommandMenuControllerHandle } from "./ComposerCommandMenuController";
 import { isInsideRestingComposerControlScope } from "./composerEventScope";
-import { getComposerPromptLengthValidationMessage } from "./composerSubmission";
+import { getComposerSubmissionValidationMessage } from "./composerSubmission";
 
 interface ChatComposerUiStateInput {
   readonly environmentId: EnvironmentId;
@@ -204,7 +204,10 @@ export function useChatComposerUiState(input: ChatComposerUiStateInput) {
   }
 
   if (composerSubmissionError !== null) {
-    const nextError = getComposerPromptLengthValidationMessage(prompt, m);
+    const nextError = getComposerSubmissionValidationMessage(
+      { prompt, submissionTarget: "provider-turn" },
+      m,
+    );
     if (nextError !== composerSubmissionError) {
       setComposerSubmissionError(nextError);
     }

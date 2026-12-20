@@ -200,6 +200,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   setConnectionCatalog: (catalog) =>
     ipcRenderer.invoke(IpcChannels.SET_CONNECTION_CATALOG_CHANNEL, catalog),
   discoverSshHosts: () => ipcRenderer.invoke(IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL),
+  sshRequest: (action) => ipcRenderer.invoke(IpcChannels.SSH_REQUEST_CHANNEL, action),
+  onSshEvent: (listener) => {
+    const receive = (
+      _event: Electron.IpcRendererEvent,
+      value: import("@zerocode/contracts/ssh").SshEvent,
+    ) => listener(value);
+    ipcRenderer.on(IpcChannels.SSH_EVENT_CHANNEL, receive);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.SSH_EVENT_CHANNEL, receive);
+    };
+  },
   resolveSshHost: (alias) => ipcRenderer.invoke(IpcChannels.RESOLVE_SSH_HOST_CHANNEL, alias),
   ensureSshEnvironment: async (target, options) =>
     unwrapEnsureSshEnvironmentResult(

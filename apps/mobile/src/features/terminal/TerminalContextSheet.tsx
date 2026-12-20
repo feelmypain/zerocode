@@ -1,4 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
+import { containsPrivateKey } from "@zerocode/contracts/ssh";
 import {
   ComposerContextId,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
@@ -36,6 +37,13 @@ export function TerminalContextSheet(props: {
   const tooLarge = selectedText.length > COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS;
   const attach = () => {
     if (!selectedText.trim() || tooLarge) return;
+    if (containsPrivateKey(selectedText)) {
+      Dialog.alert(
+        gt("Keep private keys out of chat"),
+        gt("Select lines that do not contain a private key."),
+      );
+      return;
+    }
     const record = {
       version: 1 as const,
       kind: "terminal" as const,

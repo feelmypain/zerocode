@@ -1,5 +1,7 @@
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { containsPrivateKey } from "@zerocode/contracts/ssh";
+import { SshAgentNotice } from "../ssh/SshAgentNotice";
 import type { ComposerTextPaste } from "../../native/ZeroCodeComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentThreadShell } from "@zerocode/client-runtime/state/shell";
@@ -593,6 +595,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
+  function warnPrivateKey() {
+    Dialog.confirm({
+      title: gt("Keep private keys out of chat"),
+      message: gt(
+        "This looks like a private key. Use the SSH key importer to keep it on this device.",
+      ),
+      confirmText: gt("Import key"),
+      onConfirm: () => navigation.dispatch(StackActions.push("SshHosts", { importKey: true })),
+    });
+  }
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
@@ -607,6 +619,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     inFlightThreadIdsRef.current.add(threadKey);
     await inputRef.current?.flushPendingInput();
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    if (containsPrivateKey(draftAtSend.text)) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      warnPrivateKey();
+      return;
+    }
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
       return (
@@ -818,6 +835,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       selection={composerMenu.selection}
       onChangeText={(text) => {
         perfProbe?.key();
+        if (containsPrivateKey(text)) {
+          warnPrivateKey();
+          return;
+        }
         if (!isSubmissionLocked) props.onChangeDraftMessage(text);
       }}
       onSelectionChange={composerMenu.onSelectionChange}
@@ -833,6 +854,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       onPasteImagesPending={(delta) => setPendingNativeImageCount((count) => count + delta)}
       onPasteText={(paste) => {
         if (isSubmissionLocked) return;
+        if (containsPrivateKey(paste.text)) {
+          warnPrivateKey();
+          return;
+        }
         const insertPaste = () => {
           const insertion = replaceTextSelection({
             value: paste.value,
@@ -939,6 +964,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
+        {!props.isDraft &&
+        !props.hidden &&
+        props.canOperateThread &&
+        props.serverConfig?.sshWorkspace === true ? (
+          <SshAgentNotice
+            environmentId={props.environmentId}
+            threadId={props.selectedThread.id}
+            threadTitle={props.selectedThread.title}
+          />
+        ) : null}
         {!isSubmissionLocked &&
         composerMenu.trigger &&
         (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request") ? (

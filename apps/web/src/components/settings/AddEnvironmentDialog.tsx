@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@zerocode/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { pipe } from "effect/Function";
 import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -530,6 +531,14 @@ export function AddEnvironmentDialog({
   );
   const renderSshFields = () => (
     <div className="space-y-4">
+      {!routeTarget ? (
+        <p className="text-sm text-muted-foreground">
+          <T>This starts ZeroCode on the remote machine. Only need a shell?</T>{" "}
+          <Link className="text-foreground underline underline-offset-2" to="/ssh">
+            <T>Open SSH terminal</T>
+          </Link>
+        </p>
+      ) : null}
       <div className="space-y-3">
         <div className="block">
           <label
