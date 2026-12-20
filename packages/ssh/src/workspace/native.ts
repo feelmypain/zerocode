@@ -130,7 +130,11 @@ if (!worker.isMainThread) process.on("exit", code => {
 ask();
 `;
 
-export async function openAskpass(cwd: string, ask: (prompt: string) => Promise<string | null>) {
+export async function openAskpass(
+  cwd: string,
+  sshVersion: string,
+  ask: (prompt: string) => Promise<string | null>,
+) {
   const channel = windows
     ? "\\\\.\\pipe\\zerocode-ssh-" + randomId()
     : NodePath.join(NodeOS.tmpdir().length > 46 ? "/tmp" : NodeOS.tmpdir(), "zc-ssh-" + randomId());
@@ -151,12 +155,15 @@ export async function openAskpass(cwd: string, ask: (prompt: string) => Promise<
   delete env.ZEROCODE_SSH_AUTH_SECRET;
   if (NodeSea.isSea()) env.NODE_OPTIONS = '--require "' + helper.replaceAll("\\", "/") + '"';
   await NodeFSP.writeFile(helper, askpassScript, { flag: "wx", mode: 0o600 });
-  if (windows) {
+  // Git for Windows runs portable OpenSSH under MSYS, which execs one path.
+  // Microsoft's Win32 port instead takes a Windows command line.
+  if (windows && !/^OpenSSH_\d/u.test(sshVersion)) {
     env.SSH_ASKPASS = '"' + executable + '" "' + helper + '"';
   } else {
     env.ZC_ASK_NODE = executable;
     env.ZC_ASK_HELPER = helper;
-    env.SSH_ASKPASS = NodePath.join(cwd, "askpass");
+    const launcher = NodePath.join(cwd, "askpass");
+    env.SSH_ASKPASS = windows ? launcher.replaceAll("\\", "/") : launcher;
     await NodeFSP.writeFile(
       env.SSH_ASKPASS,
       '#!/bin/sh\nexec "$ZC_ASK_NODE" "$ZC_ASK_HELPER" "$@"\n',

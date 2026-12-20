@@ -1,5 +1,16 @@
 import * as Schema from "effect/Schema";
 
+export const sshHybridExchanges: readonly string[] = [
+  "mlkem768x25519-sha256",
+  "mlkem768nistp256-sha256",
+  "mlkem1024nistp384-sha384",
+  "sntrup761x25519-sha512",
+  "sntrup761x25519-sha512@openssh.com",
+];
+export const isSshHybridExchange = (name: string) => sshHybridExchanges.includes(name);
+export const sshHybridKeyTypes: readonly string[] = ["mldsa44-ed25519", "mldsa87-p384"];
+export const isSshHybridKey = (name: string) => sshHybridKeyTypes.includes(name);
+
 const text = Schema.String.check(
   Schema.isMaxLength(256),
   Schema.isPattern(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u),

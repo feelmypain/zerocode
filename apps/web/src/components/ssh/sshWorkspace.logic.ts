@@ -1,5 +1,7 @@
 import {
   containsPrivateKey,
+  isSshHybridExchange,
+  isSshHybridKey,
   parseSshDestination,
   SshHost,
   type SshCatalog,
@@ -47,18 +49,6 @@ export function resolveAddress(draft: HostDraft): HostDraft {
   };
 }
 
-export function hybridExchange(kex: string) {
-  return (
-    kex === "mlkem768x25519-sha256" ||
-    kex === "sntrup761x25519-sha512" ||
-    kex === "sntrup761x25519-sha512@openssh.com"
-  );
-}
-
-export function hybridSigning(algorithm: string) {
-  return algorithm === "mldsa44-ed25519" || algorithm === "mldsa87-p384";
-}
-
 export function checkSshHost(draft: HostDraft, catalog: SshCatalog, resolve: MessageResolver = m) {
   const fields = resolveAddress(draft);
   const capabilities = catalog.capabilities;
@@ -97,13 +87,13 @@ export function checkSshHost(draft: HostDraft, catalog: SshCatalog, resolve: Mes
     );
   if (
     (host.policy === "require-pq" || host.policy === "strict-hybrid") &&
-    !capabilities.kex.some(hybridExchange)
+    !capabilities.kex.some(isSshHybridExchange)
   ) {
     return resolve(msg("This SSH client does not support a hybrid key exchange."));
   }
   if (
     host.policy === "strict-hybrid" &&
-    !(key && hybridSigning(key.algorithm) && capabilities.keyTypes.includes(key.algorithm))
+    !(key && isSshHybridKey(key.algorithm) && capabilities.keyTypes.includes(key.algorithm))
   ) {
     return resolve(
       msg("Strict hybrid requires a supported hybrid sign-in key and server identity."),

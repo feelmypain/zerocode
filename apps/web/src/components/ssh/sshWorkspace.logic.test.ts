@@ -107,6 +107,17 @@ describe("SSH host editor", () => {
       ),
     ).toMatchObject({ policy: "strict-hybrid" });
   });
+  it.each(["mlkem768nistp256-sha256", "mlkem1024nistp384-sha384"])(
+    "recognizes %s as hybrid when supported by the machine",
+    (algorithm) => {
+      const capabilities = { ...catalog.capabilities, kex: [algorithm] };
+      expect(
+        checkSshHost({ ...draft, policy: "require-pq" }, { ...catalog, capabilities }),
+      ).toMatchObject({
+        policy: "require-pq",
+      });
+    },
+  );
   it("groups favorites and recent hosts, keeping unmatched group references accessible", () => {
     const hosts = [
       { ...host, id: "old", groupId: "g", lastUsedAt: "2026-01-01" },

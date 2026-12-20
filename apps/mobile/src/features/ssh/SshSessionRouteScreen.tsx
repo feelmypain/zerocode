@@ -8,6 +8,7 @@ import { terminalOutputReplay, terminalOutputText } from "@zerocode/client-runti
 import type { EnvironmentId } from "@zerocode/contracts";
 import {
   containsPrivateKey,
+  isSshHybridExchange,
   type SshCatalog,
   type SshKey,
   type SshPrompt,
@@ -431,7 +432,7 @@ function SessionView({ params, origin }: { params: Params; origin: SshOrigin }) 
     if (hasNativeTerminalSurface()) setCaptureRequest((n) => n + 1);
     else setCaptured(terminalOutputText(view.buffer.output).slice(-4096));
   };
-  const classical = Boolean(session?.kex && !/^(mlkem|sntrup)/i.test(session.kex));
+  const classical = Boolean(session?.kex && !isSshHybridExchange(session.kex));
   const openInstall = () => {
     void transport
       .request({ type: "catalog" })

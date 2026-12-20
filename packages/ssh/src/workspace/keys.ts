@@ -99,7 +99,7 @@ export async function createKey(
   const cwd = await NodeFSP.mkdtemp(NodePath.join(root, "key-"));
   const file = NodePath.join(cwd, "identity");
   try {
-    const helper = await openAskpass(cwd, async (prompt) => {
+    const helper = await openAskpass(cwd, capabilities.version, async (prompt) => {
       if (!generate && /old passphrase/i.test(prompt)) return action.passphrase;
       if (!/passphrase/i.test(prompt)) return null;
       return passphrase;
@@ -196,7 +196,7 @@ export async function exportKey(
     const body = await NodeFSP.readFile(keyPath(root, key.id), "utf8");
     verifyEncryption(body);
     await NodeFSP.writeFile(NodePath.join(cwd, "identity"), body, { mode: 0o600, flag: "wx" });
-    const helper = await openAskpass(cwd, async (prompt) =>
+    const helper = await openAskpass(cwd, capabilities.version, async (prompt) =>
       /passphrase/i.test(prompt) ? action.passphrase : null,
     );
     try {

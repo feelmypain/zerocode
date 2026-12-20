@@ -1,6 +1,8 @@
 import {
   SshHost,
   containsPrivateKey,
+  isSshHybridExchange,
+  isSshHybridKey,
   parseSshDestination,
   type SshAgentRequest,
   type SshCatalog,
@@ -87,14 +89,12 @@ export function SshHostForm({
     cipher: cipher || undefined,
     lastUsedAt: initial?.lastUsedAt,
   };
-  const pq = capabilities.kex.some((k) => /^(mlkem|sntrup)/i.test(k));
+  const pq = capabilities.kex.some(isSshHybridExchange);
   const policies: { id: SshHost["policy"]; label: string }[] = [
     { id: "auto", label: gt("Automatic") },
   ];
   if (pq) policies.push({ id: "require-pq", label: gt("Require post-quantum exchange") });
-  const hybrid: readonly string[] = capabilities.keyTypes.filter(
-    (type) => type === "mldsa44-ed25519" || type === "mldsa87-p384",
-  );
+  const hybrid = capabilities.keyTypes.filter(isSshHybridKey);
   if (pq && hybrid.length) policies.push({ id: "strict-hybrid", label: gt("Strict hybrid") });
   if (capabilities.kex.length || capabilities.ciphers.length)
     policies.push({ id: "custom", label: gt("Custom") });

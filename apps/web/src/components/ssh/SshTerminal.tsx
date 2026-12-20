@@ -4,7 +4,12 @@ import {
   AuthTerminalOperateScope,
   type ScopedThreadRef,
 } from "@zerocode/contracts";
-import { containsPrivateKey, type SshHost, type SshSession } from "@zerocode/contracts/ssh";
+import {
+  containsPrivateKey,
+  isSshHybridExchange,
+  type SshHost,
+  type SshSession,
+} from "@zerocode/contracts/ssh";
 import { T, useGT, Var } from "gt-react";
 import {
   EllipsisIcon,
@@ -46,7 +51,7 @@ import {
   useSshAttachment,
 } from "./sshAttachment";
 import { streamSshTerminal } from "./sshTerminalOutput";
-import { hybridExchange, plainSshOutput, sshAddress } from "./sshWorkspace.logic";
+import { plainSshOutput, sshAddress } from "./sshWorkspace.logic";
 import { reportSshError, type SshWorkspace } from "./useSshWorkspace";
 
 function useSshTerminal(workspace: SshWorkspace, session: SshSession, enabled: boolean) {
@@ -392,7 +397,7 @@ export function SshTerminal({
           <T>Connecting…</T>
         </div>
       )}
-      {status === "connected" && session.kex && !hybridExchange(session.kex) && (
+      {status === "connected" && session.kex && !isSshHybridExchange(session.kex) && (
         <div className="flex items-center gap-2 border-b bg-warning-surface px-3 py-2 text-xs text-warning-foreground">
           <TriangleAlertIcon className="size-4 shrink-0" />
           <T>This session uses classical key exchange without post-quantum protection.</T>

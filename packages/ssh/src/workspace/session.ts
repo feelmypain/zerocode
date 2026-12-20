@@ -3,14 +3,15 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeTimers from "node:timers";
-import type {
-  SshAction,
-  SshCapabilities,
-  SshEvent,
-  SshHost,
-  SshKey,
-  SshPrompt,
-  SshSession,
+import {
+  isSshHybridExchange,
+  type SshAction,
+  type SshCapabilities,
+  type SshEvent,
+  type SshHost,
+  type SshKey,
+  type SshPrompt,
+  type SshSession,
 } from "@zerocode/contracts/ssh";
 import { retainedTerminalHistory } from "@zerocode/contracts/terminal";
 import type { PtyProcess } from "@zerocode/shared/PtyAdapter";
@@ -31,7 +32,6 @@ import {
   commandErrors,
   firstUseFingerprint,
   inspectLog,
-  isPq,
   securityOptions,
   sshArgs,
   sshFailure,
@@ -266,7 +266,7 @@ export class SshTerminal {
       }
       signal.throwIfAborted();
       let acceptedFingerprint: string | undefined;
-      const helper = await openAskpass(cwd, async (prompt) => {
+      const helper = await openAskpass(cwd, this.#options.capabilities.version, async (prompt) => {
         if (trusted) return this.#credential(prompt, host.auth);
         const fingerprint = firstUseFingerprint(prompt);
         if (!fingerprint) return null;
@@ -331,7 +331,9 @@ export class SshTerminal {
             fail("The server did not verify the selected SSH key.");
           if (
             host.policy === "strict-hybrid" &&
-            (!details.kex || !isPq(details.kex) || !details.hostKey?.startsWith("ssh-mldsa"))
+            (!details.kex ||
+              !isSshHybridExchange(details.kex) ||
+              !details.hostKey?.startsWith("ssh-mldsa"))
           )
             fail("OpenSSH could not confirm strict hybrid authentication.");
           if (releaseTrust) {
@@ -423,7 +425,9 @@ export class SshTerminal {
       cwd = await NodeFSP.mkdtemp(NodePath.join(root, "install-"));
       await NodeFSP.copyFile(this.trustFile, NodePath.join(cwd, "trusted"));
       let auth = host.auth;
-      const helper = await openAskpass(cwd, async (prompt) => this.#credential(prompt, auth));
+      const helper = await openAskpass(cwd, capabilities.version, async (prompt) =>
+        this.#credential(prompt, auth),
+      );
       try {
         const args = { cwd, env: helper.env, signal, timeout: 140_000 };
         const line = key.publicKey.split(" ").slice(0, 2).join(" ");

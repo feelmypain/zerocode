@@ -1,11 +1,17 @@
-import type { SshCapabilities, SshHost, SshKey, SshSession } from "@zerocode/contracts/ssh";
+import {
+  isSshHybridExchange,
+  sshHybridExchanges,
+  sshHybridKeyTypes,
+  type SshCapabilities,
+  type SshHost,
+  type SshKey,
+  type SshSession,
+} from "@zerocode/contracts/ssh";
 import { wireAlgorithms } from "./keys.ts";
 import { fail, run, windows } from "./native.ts";
 
 const exchangePreference = [
-  "mlkem768x25519-sha256",
-  "sntrup761x25519-sha512",
-  "sntrup761x25519-sha512@openssh.com",
+  ...sshHybridExchanges,
   "curve25519-sha256",
   "curve25519-sha256@libssh.org",
   "ecdh-sha2-nistp256",
@@ -21,10 +27,6 @@ const ciphers = [
   "aes256-gcm@openssh.com",
   "aes128-gcm@openssh.com",
 ];
-const hybridKeys = ["mldsa44-ed25519", "mldsa87-p384"];
-const pqExchanges = new Set(exchangePreference.slice(0, 3));
-
-export const isPq = (algorithm: string) => pqExchanges.has(algorithm);
 
 export async function inspectOpenSsh(): Promise<SshCapabilities> {
   const [version, exchanges, types, cipherTypes, putty, agent] = await Promise.all([
@@ -59,7 +61,7 @@ export function securityOptions(host: SshHost, caps: SshCapabilities, key: SshKe
   if (!caps.kex.length || !caps.ciphers.length)
     fail("Install a current OpenSSH client on the connecting machine.");
   const requirePq = host.policy === "require-pq" || host.policy === "strict-hybrid";
-  const exchanges = requirePq ? caps.kex.filter(isPq) : caps.kex;
+  const exchanges = requirePq ? caps.kex.filter(isSshHybridExchange) : caps.kex;
   if (!exchanges.length) fail("This OpenSSH client cannot enforce post-quantum exchange.");
   if (host.policy === "custom" && !host.kex && !host.cipher)
     fail("Choose a supported key exchange or cipher.");
@@ -76,7 +78,7 @@ export function securityOptions(host: SshHost, caps: SshCapabilities, key: SshKe
     "Ciphers=" + (host.cipher ?? caps.ciphers.join(",")),
   ];
   if (host.policy === "strict-hybrid") {
-    const supported = hybridKeys.filter((type) => caps.keyTypes.includes(type));
+    const supported = sshHybridKeyTypes.filter((type) => caps.keyTypes.includes(type));
     if (host.auth !== "key" || !key || !supported.includes(key.algorithm)) {
       fail("Strict hybrid requires a supported ML-DSA hybrid sign-in key and server key.");
     }

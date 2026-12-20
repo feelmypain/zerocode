@@ -1,4 +1,10 @@
-import { type SshAgentRequest, type SshGroup, type SshHost } from "@zerocode/contracts/ssh";
+import {
+  isSshHybridExchange,
+  isSshHybridKey,
+  type SshAgentRequest,
+  type SshGroup,
+  type SshHost,
+} from "@zerocode/contracts/ssh";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ChevronRightIcon, KeyRoundIcon, PlusIcon, SearchIcon, TerminalIcon } from "lucide-react";
 import { useState } from "react";
@@ -12,14 +18,7 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { SshFailure, SshField, SshGroupDialog, SshSelect } from "./SshControls";
 import { SshKeyDialog } from "./SshKeys";
-import {
-  checkSshHost,
-  type HostDraft,
-  hybridExchange,
-  hybridSigning,
-  resolveAddress,
-  sshAddress,
-} from "./sshWorkspace.logic";
+import { checkSshHost, type HostDraft, resolveAddress, sshAddress } from "./sshWorkspace.logic";
 import { sshError, type SshWorkspace } from "./useSshWorkspace";
 
 type HostAction = "save" | "once" | "connect";
@@ -139,8 +138,8 @@ export function SshHostEditor({
       setError(sshError(cause));
     }
   };
-  const hasHybrid = capabilities.kex.some(hybridExchange);
-  const supportsStrict = hasHybrid && capabilities.keyTypes.some(hybridSigning);
+  const hasHybrid = capabilities.kex.some(isSshHybridExchange);
+  const supportsStrict = hasHybrid && capabilities.keyTypes.some(isSshHybridKey);
   const policies = [
     { value: "auto" as const, label: gt("Automatic") },
     {

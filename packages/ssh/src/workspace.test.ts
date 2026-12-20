@@ -70,18 +70,35 @@ function askFromHelper(input: PtySpawnInput, question: string) {
 }
 
 describe("SSH workspace", () => {
+  it("uses a single executable path for portable OpenSSH, including Git for Windows", async () => {
+    await isolated(async (directory) => {
+      const relay = await openAskpass(directory, "OpenSSH_10.6p2", async () => null);
+      try {
+        const launcher = NodePath.join(directory, "askpass");
+        expect(relay.env.SSH_ASKPASS).toBe(windows ? launcher.replaceAll("\\", "/") : launcher);
+        expect(relay.env.ZC_ASK_NODE).toBe(NodeProcess.execPath);
+        expect(relay.env.ZC_ASK_HELPER).toBe(NodePath.join(directory, "askpass.cjs"));
+        expect(await NodeFSP.readFile(launcher, "utf8")).toContain('"$ZC_ASK_HELPER" "$@"');
+      } finally {
+        relay.close();
+      }
+    });
+  });
+
   it("preserves OpenSSH prompts when the standalone CLI preloads the helper", async () => {
     await isolated(async (directory) => {
       const fixture = NodePath.join(directory, "standalone.cjs");
       await NodeFSP.writeFile(fixture, "require('node:sea').isSea = () => true;");
       const helper = NodePath.join(directory, "askpass.cjs");
       const prompts: string[] = [];
-      const relay = await openAskpass(directory, async (prompt) => {
+      const relay = await openAskpass(directory, "OpenSSH_for_Windows_9.5p1", async (prompt) => {
         prompts.push(prompt);
         return "example";
       });
       try {
         const question = "Enter passphrase (empty for no passphrase): ";
+        if (windows)
+          expect(relay.env.SSH_ASKPASS).toBe('"' + NodeProcess.execPath + '" "' + helper + '"');
         const preload = [fixture, helper].map(
           (path) => '--require "' + path.replaceAll("\\", "/") + '"',
         );
@@ -116,6 +133,18 @@ describe("SSH workspace", () => {
     ).toBeUndefined();
     expect(firstUseFingerprint("ED25519 key fingerprint is: " + fingerprint)).toBeUndefined();
     expect(firstUseFingerprint(prompt("Enter password"))).toBeUndefined();
+  });
+
+  it("limits required hybrid exchange to supported SSH algorithms", () => {
+    const supported = [
+      "mlkem768nistp256-sha256",
+      "mlkem1024nistp384-sha384",
+      "sntrup761x25519-sha512",
+    ];
+    const kex = [classical, ...supported, "mlkem-unknown"];
+    expect(
+      securityOptions({ ...host, policy: "require-pq" }, { ...caps, kex }, undefined),
+    ).toContain("KexAlgorithms=" + supported.join(","));
   });
 
   it("enforces the selected algorithm restrictions in OpenSSH", () => {
