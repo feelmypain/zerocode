@@ -1,9 +1,5 @@
 // User-wide ~/.pi/agent state makes continuation identity use default instance grouping.
-import {
-  ProviderDriverKind,
-  type OrchestrationV2ProviderCapabilities,
-  type ServerProvider,
-} from "@zerocode/contracts";
+import { ProviderDriverKind, type ServerProvider } from "@zerocode/contracts";
 import { PiSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -16,6 +12,7 @@ import * as ProviderLatestVersions from "@zerocode/provider-core/server/Provider
 import * as ProviderHost from "@zerocode/provider-core/server/ProviderHost";
 import { makeLazyProviderAdapter } from "@zerocode/provider-core/server/adapterDriver";
 import { turnScopedSelectionTransition } from "@zerocode/provider-core/server/selectionTransition";
+import { PiProviderCapabilitiesV2 } from "./capabilities.ts";
 import { piUsageReader } from "./usage.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
 import type { PiAdapterV2DriverEnv } from "./adapter.ts";
@@ -54,99 +51,6 @@ const UPDATE = makePackageManagedProviderMaintenanceResolver({
   mise: { tool: "pi" },
   nativeUpdate: { args: ["update", "--self"] },
 });
-
-const PI_PROVIDER_CAPABILITIES = {
-  runtimePolicy: { enforcement: "client-boundary" },
-  sessions: {
-    supportsMultipleProviderThreadsPerSession: false,
-    supportsModelSwitchInSession: true,
-    supportsProviderSwitchingViaHandoff: true,
-    supportsRuntimeModeSwitchInSession: false,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: true,
-    canReadThreadSnapshot: true,
-    canRollbackThread: true,
-    canForkThread: true,
-    canForkFromTurn: true,
-    canForkFromSubagentThread: false,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: false,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt: true,
-    supportsNativeResume: false,
-    supportsActiveSteering: true,
-    supportsSteeringByInterruptRestart: false,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "strong",
-  },
-  streaming: {
-    streamsAssistantText: true,
-    streamsReasoning: true,
-    streamsToolOutput: true,
-    streamsPlanText: false,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: true,
-    supportsDynamicToolCallbacks: false,
-  },
-  approvals: {
-    supportsCommandApproval: true,
-    supportsFileReadApproval: false,
-    supportsFileChangeApproval: true,
-    supportsApplyPatchApproval: false,
-    approvalsHaveNativeRequestIds: true,
-    approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: false,
-  },
-  planning: {
-    emitsPlanUpdated: false,
-    emitsTodoList: false,
-    emitsProposedPlan: false,
-    supportsStructuredQuestions: true,
-    planDeltasHaveItemIds: false,
-  },
-  subagents: {
-    supportsSubagents: true,
-    exposesSubagentThreadIds: false,
-    emitsSubagentLifecycle: true,
-    canWaitForSubagents: false,
-    canCloseSubagents: false,
-    canForkSubagentThread: false,
-  },
-  context: {
-    acceptsSystemContext: false,
-    acceptsDeveloperContext: false,
-    acceptsSyntheticUserContext: true,
-    canGenerateSummaries: false,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: true,
-    supportsNestedCheckpointScopes: false,
-    providerCanRollbackConversation: true,
-    providerRollbackReturnsSnapshot: true,
-    providerCanReadConversationSnapshot: true,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "weak",
-    nativeItemIds: "strong",
-    nativeRequestIds: "strong",
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 
 export type PiDriverEnv =
   | PiAdapterV2DriverEnv
@@ -226,7 +130,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       instanceId,
       driver: DRIVER_KIND,
       getCapabilities: Effect.fn("PiAdapter.getCapabilities")(() =>
-        Effect.succeed(PI_PROVIDER_CAPABILITIES),
+        Effect.succeed(PiProviderCapabilitiesV2),
       ),
       planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(() =>
         Effect.succeed(turnScopedSelectionTransition()),

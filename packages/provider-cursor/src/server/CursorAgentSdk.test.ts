@@ -88,12 +88,16 @@ const cursorSdkMock = vi.hoisted(() => {
   });
 
   const sqliteOpen = vi.fn<() => Promise<unknown>>(async () => undefined);
+  const createAgentPlatform = vi.fn(async (_options: { localStore?: unknown }) => ({
+    prewarmLocalWorkspace: async () => async () => {},
+  }));
 
   return {
     agentClose,
     cancelRun,
     closeExecutionOrder,
     create,
+    createAgentPlatform,
     listRuns,
     resume,
     runOperations,
@@ -122,7 +126,7 @@ vi.mock("./sdk.ts", () => ({
         list: vi.fn(async () => []),
       },
     },
-    createAgentPlatform: vi.fn(),
+    createAgentPlatform: cursorSdkMock.createAgentPlatform,
   }),
   loadCursorSqlite: () => ({ SqliteLocalAgentStore: { open: cursorSdkMock.sqliteOpen } }),
 }));
@@ -515,11 +519,14 @@ describe("CursorAgentSdkRunner", () => {
         cursorSdkMock.sqliteOpen.mockClear();
         cursorSdkMock.sqliteOpen.mockResolvedValueOnce(fakeStore);
         cursorSdkMock.create.mockClear();
+        cursorSdkMock.createAgentPlatform.mockClear();
 
         const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
         const session = yield* runner.open({
           operation: "create",
-          options: { local: { cwd: "/workspace/cursor-store-test" } },
+          options: {
+            local: { cwd: "/workspace/cursor-store-test", sandboxOptions: { enabled: false } },
+          },
           threadId: ThreadId.make("thread-cursor-agent-sdk-store"),
           providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-store"),
         });
@@ -539,6 +546,10 @@ describe("CursorAgentSdkRunner", () => {
         const peerOptions = cursorSdkMock.create.mock.calls[1]?.[0] as typeof passedOptions;
         const passedStore = passedOptions?.local?.store;
         assert.strictEqual(passedStore, fakeStore);
+        assert.strictEqual(
+          cursorSdkMock.createAgentPlatform.mock.calls[0]?.[0].localStore,
+          fakeStore,
+        );
         assert.strictEqual(peerOptions?.local?.store, passedStore);
         assert.strictEqual(passedStore?.persistRunEvents, false);
         assert.equal(dispose.mock.calls.length, 0);

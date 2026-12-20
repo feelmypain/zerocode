@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Windows directory junctions do not require symlink privileges.
+import * as NodeFS from "node:fs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -14,6 +16,7 @@ import {
   RunId,
   ThreadId,
 } from "@zerocode/contracts";
+import * as HostProcess from "@zerocode/shared/HostProcess";
 import { resolveSelfInvocation } from "@zerocode/shared/nodeRuntime";
 import {
   compactDynamicToolOutput,
@@ -514,15 +517,22 @@ describe("AntigravityAdapterV2 client file system", () => {
         context("fs/read_text_file"),
       ).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(outsideRead));
-      const linkPath = path.join(workspace, "linked-secret.txt");
-      yield* fileSystem.symlink(outsideFile, linkPath);
+      const platform = yield* HostProcess.Platform;
+      const linkFile = (target: string, name: string) => {
+        const link = path.join(workspace, name);
+        if (platform !== "win32") return fileSystem.symlink(target, link).pipe(Effect.as(link));
+        return Effect.sync(() => {
+          NodeFS.symlinkSync(path.dirname(target), link, "junction");
+          return path.join(link, path.basename(target));
+        });
+      };
+      const linkPath = yield* linkFile(outsideFile, "linked-secret.txt");
       const linkedRead = yield* readTextFile(
         { sessionId: "mock-session-1", path: linkPath },
         context("fs/read_text_file"),
       ).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(linkedRead), "a read through an escaping symlink is denied");
-      const insideLink = path.join(workspace, "inside-link.ts");
-      yield* fileSystem.symlink(insidePath, insideLink);
+      const insideLink = yield* linkFile(insidePath, "inside-link.ts");
       const viaInsideLink = yield* readTextFile(
         { sessionId: "mock-session-1", path: insideLink },
         context("fs/read_text_file"),

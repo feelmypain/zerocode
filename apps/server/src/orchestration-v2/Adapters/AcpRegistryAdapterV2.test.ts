@@ -217,7 +217,9 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const replayDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-claude-lifecycle-" });
+  const replayDir = yield* fileSystem.makeTempDirectoryScoped({
+    prefix: "zerocode-claude-lifecycle-",
+  });
   const scriptPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
   );
@@ -1613,10 +1615,13 @@ describe("AcpRegistryAdapterV2", () => {
         new: stdio("Bearer opened-token"),
         load: stdio("Bearer rotated-token"),
       });
-      assert.deepEqual(yield* sessionMcpServers({ agentId: "gemini" }, { ZEROCODE_ACP_MCP_HTTP: "1" }), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
-      });
+      assert.deepEqual(
+        yield* sessionMcpServers({ agentId: "gemini" }, { ZEROCODE_ACP_MCP_HTTP: "1" }),
+        {
+          new: stdio("Bearer opened-token"),
+          load: stdio("Bearer rotated-token"),
+        },
+      );
       // Command Code cannot start the stdio bridge on Windows: it spawns MCP commands through
       // cmd.exe, which splits the unquoted ZeroCode executable path at the space.
       const commandCode = {
@@ -3256,7 +3261,8 @@ describe("AcpRegistryAdapterV2", () => {
               ...update("grandchild", {
                 sessionUpdate: "terminal_update",
                 terminalId: "nested-terminal",
-                command: "/usr/bin/node /srv/zerocode/bin.ts acp-mcp-call orchestrator_capabilities {}",
+                command:
+                  "/usr/bin/node /srv/zerocode/bin.ts acp-mcp-call orchestrator_capabilities {}",
               }),
               label: "nested-output",
             },
@@ -3832,7 +3838,9 @@ describe("AcpRegistryAdapterV2", () => {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const replayDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-copilot-lost-" });
+      const replayDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "zerocode-copilot-lost-",
+      });
       const scriptPath = yield* path.fromFileUrl(
         new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
       );
@@ -3844,16 +3852,16 @@ describe("AcpRegistryAdapterV2", () => {
         type: "emit_inbound",
         frame: { kind: "response", method, ...response },
       });
-      const start = (sessionId: string) => [
+      const initialize = [
         request("initialize"),
         respond("initialize", {
           result: { protocolVersion: 1, agentCapabilities: { loadSession: true } },
         }),
-        request("session/new"),
-        respond("session/new", { result: { sessionId } }),
       ];
       const failedPrompt = [
-        ...start("copilot-session"),
+        ...initialize,
+        request("session/new"),
+        respond("session/new", { result: { sessionId: "copilot-session" } }),
         request("session/prompt"),
         respond("session/prompt", { error }),
       ];
@@ -3865,7 +3873,7 @@ describe("AcpRegistryAdapterV2", () => {
         ? [
             failedPrompt,
             [
-              ...start("replacement-session"),
+              ...initialize,
               request("session/load", {
                 sessionId: "copilot-session",
                 cwd: "<workspace>",

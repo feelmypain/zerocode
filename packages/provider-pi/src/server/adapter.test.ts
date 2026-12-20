@@ -30,6 +30,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -3228,9 +3229,10 @@ describe("PiAdapterV2", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped();
-      const oldFile = `${dir}/original.jsonl`;
-      const unrelatedFile = `${dir}/unrelated.jsonl`;
-      const currentFile = `${dir}/current.jsonl`;
+      const path = yield* Path.Path;
+      const oldFile = path.join(dir, "original.jsonl");
+      const unrelatedFile = path.join(dir, "unrelated.jsonl");
+      const currentFile = path.join(dir, "current.jsonl");
       const header = { type: "session", version: 3 };
       const writeSession = (file: string, entries: ReadonlyArray<unknown>) =>
         fs.writeFileString(
@@ -3252,7 +3254,7 @@ describe("PiAdapterV2", () => {
         modelSelection: modelSelection("default"),
         runtimePolicy,
       });
-      const forkFile = `${dir}/forked.jsonl`;
+      const forkFile = path.join(dir, "forked.jsonl");
       forkFake.failNextFork();
       forkFake.queueState({ sessionFile: forkFile });
       fake.queueState({ sessionFile: forkFile });
@@ -3716,7 +3718,9 @@ describe("PiAdapterV2", () => {
           const bridge = yield* Effect.promise(() =>
             loadMcpBridge({ modern: true, result: { content, structuredContent: metadata } }),
           );
-          const tool = bridge.tools.find((tool) => tool.name === "mcp__zerocode__preview_snapshot")!;
+          const tool = bridge.tools.find(
+            (tool) => tool.name === "mcp__zerocode__preview_snapshot",
+          )!;
           const result = yield* Effect.promise(() => tool.execute("screenshot", {}));
           assert.deepEqual(result.structuredContent, { content, structuredContent: metadata });
           yield* fake.emit(
@@ -4577,9 +4581,10 @@ describe("PiAdapterV2", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped();
-      const original = `${dir}/z-original.jsonl`;
-      const switched = `${dir}/current.jsonl`;
-      const priorFork = `${dir}/fork.jsonl`;
+      const path = yield* Path.Path;
+      const original = path.join(dir, "z-original.jsonl");
+      const switched = path.join(dir, "current.jsonl");
+      const priorFork = path.join(dir, "fork.jsonl");
       const retained = TURN_ONE_ENTRIES;
       const labelled = scenario === "label before the discarded prompt";
       const retry = labelled || scenario === "retry after creating a recovery fork";

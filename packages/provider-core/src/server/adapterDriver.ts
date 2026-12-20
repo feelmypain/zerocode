@@ -123,6 +123,7 @@ export const ACP_BASE_PROVIDER_CAPABILITIES = {
   checkpointing: {
     appCanCheckpointFilesystem: true,
     supportsNestedCheckpointScopes: true,
+    // ACP lacks truncation. Rollback starts a fresh session and replays the kept history.
     providerCanRollbackConversation: false,
     providerRollbackReturnsSnapshot: true,
     providerCanReadConversationSnapshot: false,

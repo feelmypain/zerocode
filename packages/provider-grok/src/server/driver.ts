@@ -1,4 +1,4 @@
-import { ProviderDriverKind, type OrchestrationV2ProviderCapabilities } from "@zerocode/contracts";
+import { ProviderDriverKind } from "@zerocode/contracts";
 import { GrokSettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -11,10 +11,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderLatestVersions from "@zerocode/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@zerocode/provider-core/server/ProviderHost";
 import * as ProviderEventLoggers from "@zerocode/provider-core/server/ProviderEventLoggers";
-import {
-  ACP_BASE_PROVIDER_CAPABILITIES,
-  makeLazyProviderAdapter,
-} from "@zerocode/provider-core/server/adapterDriver";
+import { makeLazyProviderAdapter } from "@zerocode/provider-core/server/adapterDriver";
+import { GROK_PROVIDER_CAPABILITIES } from "./capabilities.ts";
 import { acpSelectionTransition } from "@zerocode/provider-core/server/selectionTransition";
 import { makeGrokTextGeneration } from "./textGeneration.ts";
 import type { GrokAdapterV2DriverEnv } from "./adapter.ts";
@@ -55,40 +53,6 @@ const decodeGrokSettings = Schema.decodeSync(GrokSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("grok");
 
-const GROK_PROVIDER_CAPABILITIES = {
-  ...ACP_BASE_PROVIDER_CAPABILITIES,
-  sessions: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.sessions,
-    supportsModelSwitchInSession: true,
-    supportsRuntimeModeSwitchInSession: false,
-  },
-  threads: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.threads,
-    canReadThreadSnapshot: true,
-    canForkThread: false,
-    canForkFromTurn: false,
-  },
-  subagents: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.subagents,
-    supportsSubagents: true,
-    exposesSubagentThreadIds: true,
-    emitsSubagentLifecycle: true,
-  },
-  tools: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.tools,
-    supportsMcpTools: true,
-  },
-  checkpointing: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.checkpointing,
-    providerCanReadConversationSnapshot: true,
-  },
-  turns: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.turns,
-    supportsActiveSteering: true,
-    activeSteeringInterruptsTools: false,
-    supportsSteeringByInterruptRestart: false,
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 // npm latest matches the stable channel installed by grok update.
 const GROK_NPM_PACKAGE = "@xai-official/grok";
 // npm 12 blocks the postinstall that moves the new binary in, yet exits 0, so allow it by env.

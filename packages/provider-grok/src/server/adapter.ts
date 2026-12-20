@@ -11,7 +11,6 @@ import {
   defaultInstanceIdForDriver,
   NonNegativeInt,
   ProviderDriverKind,
-  type OrchestrationV2ProviderCapabilities,
   type RuntimeMode,
   type ThreadTokenUsageSnapshot,
 } from "@zerocode/contracts";
@@ -78,8 +77,8 @@ import {
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
 } from "@zerocode/provider-core/server/adapterDriver";
+import { GROK_PROVIDER_CAPABILITIES } from "./capabilities.ts";
 import {
-  AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2ExtensionContext,
   type AcpAdapterV2Flavor,
@@ -93,43 +92,6 @@ const GROK_DRIVER_KIND = GROK_PROVIDER;
 export const GROK_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(GROK_DRIVER_KIND);
 const DEFAULT_GROK_SETTINGS = Schema.decodeSync(GrokSettings)({});
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
-
-const GrokProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
-  sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
-    supportsModelSwitchInSession: true,
-    supportsRuntimeModeSwitchInSession: false,
-  },
-  threads: {
-    ...AcpProviderCapabilitiesV2.threads,
-    canReadThreadSnapshot: true,
-    canForkThread: false,
-    canForkFromTurn: false,
-  },
-  subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
-    supportsSubagents: true,
-    exposesSubagentThreadIds: true,
-    emitsSubagentLifecycle: true,
-  },
-  tools: {
-    ...AcpProviderCapabilitiesV2.tools,
-    supportsMcpTools: true,
-  },
-  checkpointing: {
-    ...AcpProviderCapabilitiesV2.checkpointing,
-    providerCanReadConversationSnapshot: true,
-  },
-  turns: {
-    ...AcpProviderCapabilitiesV2.turns,
-    // `_x.ai/interject` lets the running tool finish; the model reads the message at its next step.
-    supportsActiveSteering: true,
-    activeSteeringInterruptsTools: false,
-    // Cancelling a Grok prompt kills its running foreground tool.
-    supportsSteeringByInterruptRestart: false,
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 
 const XAI_INTERJECT_METHOD = "_x.ai/interject";
 const isXAiInterjectQueued = Schema.is(
@@ -370,7 +332,7 @@ export function makeGrokAcpAdapterFlavor(
   return {
     driver: GROK_PROVIDER,
     runtimeHarness: "Grok",
-    capabilities: GrokProviderCapabilitiesV2,
+    capabilities: GROK_PROVIDER_CAPABILITIES,
     interruptPromptOnCancel: false,
     // User Stop restarts the process group; steering cancels softly to preserve background work.
     restartRuntimeAfterInterrupt: true,

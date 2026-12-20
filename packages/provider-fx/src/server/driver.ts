@@ -1,4 +1,4 @@
-import { TextGenerationError, type OrchestrationV2ProviderCapabilities } from "@zerocode/contracts";
+import { TextGenerationError } from "@zerocode/contracts";
 import { FxSettings } from "../settings.ts";
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -11,10 +11,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@zerocode/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@zerocode/provider-core/server/ProviderLatestVersions";
-import {
-  ACP_BASE_PROVIDER_CAPABILITIES,
-  makeLazyProviderAdapter,
-} from "@zerocode/provider-core/server/adapterDriver";
+import { makeLazyProviderAdapter } from "@zerocode/provider-core/server/adapterDriver";
+import { FX_PROVIDER_CAPABILITIES } from "./capabilities.ts";
 import { acpSelectionTransition } from "@zerocode/provider-core/server/selectionTransition";
 import type { FxAdapterV2DriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@zerocode/provider-core/server/errors";
@@ -48,31 +46,6 @@ import type { ProviderTextGeneration } from "@zerocode/provider-core/server/text
 import { FX_DRIVER_KIND } from "./acpSupport.ts";
 
 const decodeFxSettings = Schema.decodeSync(FxSettings);
-
-const FX_PROVIDER_CAPABILITIES = {
-  ...ACP_BASE_PROVIDER_CAPABILITIES,
-  sessions: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.sessions,
-    supportsModelSwitchInSession: true,
-  },
-  threads: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.threads,
-    canReadThreadSnapshot: true,
-  },
-  tools: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.tools,
-    supportsMcpTools: true,
-  },
-  checkpointing: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.checkpointing,
-    providerCanReadConversationSnapshot: true,
-  },
-  subagents: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.subagents,
-    supportsSubagents: true,
-    emitsSubagentLifecycle: true,
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 
 // See `supportsTextGeneration` in status.ts.
 const unsupportedTextGeneration: ProviderTextGeneration = (() => {

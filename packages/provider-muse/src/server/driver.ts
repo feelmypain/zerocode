@@ -1,8 +1,4 @@
-import {
-  ProviderDriverKind,
-  type OrchestrationV2ProviderCapabilities,
-  type ServerProvider,
-} from "@zerocode/contracts";
+import { ProviderDriverKind, type ServerProvider } from "@zerocode/contracts";
 import { MuseSettings } from "../settings.ts";
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -20,6 +16,7 @@ import * as McpProviderSessions from "@zerocode/provider-core/server/McpProvider
 import { makeLazyProviderAdapter } from "@zerocode/provider-core/server/adapterDriver";
 import { expandHomePath } from "@zerocode/provider-core/server/pathExpansion";
 import { turnScopedSelectionTransition } from "@zerocode/provider-core/server/selectionTransition";
+import { MuseProviderCapabilitiesV2 } from "./capabilities.ts";
 import { makeMuseTextGeneration } from "./textGeneration.ts";
 import { ProviderDriverError } from "@zerocode/provider-core/server/errors";
 import * as IdAllocator from "@zerocode/provider-core/server/IdAllocator";
@@ -52,99 +49,6 @@ import { withInstanceIdentity } from "@zerocode/provider-core/server/instanceIde
 
 const DRIVER_KIND = ProviderDriverKind.make("muse");
 const decodeMuseSettings = Schema.decodeSync(MuseSettings);
-
-const MUSE_PROVIDER_CAPABILITIES = {
-  runtimePolicy: { enforcement: "native" },
-  sessions: {
-    supportsMultipleProviderThreadsPerSession: false,
-    supportsModelSwitchInSession: true,
-    supportsProviderSwitchingViaHandoff: true,
-    supportsRuntimeModeSwitchInSession: false,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: true,
-    canReadThreadSnapshot: true,
-    canRollbackThread: false,
-    canForkThread: false,
-    canForkFromTurn: false,
-    canForkFromSubagentThread: false,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: true,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt: true,
-    supportsNativeResume: false,
-    supportsActiveSteering: true,
-    supportsSteeringByInterruptRestart: false,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "strong",
-  },
-  streaming: {
-    streamsAssistantText: true,
-    streamsReasoning: true,
-    streamsToolOutput: true,
-    streamsPlanText: false,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: true,
-    supportsDynamicToolCallbacks: false,
-  },
-  approvals: {
-    supportsCommandApproval: true,
-    supportsFileReadApproval: true,
-    supportsFileChangeApproval: true,
-    supportsApplyPatchApproval: false,
-    approvalsHaveNativeRequestIds: true,
-    approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: true,
-  },
-  planning: {
-    emitsPlanUpdated: true,
-    emitsTodoList: true,
-    emitsProposedPlan: false,
-    supportsStructuredQuestions: true,
-    planDeltasHaveItemIds: false,
-  },
-  subagents: {
-    supportsSubagents: true,
-    exposesSubagentThreadIds: false,
-    emitsSubagentLifecycle: true,
-    canWaitForSubagents: false,
-    canCloseSubagents: false,
-    canForkSubagentThread: false,
-  },
-  context: {
-    acceptsSystemContext: false,
-    acceptsDeveloperContext: false,
-    acceptsSyntheticUserContext: true,
-    canGenerateSummaries: false,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: true,
-    supportsNestedCheckpointScopes: false,
-    providerCanRollbackConversation: false,
-    providerRollbackReturnsSnapshot: false,
-    providerCanReadConversationSnapshot: true,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "strong",
-    nativeItemIds: "strong",
-    nativeRequestIds: "strong",
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 
 export type MuseDriverEnv =
   | IdAllocator.IdAllocatorV2
@@ -306,7 +210,7 @@ export const MuseDriver: ProviderDriver<
       instanceId,
       driver: DRIVER_KIND,
       getCapabilities: Effect.fn("MuseAdapter.getCapabilities")(() =>
-        Effect.succeed(MUSE_PROVIDER_CAPABILITIES),
+        Effect.succeed(MuseProviderCapabilitiesV2),
       ),
       planSelectionTransition: Effect.fn("MuseAdapter.planSelectionTransition")(() =>
         Effect.succeed(turnScopedSelectionTransition()),

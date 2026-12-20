@@ -1,6 +1,5 @@
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@zerocode/shared/nodeRuntime";
-import { type OrchestrationV2ProviderCapabilities } from "@zerocode/contracts";
 import { FxSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -37,8 +36,8 @@ import {
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
 } from "@zerocode/provider-core/server/adapterDriver";
+import { FX_PROVIDER_CAPABILITIES } from "./capabilities.ts";
 import {
-  AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
@@ -49,31 +48,6 @@ import type { AcpToolCallState } from "@zerocode/provider-acp/server/runtimeMode
 export { FX_DRIVER_KIND } from "./acpSupport.ts";
 
 const DEFAULT_FX_SETTINGS = Schema.decodeSync(FxSettings)({});
-
-const FxProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
-  sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
-    supportsModelSwitchInSession: true,
-  },
-  threads: {
-    ...AcpProviderCapabilitiesV2.threads,
-    canReadThreadSnapshot: true,
-  },
-  tools: {
-    ...AcpProviderCapabilitiesV2.tools,
-    supportsMcpTools: true,
-  },
-  checkpointing: {
-    ...AcpProviderCapabilitiesV2.checkpointing,
-    providerCanReadConversationSnapshot: true,
-  },
-  subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
-    supportsSubagents: true,
-    emitsSubagentLifecycle: true,
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 
 const FxSubagentRequest = Schema.Union([
   Schema.Struct({
@@ -208,7 +182,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
   return {
     driver: FX_DRIVER_KIND,
     runtimeHarness: "fx",
-    capabilities: FxProviderCapabilitiesV2,
+    capabilities: FX_PROVIDER_CAPABILITIES,
     makeRuntime: (input) =>
       makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(
         Effect.map(withFxSessionMode),

@@ -1,8 +1,4 @@
-import {
-  ProviderDriverKind,
-  TextGenerationError,
-  type OrchestrationV2ProviderCapabilities,
-} from "@zerocode/contracts";
+import { ProviderDriverKind, TextGenerationError } from "@zerocode/contracts";
 import { KiroSettings } from "../settings.ts";
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -11,10 +7,8 @@ import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type * as ProviderHost from "@zerocode/provider-core/server/ProviderHost";
-import {
-  ACP_BASE_PROVIDER_CAPABILITIES,
-  makeLazyProviderAdapter,
-} from "@zerocode/provider-core/server/adapterDriver";
+import { makeLazyProviderAdapter } from "@zerocode/provider-core/server/adapterDriver";
+import { KIRO_PROVIDER_CAPABILITIES } from "./capabilities.ts";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -48,34 +42,6 @@ const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER_KIND,
   packageName: null,
 });
-
-const KIRO_PROVIDER_CAPABILITIES = {
-  ...ACP_BASE_PROVIDER_CAPABILITIES,
-  sessions: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.sessions,
-    supportsModelSwitchInSession: true,
-  },
-  threads: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.threads,
-    canForkThread: true,
-    canForkFromTurn: true,
-  },
-  turns: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.turns,
-    supportsActiveSteering: true,
-    activeSteeringInterruptsTools: false,
-    activeSteeringAcceptsAttachments: false,
-  },
-  tools: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.tools,
-    supportsMcpTools: true,
-  },
-  subagents: {
-    ...ACP_BASE_PROVIDER_CAPABILITIES.subagents,
-    supportsSubagents: true,
-    emitsSubagentLifecycle: true,
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 
 const unsupportedTextGeneration: ProviderTextGeneration = (() => {
   const unsupported = (operation: string) =>

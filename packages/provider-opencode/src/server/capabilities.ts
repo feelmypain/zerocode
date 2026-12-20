@@ -1,0 +1,115 @@
+import type { OrchestrationV2ProviderCapabilities } from "@zerocode/contracts";
+
+export const OPENCODE_V1_PROVIDER_CAPABILITIES = {
+  sessions: {
+    // The directory-bound client/server is not safe for cross-thread pooling.
+    supportsMultipleProviderThreadsPerSession: false,
+    supportsModelSwitchInSession: true,
+    supportsProviderSwitchingViaHandoff: true,
+    supportsRuntimeModeSwitchInSession: false,
+    pendingRequestsSurviveRestart: false,
+  },
+  threads: {
+    canCreateEmptyThread: true,
+    canReadThreadSnapshot: true,
+    canRollbackThread: true,
+    canForkThread: true,
+    canForkFromTurn: true,
+    canForkFromSubagentThread: true,
+    exposesNativeThreadId: true,
+  },
+  turns: {
+    exposesNativeTurnId: false,
+    emitsTurnStarted: true,
+    emitsTurnCompleted: true,
+    supportsInterrupt: true,
+    supportsNativeResume: true,
+    supportsActiveSteering: true,
+    supportsSteeringByInterruptRestart: true,
+    supportsQueuedMessages: true,
+    terminalStatusQuality: "strong",
+  },
+  streaming: {
+    streamsAssistantText: true,
+    streamsReasoning: true,
+    streamsToolOutput: true,
+    streamsPlanText: false,
+    emitsMessageCompleted: true,
+  },
+  tools: {
+    exposesToolItemIds: true,
+    emitsToolStarted: true,
+    emitsToolCompleted: true,
+    emitsToolOutput: true,
+    supportsMcpTools: true,
+    supportsDynamicToolCallbacks: false,
+  },
+  approvals: {
+    supportsCommandApproval: true,
+    supportsFileReadApproval: true,
+    supportsFileChangeApproval: true,
+    supportsApplyPatchApproval: true,
+    approvalsHaveNativeRequestIds: true,
+    approvalCallbacksAreLiveOnly: true,
+    approvalsCanOriginateFromSubagents: true,
+  },
+  planning: {
+    emitsPlanUpdated: true,
+    emitsTodoList: true,
+    emitsProposedPlan: false,
+    supportsStructuredQuestions: true,
+    planDeltasHaveItemIds: false,
+  },
+  subagents: {
+    supportsSubagents: true,
+    exposesSubagentThreadIds: true,
+    emitsSubagentLifecycle: true,
+    canWaitForSubagents: true,
+    canCloseSubagents: false,
+    canForkSubagentThread: true,
+  },
+  context: {
+    acceptsSystemContext: false,
+    acceptsDeveloperContext: false,
+    acceptsSyntheticUserContext: true,
+    canGenerateSummaries: true,
+    canConsumeHandoffSummaries: true,
+    supportsDeltaHandoff: true,
+    supportsFullThreadHandoff: true,
+    maxRecommendedHandoffChars: null,
+  },
+  checkpointing: {
+    appCanCheckpointFilesystem: true,
+    supportsNestedCheckpointScopes: true,
+    providerCanRollbackConversation: true,
+    providerRollbackReturnsSnapshot: true,
+    providerCanReadConversationSnapshot: true,
+  },
+  identity: {
+    nativeThreadIds: "strong",
+    nativeTurnIds: "weak",
+    nativeItemIds: "strong",
+    nativeRequestIds: "strong",
+  },
+  runtimePolicy: {
+    enforcement: "native",
+  },
+} satisfies OrchestrationV2ProviderCapabilities;
+
+export const OPENCODE_V2_PROVIDER_CAPABILITIES = {
+  ...OPENCODE_V1_PROVIDER_CAPABILITIES,
+  sessions: {
+    ...OPENCODE_V1_PROVIDER_CAPABILITIES.sessions,
+    supportsMultipleProviderThreadsPerSession: true,
+    supportsRuntimeModeSwitchInSession: true,
+  },
+  threads: { ...OPENCODE_V1_PROVIDER_CAPABILITIES.threads, canForkFromSubagentThread: false },
+  streaming: { ...OPENCODE_V1_PROVIDER_CAPABILITIES.streaming, streamsToolOutput: false },
+  tools: {
+    ...OPENCODE_V1_PROVIDER_CAPABILITIES.tools,
+    supportsMcpTools: false,
+    supportsBackgroundWait: true,
+  },
+  subagents: { ...OPENCODE_V1_PROVIDER_CAPABILITIES.subagents, canForkSubagentThread: false },
+  context: { ...OPENCODE_V1_PROVIDER_CAPABILITIES.context, canGenerateSummaries: false },
+} satisfies OrchestrationV2ProviderCapabilities;

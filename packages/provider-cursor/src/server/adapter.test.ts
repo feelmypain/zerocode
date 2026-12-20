@@ -65,7 +65,7 @@ const cursorBackendUrl = await vi.hoisted(async () => {
   return url;
 });
 
-const { Agent, ConfigurationError } = loadCursorSdk();
+const { ConfigurationError } = loadCursorSdk();
 
 describe("CursorAdapterV2", () => {
   it.effect.each([
@@ -2974,36 +2974,9 @@ describe("CursorAdapterV2", () => {
           attribution: { attributeCommitsToAgent: false, attributePRsToAgent: false },
         }),
       );
-      const backend = yield* fakeCursorBackend;
-      // CURSOR_CONFIG_DIR outranks an ambient XDG_CONFIG_HOME; the home overrides keep the real ~/.cursor out.
-      yield* scopedProcessEnv({
-        HOME: home,
-        USERPROFILE: home,
-        CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
-      });
-      const agent = yield* Effect.acquireRelease(
-        Effect.promise(() =>
-          Agent.create(
-            makeCursorAgentOptions({
-              apiKey: "synthetic-cursor-api-key",
-              modelSelection: {
-                instanceId: ProviderInstanceId.make("cursor"),
-                model: "composer-2",
-              },
-              runtimePolicy: {
-                runtimeMode: "full-access",
-                interactionMode: "default",
-                cwd: home,
-              },
-              threadId: ThreadId.make("cursor-attribution-thread"),
-              mcpSession: undefined,
-              platform: "linux",
-            }),
-          ),
-        ),
-        (agent) => Effect.sync(() => agent.close()),
-      );
-      yield* Effect.promise(() => agent.send("Commit hello.txt."));
+      const { backend, open } = yield* cursorWorkspace(home);
+      const session = yield* open("composer-2");
+      yield* session.send({ message: "Commit hello.txt." });
 
       assert.deepEqual(yield* Deferred.await(backend.requestContext), {
         commitAttributionMessage: undefined,
@@ -3015,38 +2988,8 @@ describe("CursorAdapterV2", () => {
   it.live("opens a model added to the account after its workspace already ran an agent", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
       const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-new-model-" });
-      const backend = yield* fakeCursorBackend;
-      yield* scopedProcessEnv({
-        HOME: home,
-        USERPROFILE: home,
-        CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
-      });
-      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
-        Effect.provide(CursorSdk.layer),
-      );
-      const open = (model: string) =>
-        Effect.acquireRelease(
-          runner.open({
-            operation: "create",
-            options: makeCursorAgentOptions({
-              apiKey: "synthetic-cursor-api-key",
-              modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model },
-              runtimePolicy: {
-                runtimeMode: "full-access",
-                interactionMode: "default",
-                cwd: home,
-              },
-              threadId: ThreadId.make(`cursor-new-model-${model}`),
-              mcpSession: undefined,
-              platform: "linux",
-            }),
-            threadId: ThreadId.make(`cursor-new-model-${model}`),
-            providerSessionId: ProviderSessionId.make(`cursor-new-model-${model}`),
-          }),
-          (session) => Effect.ignore(session.close),
-        );
+      const { backend, open } = yield* cursorWorkspace(home);
 
       yield* open("composer-2");
       backend.models.push("composer-2.5");
@@ -4073,6 +4016,40 @@ const scopedProcessEnv = (values: Record<string, string>) =>
     }),
     () => Effect.sync(() => vi.unstubAllEnvs()),
   );
+
+const cursorWorkspace = Effect.fnUntraced(function* (home: string) {
+  const path = yield* Path.Path;
+  const backend = yield* fakeCursorBackend;
+  // CURSOR_CONFIG_DIR outranks an ambient XDG_CONFIG_HOME; keep the real ~/.cursor out.
+  yield* scopedProcessEnv({
+    HOME: home,
+    USERPROFILE: home,
+    CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
+  });
+  const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+    Effect.provide(CursorSdk.layer),
+  );
+  const open = (model: string) => {
+    const threadId = ThreadId.make(`cursor-test-${model}`);
+    return Effect.acquireRelease(
+      runner.open({
+        operation: "create",
+        options: makeCursorAgentOptions({
+          apiKey: "synthetic-cursor-api-key",
+          modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model },
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: home },
+          threadId,
+          mcpSession: undefined,
+          platform: "linux",
+        }),
+        threadId,
+        providerSessionId: ProviderSessionId.make(threadId),
+      }),
+      (session) => Effect.ignore(session.close),
+    );
+  };
+  return { backend, open };
+});
 
 // Loopback stand-in for Cursor's backend: it asks the local SDK runtime for its request
 // context over RunSSE and decodes the RequestContext the SDK appends back (agent.v1 protos).

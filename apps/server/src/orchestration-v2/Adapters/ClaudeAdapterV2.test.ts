@@ -3171,6 +3171,11 @@ describe("ClaudeAdapterV2 native fork", () => {
       const providerSessionId = ProviderSessionId.make("provider-session-claude-fork");
       const sourceThreadId = ThreadId.make("thread-claude-fork-source");
       const targetThreadId = ThreadId.make("thread-claude-fork-target");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: NodePath.resolve("/workspace"),
+      });
       const runtime = yield* adapter.openSession({
         threadId: sourceThreadId,
         providerSessionId,
@@ -3178,11 +3183,7 @@ describe("ClaudeAdapterV2 native fork", () => {
           instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
           model: "claude-sonnet-4-6",
         },
-        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: "/workspace",
-        }),
+        runtimePolicy,
       });
       const sourceProviderThread = yield* runtime.ensureThread({
         threadId: sourceThreadId,
@@ -3190,11 +3191,7 @@ describe("ClaudeAdapterV2 native fork", () => {
           instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
           model: "claude-sonnet-4-6",
         },
-        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: "/workspace",
-        }),
+        runtimePolicy,
       });
       const now = yield* DateTime.now;
       const providerTurnId = ProviderTurnId.make("provider-turn-claude-source");
@@ -3291,11 +3288,7 @@ describe("ClaudeAdapterV2 native fork", () => {
           instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
           model: "claude-sonnet-4-6",
         },
-        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: "/workspace",
-        }),
+        runtimePolicy,
       });
 
       assert.equal(openedQueries[0]?.options.resume, forkedSessionId);
@@ -8972,20 +8965,26 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   describe("a model change after a Claude Code update", () => {
-    /** An install as the Claude installer lays it out: one file per version and a link. */
+    // On Windows a directory junction switches versions without requiring file symlink privileges.
     const makeInstall = Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-program-" });
       const link = NodePath.join(root, "claude");
+      const windows = (yield* HostProcess.Platform) === "win32";
       const install = (version: string) => {
-        const file = NodePath.join(root, version);
+        const target = NodePath.join(root, version);
+        if (windows) NodeFS.mkdirSync(target);
+        const file = windows ? NodePath.join(target, "claude.exe") : target;
         NodeFS.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
         NodeFS.rmSync(link, { force: true });
-        NodeFS.symlinkSync(file, link);
+        NodeFS.symlinkSync(target, link, windows ? "junction" : "file");
       };
       install("1.0.0");
       return {
-        settings: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: link },
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          binaryPath: windows ? NodePath.join(link, "claude.exe") : link,
+        },
         update: () => install("1.0.1"),
       };
     });

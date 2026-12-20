@@ -1590,8 +1590,9 @@ describe("AcpAdapterV2", () => {
             mockAgentPath: yield* bundledMockAgentPath,
             wrapRuntime: (runtime) => ({
               ...runtime,
-              prompt: (payload) =>
-                Effect.sync(() => {
+              prompt: (payload, options) =>
+                Effect.gen(function* () {
+                  if (options?.dispatched) yield* Deferred.succeed(options.dispatched, undefined);
                   promptTexts.push(
                     payload.prompt
                       .flatMap((block) => (block.type === "text" ? [block.text] : []))
@@ -8217,6 +8218,7 @@ describe("AcpAdapterV2", () => {
         );
         type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
         let firstSessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const promptSent = yield* Deferred.make<void>();
         const firstPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
         const firstPromptCallbackDone = yield* Deferred.make<void>();
         const replacementPromptText = yield* Deferred.make<string>();
@@ -8242,7 +8244,10 @@ describe("AcpAdapterV2", () => {
                         Effect.sync(() => {
                           firstSessionUpdate = handler;
                         }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
-                      prompt: () => Deferred.await(firstPromptGate),
+                      prompt: () =>
+                        Deferred.succeed(promptSent, undefined).pipe(
+                          Effect.andThen(Deferred.await(firstPromptGate)),
+                        ),
                     }
                   : {
                       ...runtime,
@@ -8294,6 +8299,7 @@ describe("AcpAdapterV2", () => {
         if (firstSessionUpdate === undefined) {
           return yield* Effect.die("the first runtime's session handler must be wired");
         }
+        yield* Deferred.await(promptSent);
         // The agent goes idle while its prompt RPC is still open, which ends the turn.
         yield* firstSessionUpdate({
           sessionId: "mock-session-1",
@@ -10225,9 +10231,6 @@ describe("AcpAdapterV2", () => {
               rawOutput: { content: "FIRST_DONE" },
             },
           }).pipe(Effect.provideService(Clock.Clock, blockingClock));
-          for (let attempt = 0; attempt < 10; attempt += 1) {
-            yield* Effect.yieldNow;
-          }
 
           yield* sessionUpdateHandler!({
             sessionId: "mock-session-1",
@@ -10248,7 +10251,8 @@ describe("AcpAdapterV2", () => {
           const adjustFiber = yield* TestClock.adjust("3 seconds").pipe(Effect.forkScoped);
           yield* Deferred.await(finalizationClockRead);
           secondSubagentStatus = "completed";
-          yield* sessionUpdateHandler!({
+          // Finalization holds the callback permit. Queue the update before releasing the clock.
+          const childUpdate = yield* sessionUpdateHandler!({
             sessionId: secondChildSessionId,
             update: {
               sessionUpdate: "tool_call_update",
@@ -10258,11 +10262,10 @@ describe("AcpAdapterV2", () => {
               status: "completed",
               rawOutput: { content: "SECOND_DONE" },
             },
-          });
+          }).pipe(Effect.forkScoped({ startImmediately: true }));
           yield* Deferred.succeed(releaseFinalizationClockRead, undefined);
+          yield* Fiber.join(childUpdate);
           yield* Fiber.join(adjustFiber);
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
 
           const providerTurnId = idAllocator.derive.providerTurn({
             driver: ACP_TEST_DRIVER,
