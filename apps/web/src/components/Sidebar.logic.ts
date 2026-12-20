@@ -1,6 +1,8 @@
 import type { EnvironmentServerConfig } from "@zerocode/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@zerocode/client-runtime/environment";
 import { resolveThreadWorkingStartedAt } from "@zerocode/client-runtime/state/models";
+import { getProjectOrderKey } from "@zerocode/client-runtime/state/project-grouping";
+import { threadKey as entityThreadKey } from "@zerocode/client-runtime/state/entities";
 import { isShownUnderParent } from "@zerocode/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@zerocode/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@zerocode/shared/threadPullRequests";
@@ -37,13 +39,13 @@ import {
   type ThreadSnoozeShell,
 } from "@zerocode/client-runtime/state/thread-settled";
 import {
+  getLatestThreadForProject,
   getThreadSortTimestamp,
   planPinnedReorder,
-  sortThreads,
   toSortableTimestamp,
   type ThreadSortInput,
 } from "@zerocode/client-runtime/state/thread-sort";
-import type { SidebarThreadSummary, Thread } from "../types";
+import type { Project, SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@zerocode/client-runtime/state/thread-activity-announcement";
@@ -900,6 +902,21 @@ export function orderItemsByPreferredIds<TItem, TId>(input: {
   return [...ordered, ...remaining];
 }
 
+export function orderSidebarProjects(
+  projects: readonly Project[],
+  projectOrder: readonly string[],
+) {
+  return orderItemsByPreferredIds({
+    items: projects,
+    preferredIds: projectOrder,
+    getId: getProjectOrderKey,
+    getPreferenceIds: (project) => [
+      getProjectOrderKey(project),
+      legacyProjectCwdPreferenceKey(project.workspaceRoot),
+    ],
+  });
+}
+
 export function resolveAdjacentThreadId<T>(input: {
   threadIds: readonly T[];
   currentThreadId: T | null;
@@ -1373,123 +1390,96 @@ export function resolveThreadStatusPill(input: {
 export function getFallbackThreadIdAfterDelete<
   T extends Pick<
     Thread,
-    "id" | "projectId" | "createdAt" | "updatedAt" | "settledOverride" | "lineage"
+    | "id"
+    | "environmentId"
+    | "projectId"
+    | "archivedAt"
+    | "ephemeral"
+    | "settledOverride"
+    | "lineage"
   > &
     ThreadSortInput &
-    ThreadSnoozeShell &
-    Pick<Thread, "environmentId">,
+    ThreadSnoozeShell,
 >(input: {
   threads: readonly T[];
-  deletedThreadId: T["id"];
+  deletedThread: Pick<T, "id" | "environmentId" | "projectId">;
   sortOrder: SidebarThreadSortOrder;
   now: string;
   deletedThreadIds?: ReadonlySet<T["id"]>;
   delegatedUnderParent: ReadonlySet<string>;
+  hiddenThreadKeys: ReadonlySet<string>;
 }): T["id"] | null {
-  const { deletedThreadId, deletedThreadIds, sortOrder, now, threads, delegatedUnderParent } =
-    input;
-  const deletedThread = threads.find((thread) => thread.id === deletedThreadId);
-  if (!deletedThread) {
-    return null;
-  }
+  const { deletedThread, deletedThreadIds, sortOrder, now, threads, delegatedUnderParent } = input;
 
   return (
-    sortThreads(
-      threads.filter(
-        (thread) =>
-          thread.projectId === deletedThread.projectId &&
-          thread.id !== deletedThreadId &&
+    getLatestThreadForProject(
+      threads.filter((thread) => {
+        if (
+          thread.projectId !== deletedThread.projectId ||
+          thread.environmentId !== deletedThread.environmentId
+        ) {
+          return false;
+        }
+        const ref = scopeThreadRef(thread.environmentId, thread.id);
+        return (
+          thread.id !== deletedThread.id &&
           !deletedThreadIds?.has(thread.id) &&
+          thread.ephemeral !== true &&
           thread.settledOverride !== "settled" &&
           !effectiveSnoozed(thread, { now }) &&
-          !isShownUnderParent(
-            { environmentId: thread.environmentId, threadId: thread.id },
-            thread.lineage,
-            delegatedUnderParent,
-          ),
-      ),
+          !input.hiddenThreadKeys.has(entityThreadKey(ref)) &&
+          !isShownUnderParent(ref, thread.lineage, delegatedUnderParent)
+        );
+      }),
+      deletedThread.projectId,
       sortOrder,
-    )[0]?.id ?? null
+    )?.id ?? null
   );
 }
-function getProjectSortTimestamp(
-  project: SidebarProject,
-  projectThreads: readonly ThreadSortInput[],
-  sortOrder: Exclude<SidebarProjectSortOrder, "manual">,
-): number {
-  if (projectThreads.length > 0) {
-    return projectThreads.reduce(
-      (latest, thread) => Math.max(latest, getThreadSortTimestamp(thread, sortOrder)),
-      Number.NEGATIVE_INFINITY,
-    );
-  }
 
-  if (sortOrder === "created_at") {
-    return toSortableTimestamp(project.createdAt) ?? Number.NEGATIVE_INFINITY;
-  }
-  return toSortableTimestamp(project.updatedAt ?? project.createdAt) ?? Number.NEGATIVE_INFINITY;
-}
-
-function sortProjectsByActivity<TProject extends SidebarProject>(
-  projects: readonly TProject[],
-  sortOrder: SidebarProjectSortOrder,
-  getProjectThreads: (project: TProject) => readonly ThreadSortInput[],
-  compareTies: (left: TProject, right: TProject) => number,
-): TProject[] {
-  if (sortOrder === "manual") {
-    return [...projects];
-  }
-
-  // Project timestamps scan all threads; compute once per project instead of per comparison.
-  return projects
-    .map((project) => ({
-      project,
-      timestamp: getProjectSortTimestamp(project, getProjectThreads(project), sortOrder),
-    }))
-    .sort((left, right) => {
-      const byTimestamp =
-        right.timestamp === left.timestamp ? 0 : right.timestamp > left.timestamp ? 1 : -1;
-      return byTimestamp || compareTies(left.project, right.project);
-    })
-    .map(({ project }) => project);
-}
-
-export function sortLogicalProjectsForSidebar<
-  TProject extends LogicalSidebarProject,
+function sortProjectsByActivity<
+  TProject extends SidebarProject,
   TThread extends ScopedSidebarThread,
 >(
   projects: readonly TProject[],
   threads: readonly TThread[],
   sortOrder: SidebarProjectSortOrder,
+  members: (project: TProject) => LogicalSidebarProject["memberProjectRefs"],
+  compareTies: (left: TProject, right: TProject) => number,
+  include?: (thread: TThread) => boolean,
 ): TProject[] {
-  const groupKeyByProjectRef = new Map(
-    projects.flatMap((project) =>
-      project.memberProjectRefs.map(
-        (projectRef) =>
-          [`${projectRef.environmentId}\0${projectRef.projectId}`, project.projectKey] as const,
-      ),
-    ),
-  );
-  const threadsByProjectKey = new Map<string, TThread[]>();
-  for (const thread of threads) {
-    if (thread.archivedAt !== null || thread.ephemeral === true) continue;
-    const projectKey = groupKeyByProjectRef.get(`${thread.environmentId}\0${thread.projectId}`);
-    if (!projectKey) continue;
-    const existing = threadsByProjectKey.get(projectKey);
-    if (existing) {
-      existing.push(thread);
-    } else {
-      threadsByProjectKey.set(projectKey, [thread]);
+  if (sortOrder === "manual" || projects.length < 2) return [...projects];
+
+  const byMember = new Map<string, TProject>();
+  for (const project of projects) {
+    for (const ref of members(project)) {
+      byMember.set(`${ref.environmentId}\0${ref.projectId}`, project);
     }
   }
+  const activity = new Map<TProject, number>();
+  for (const thread of threads) {
+    if (thread.archivedAt !== null || thread.ephemeral || (include && !include(thread))) continue;
+    const project = byMember.get(`${thread.environmentId}\0${thread.projectId}`);
+    if (!project) continue;
+    const timestamp = getThreadSortTimestamp(thread, sortOrder);
+    const previous = activity.get(project);
+    if (previous === undefined || timestamp > previous) activity.set(project, timestamp);
+  }
 
-  return sortProjectsByActivity(
-    projects,
-    sortOrder,
-    (project) => threadsByProjectKey.get(project.projectKey) ?? [],
-    (left, right) =>
-      left.title.localeCompare(right.title) || left.projectKey.localeCompare(right.projectKey),
-  );
+  return projects
+    .map((project) => ({
+      project,
+      timestamp:
+        activity.get(project) ??
+        toSortableTimestamp(
+          sortOrder === "created_at" ? project.createdAt : (project.updatedAt ?? project.createdAt),
+        ) ??
+        Number.NEGATIVE_INFINITY,
+    }))
+    .sort(
+      (left, right) => right.timestamp - left.timestamp || compareTies(left.project, right.project),
+    )
+    .map(({ project }) => project);
 }
 
 export function sortSidebarV2ProjectGroups<
@@ -1500,12 +1490,22 @@ export function sortSidebarV2ProjectGroups<
   projects: readonly TProject[],
   threads: readonly TThread[],
   sortOrder: SidebarProjectSortOrder,
-  delegatedUnderParent: ReadonlySet<string>,
+  delegatedUnderParent?: ReadonlySet<string>,
 ): TProject[] {
-  return sortLogicalProjectsForSidebar(
+  return sortProjectsByActivity(
     projects,
-    filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent),
+    threads,
     sortOrder,
+    (project) => project.memberProjectRefs,
+    (left, right) =>
+      left.title.localeCompare(right.title) || left.projectKey.localeCompare(right.projectKey),
+    delegatedUnderParent &&
+      ((thread) =>
+        !isShownUnderParent(
+          { environmentId: thread.environmentId, threadId: thread.id },
+          thread.lineage,
+          delegatedUnderParent,
+        )),
   );
 }
 
@@ -1517,23 +1517,11 @@ export function sortScopedProjectsForSidebar<
   threads: readonly TThread[],
   sortOrder: SidebarProjectSortOrder,
 ): TProject[] {
-  const scopedKey = (environmentId: string, projectId: string) =>
-    `${environmentId}\u0000${projectId}`;
-  const threadsByProject = new Map<string, TThread[]>();
-  for (const thread of threads) {
-    if (thread.archivedAt !== null || thread.ephemeral === true) {
-      continue;
-    }
-    const key = scopedKey(thread.environmentId, thread.projectId);
-    const existing = threadsByProject.get(key) ?? [];
-    existing.push(thread);
-    threadsByProject.set(key, existing);
-  }
-
   return sortProjectsByActivity(
     projects,
+    threads,
     sortOrder,
-    (project) => threadsByProject.get(scopedKey(project.environmentId, project.id)) ?? [],
+    (project) => [{ environmentId: project.environmentId, projectId: project.id }],
     (left, right) =>
       left.title.localeCompare(right.title) ||
       left.environmentId.localeCompare(right.environmentId) ||

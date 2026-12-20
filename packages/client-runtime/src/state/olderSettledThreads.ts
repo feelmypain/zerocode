@@ -168,26 +168,34 @@ export function unloadedOlderSettledCount(input: {
     readonly source: OlderSettledRow;
   }>;
 }): number {
+  const remaining = new Map<EnvironmentId, { beforeMs: number; counts: Map<ProjectId, number> }>();
   let unloaded = 0;
   for (const scope of input.scopes) {
     const older = input.olderSettled(scope.environmentId);
     if (older === null) continue;
-    if (scope.projectIds === null) {
-      for (const count of older.counts.values()) unloaded += count;
-    } else {
-      for (const projectId of scope.projectIds) unloaded += older.counts.get(projectId) ?? 0;
+    let entry = remaining.get(scope.environmentId);
+    if (!entry) {
+      entry = { beforeMs: older.beforeMs, counts: new Map() };
+      remaining.set(scope.environmentId, entry);
     }
-    for (const thread of input.threads) {
-      if (
-        thread.environmentId === scope.environmentId &&
-        (scope.projectIds === null || scope.projectIds.includes(thread.source.projectId)) &&
-        isOlderSettledThreadShell(thread.source, older.beforeMs)
-      ) {
-        unloaded -= 1;
-      }
+    for (const id of scope.projectIds ?? older.counts.keys()) {
+      const count = older.counts.get(id);
+      if (!count || entry.counts.has(id)) continue;
+      entry.counts.set(id, count);
+      unloaded += count;
     }
   }
-  return Math.max(0, unloaded);
+  // Counts may lag shell updates. A project's local rows can only consume its own count.
+  for (const { environmentId, source } of input.threads) {
+    if (!unloaded) break;
+    const entry = remaining.get(environmentId);
+    const count = entry?.counts.get(source.projectId);
+    if (entry && count && isOlderSettledThreadShell(source, entry.beforeMs)) {
+      entry.counts.set(source.projectId, count - 1);
+      unloaded--;
+    }
+  }
+  return unloaded;
 }
 
 /**
@@ -380,8 +388,15 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
             status: threadFamilyRead(result) === "failed" ? "failed" : "pending",
           });
         }
-        reads.push(page);
         const last = page.threads.at(-1);
+        if (
+          last &&
+          page.threads.length >= OLDER_SETTLED_PAGE_SIZE &&
+          atOrAboveCursor(last, frontier)
+        ) {
+          return keep({ reads, frontier, status: "failed" });
+        }
+        reads.push(page);
         if (page.threads.length < OLDER_SETTLED_PAGE_SIZE || last?.settledAt == null) {
           return keep({ reads, frontier: null, status: "ready" });
         }

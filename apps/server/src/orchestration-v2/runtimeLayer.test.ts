@@ -7570,7 +7570,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   commits: [],
                 }),
               threadComments: (input) => {
-                pagesRead += 1;
+                // This layer also sweeps projects watched by earlier cases.
+                if (input.projectId === projectId) pagesRead += 1;
                 assert.equal(input.threadId, "review-thread");
                 if (input.cursor === "after-10") {
                   return Effect.succeed({ comments: [eleventh], nextCursor: "after-11" });
@@ -7613,6 +7614,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }
       yield* reactor.sweep;
       const pagesBefore = pagesRead;
+      if (mode !== "single page") assert.isAtLeast(pagesBefore, 2);
       yield* reactor.sweep;
       assert.equal(pagesRead, pagesBefore);
 

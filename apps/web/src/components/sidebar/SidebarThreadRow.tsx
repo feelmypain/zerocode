@@ -33,6 +33,7 @@ import {
   scopedThreadKey,
 } from "@zerocode/client-runtime/environment";
 import { isScratchProject } from "@zerocode/client-runtime/state/projects";
+import { threadKey } from "@zerocode/client-runtime/state/entities";
 import { superProjectMemberIds } from "@zerocode/client-runtime/state/super-projects";
 import { toServerClock } from "@zerocode/client-runtime/clock";
 import {
@@ -108,7 +109,10 @@ import {
 } from "../../state/session";
 import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
-import type { EnvironmentProject } from "@zerocode/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@zerocode/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -150,6 +154,7 @@ import {
   type SnoozePreset,
 } from "../Sidebar.snooze";
 import {
+  useDelegatedUnderParent,
   useProjects,
   useQuietThreadShells,
   useServerConfigs,
@@ -821,7 +826,8 @@ type SidebarThreadRowProps = {
 function SidebarAddManagedProjectPopover(props: {
   readonly threadRef: ScopedThreadRef;
   readonly threadKey: string;
-  readonly availableProjects: ReadonlyArray<EnvironmentProject>;
+  readonly environmentProjects: ReadonlyArray<EnvironmentProject>;
+  readonly memberIds: ReadonlyArray<ProjectId>;
   readonly atLimit: boolean;
   readonly onAttachManagedProject: (
     threadRef: ScopedThreadRef,
@@ -832,11 +838,27 @@ function SidebarAddManagedProjectPopover(props: {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const scratchWorkspaceRoot = useServerConfigs().get(
+    props.threadRef.environmentId,
+  )?.scratchWorkspaceRoot;
+  let availableProjects: EnvironmentProject[] = [];
+  if (open && !props.atLimit) {
+    const attached = new Set(props.memberIds);
+    const collator = new Intl.Collator(undefined, { sensitivity: "base" });
+    availableProjects = props.environmentProjects
+      .filter(
+        (project) =>
+          !attached.has(project.id) &&
+          project.archivedAt == null &&
+          !isScratchProject(project, scratchWorkspaceRoot),
+      )
+      .sort((left, right) => collator.compare(left.title, right.title));
+  }
   const normalizedQuery = query.trim().toLowerCase();
   const filteredProjects =
     normalizedQuery.length === 0
-      ? props.availableProjects
-      : props.availableProjects.filter(
+      ? availableProjects
+      : availableProjects.filter(
           (project) =>
             project.title.toLowerCase().includes(normalizedQuery) ||
             project.workspaceRoot.toLowerCase().includes(normalizedQuery),
@@ -900,7 +922,7 @@ function SidebarAddManagedProjectPopover(props: {
               </p>
             ) : filteredProjects.length === 0 ? (
               <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                {props.availableProjects.length === 0 ? (
+                {availableProjects.length === 0 ? (
                   <T>No other projects in this environment.</T>
                 ) : (
                   <T>No matching projects.</T>
@@ -1039,7 +1061,16 @@ function SidebarManagedProjectsList(props: {
   const messages = useMessages();
   const projects = useProjects();
   const threads = useQuietThreadShells();
-  const serverConfigs = useServerConfigs();
+  const delegated = useDelegatedUnderParent();
+  const threadsByMember = new Map<ProjectId, EnvironmentThreadShell[]>();
+  for (const id of props.memberIds) threadsByMember.set(id, []);
+  for (const thread of threads) {
+    if (thread.environmentId !== props.threadRef.environmentId) continue;
+    const bucket = threadsByMember.get(thread.projectId);
+    if (!bucket || delegated.has(threadKey(scopeThreadRef(thread.environmentId, thread.id))))
+      continue;
+    bucket.push(thread);
+  }
   const nowMinute = useNowMinute();
   const snoozeNow = `${nowMinute}:00.000Z`;
   const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
@@ -1055,21 +1086,7 @@ function SidebarManagedProjectsList(props: {
     (project) => project.environmentId === props.threadRef.environmentId,
   );
   const projectById = new Map(environmentProjects.map((project) => [project.id, project] as const));
-  const scratchWorkspaceRoot =
-    serverConfigs.get(props.threadRef.environmentId)?.scratchWorkspaceRoot ?? null;
   const secondaryProjectIds = props.memberIds.filter((id) => id !== props.primaryProjectId);
-  const attachedProjectIds = new Set(props.memberIds);
-  const availableProjects = environmentProjects
-    .filter(
-      (project) =>
-        !attachedProjectIds.has(project.id) &&
-        project.archivedAt == null &&
-        !project.isScratch &&
-        !isScratchProject(project, scratchWorkspaceRoot),
-    )
-    .toSorted((left, right) =>
-      left.title.localeCompare(right.title, undefined, { sensitivity: "base" }),
-    );
   const atLimit = secondaryProjectIds.length >= THREAD_MANAGED_PROJECTS_MAX;
 
   const isMemberExpanded = (memberProjectId: ProjectId, hasActiveChild: boolean): boolean => {
@@ -1120,7 +1137,7 @@ function SidebarManagedProjectsList(props: {
           props.onDetachManagedProject !== undefined &&
           (!isWorkspace || (props.canMovePrimaryProject && secondaryProjectIds.length > 0));
         const childThreads = resolveSuperProjectChildThreads({
-          threads,
+          threads: threadsByMember.get(projectId) ?? [],
           environmentId: props.threadRef.environmentId,
           memberProjectId: projectId,
           superThreadId: props.threadRef.threadId,
@@ -1443,7 +1460,8 @@ function SidebarManagedProjectsList(props: {
             <SidebarAddManagedProjectPopover
               threadRef={props.threadRef}
               threadKey={props.threadKey}
-              availableProjects={availableProjects}
+              environmentProjects={environmentProjects}
+              memberIds={props.memberIds}
               atLimit={atLimit}
               onAttachManagedProject={props.onAttachManagedProject}
               onManageProjects={props.onManageProjects}

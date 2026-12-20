@@ -913,9 +913,9 @@ it.effect("a message the user sends after Stop releases the held queue; an agent
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect(
-  "an agent's auto send queues behind a run that is still stopping instead of steering it",
-  () =>
+it.effect.each(["empty", "held", "released"])(
+  "an agent's auto send respects Stop until the user returns (queue was %s)",
+  (queue) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -977,13 +977,16 @@ it.effect(
           completedAt: null,
         },
       });
-      yield* send(threadId, "queued before the stop", "queue_after_active");
+      if (queue === "held") yield* send(threadId, "queued before the stop", "queue_after_active");
       yield* orchestrator.dispatch({
         type: "thread.stop",
         commandId: CommandId.make("stop-mcp-send"),
         threadId,
       });
-      assert.deepEqual((yield* threadState(threadId)).runs, ["running", "queued:held"]);
+      if (queue === "released") yield* send(threadId, "user after stop", "queue_after_active");
+      const next = queue === "released" ? "queued" : "queued:held";
+      const before = queue === "empty" ? ["running"] : ["running", next];
+      assert.deepEqual((yield* threadState(threadId)).runs, before);
 
       const result = yield* threads.sendToThread({
         projectId: ProjectId.make("project:thread-stop"),
@@ -997,11 +1000,7 @@ it.effect(
         creationSource: "mcp",
       });
       assert.equal(result.delivery, "queued");
-      assert.deepEqual((yield* threadState(threadId)).runs, [
-        "running",
-        "queued:held",
-        "queued:held",
-      ]);
+      assert.deepEqual((yield* threadState(threadId)).runs, [...before, next]);
     }).pipe(Effect.provide(layerTest)),
 );
 

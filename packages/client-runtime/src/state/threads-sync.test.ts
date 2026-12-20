@@ -80,7 +80,7 @@ const PREPARED: PreparedConnection = {
 };
 const BASE_PROJECTION: OrchestrationV2ThreadProjection = {
   ...v2Projection,
-  thread: { ...v2Projection.thread, title: "Cached thread" },
+  thread: { ...v2Projection.thread, managedProjectIds: [], title: "Cached thread" },
 };
 
 const TEST_DEFECT = { defect: "Malformed snapshot" } as const;
@@ -1252,43 +1252,75 @@ describe("EnvironmentThreads", () => {
         }),
     );
 
-    it.effect("does not mark replacement history loading when a queued request becomes stale", () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness({
-          cached: BASE_PROJECTION,
-          cachedHistory: { historyCursor: "older", hasMoreHistory: true },
-          historyHttpClient: HttpClient.make((request) =>
-            Effect.succeed(historyPage(request, [], null)),
-          ),
-        });
-        const held = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const replacement = yield* SubscriptionRef.updateEffect(harness.threadState, (latest) =>
-          Deferred.succeed(held, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as({ ...latest, history: { ...latest.history, historyCursor: "replacement" } }),
-          ),
-        ).pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(held);
-        const dispatcher = new Scheduler.MixedScheduler("sync").makeDispatcher();
-        const loading = yield* harness.loadEarlier().pipe(
-          Effect.forkChild({ startImmediately: true }),
-          Effect.provideService(Scheduler.Scheduler, {
-            executionMode: "sync",
-            shouldYield: () => false,
-            makeDispatcher: () => dispatcher,
-          }),
-        );
-        dispatcher.flush();
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(replacement);
-        dispatcher.flush();
-        expect(yield* Fiber.join(loading)).toEqual({ _tag: "noop" });
-        expect((yield* SubscriptionRef.get(harness.threadState)).history).toMatchObject({
-          historyCursor: "replacement",
-          loading: false,
-        });
-      }),
+    it.effect.each(["noop", "busy"] as const)(
+      "rechecks the cursor and loading flag when a queued history request starts (%s)",
+      (expected) =>
+        Effect.gen(function* () {
+          const historyCursor = expected === "noop" ? "replacement" : "older";
+          const loading = expected === "busy";
+          let requests = 0;
+          const harness = yield* makeHarness({
+            cached: BASE_PROJECTION,
+            cachedHistory: { historyCursor: "older", hasMoreHistory: true },
+            historyHttpClient: HttpClient.make((request) =>
+              Effect.sync(() => {
+                requests++;
+                return historyPage(request, [], null);
+              }),
+            ),
+          });
+          const held = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const replacement = yield* SubscriptionRef.updateEffect(harness.threadState, (latest) =>
+            Deferred.succeed(held, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as({ ...latest, history: { ...latest.history, historyCursor, loading } }),
+            ),
+          ).pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.await(held);
+          const dispatcher = new Scheduler.MixedScheduler("sync").makeDispatcher();
+          const queued = yield* harness.loadEarlier().pipe(
+            Effect.forkChild({ startImmediately: true }),
+            Effect.provideService(Scheduler.Scheduler, {
+              executionMode: "sync",
+              shouldYield: () => false,
+              makeDispatcher: () => dispatcher,
+            }),
+          );
+          dispatcher.flush();
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(replacement);
+          dispatcher.flush();
+          expect(yield* Fiber.join(queued)).toEqual({ _tag: expected });
+          expect(requests).toBe(0);
+          expect((yield* SubscriptionRef.get(harness.threadState)).history).toMatchObject({
+            historyCursor,
+            loading,
+          });
+        }),
+    );
+
+    it.effect.each(["interrupt", "defect"] as const)(
+      "lets the user retry a history load after a transport %s",
+      (mode) =>
+        Effect.gen(function* () {
+          let first = true;
+          const harness = yield* makeHarness({
+            cached: BASE_PROJECTION,
+            cachedHistory: { historyCursor: "older", hasMoreHistory: true },
+            historyHttpClient: HttpClient.make((request) =>
+              Effect.suspend(() => {
+                if (!first) return Effect.succeed(historyPage(request, [], null));
+                first = false;
+                return mode === "interrupt" ? Effect.interrupt : Effect.die(TEST_DEFECT);
+              }),
+            ),
+          });
+          yield* awaitSubscriptionCount(harness, 1);
+          expect((yield* Effect.exit(harness.loadEarlier()))._tag).toBe("Failure");
+          expect((yield* SubscriptionRef.get(harness.threadState)).history.loading).toBe(false);
+          expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
+        }),
     );
 
     it.effect("loads targeted messages without fetching unrelated deferred work", () =>
@@ -1827,7 +1859,13 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect.each(["complete", "replacement snapshot", "retry"] as const)(
+  it.effect.each([
+    "complete",
+    "replacement snapshot",
+    "same cursor snapshot",
+    "clear",
+    "retry",
+  ] as const)(
     "progressively reveals conversation history before activity, then handles %s",
     (mode) =>
       Effect.gen(function* () {
@@ -1943,22 +1981,45 @@ describe("EnvironmentThreads", () => {
         expect(
           Option.getOrThrow(preview.data).visibleTurnItems.map((row) => row.sourceItemId),
         ).toEqual([message.id]);
-        if (mode === "replacement snapshot") {
-          yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION, 15));
-          yield* awaitThreadState(
-            harness.observed,
-            (state) => state.history.historyCursor === null,
-          );
+        if (mode === "replacement snapshot" || mode === "same cursor snapshot") {
+          yield* Queue.offer(harness.inputs, {
+            ...snapshot(BASE_PROJECTION, 15),
+            ...(mode === "same cursor snapshot"
+              ? { historyCursor: "progressive-cursor", hasMoreHistory: true }
+              : {}),
+          });
+          yield* awaitThreadState(harness.observed, (state) => state.sequence === 15);
+        }
+        if (mode === "clear") {
+          yield* Queue.offer(harness.inputs, {
+            kind: "event",
+            sequence: 15,
+            event: {
+              id: EventId.make("event-clear"),
+              threadId: THREAD_ID,
+              type: "thread.history-cleared",
+              occurredAt: v2Now,
+              payload: { ...BASE_PROJECTION.thread, activeProviderThreadId: null },
+            },
+          });
+          yield* awaitThreadState(harness.observed, (state) => state.sequence === 15);
         }
         yield* Deferred.succeed(releaseActivity, undefined);
         const result = yield* Fiber.join(loading);
-        if (mode === "replacement snapshot") {
+        if (
+          mode === "replacement snapshot" ||
+          mode === "same cursor snapshot" ||
+          mode === "clear"
+        ) {
           expect(result).toEqual({ _tag: "noop" });
           const state = yield* SubscriptionRef.get(harness.threadState);
           expect(Option.getOrThrow(state.data).visibleTurnItems).toEqual(
             BASE_PROJECTION.visibleTurnItems,
           );
-          expect(state.history.historyCursor).toBeNull();
+          expect(state.history.loading).toBe(false);
+          expect(state.history.historyCursor).toBe(
+            mode === "same cursor snapshot" ? "progressive-cursor" : null,
+          );
           return;
         }
         if (mode === "retry") {
@@ -1978,6 +2039,43 @@ describe("EnvironmentThreads", () => {
           mode === "retry" ? [prompt.id, message.id, activity.id] : [message.id, activity.id],
         );
         expect(Option.getOrThrow(complete.data).turnItems).toHaveLength(mode === "retry" ? 3 : 2);
+      }),
+  );
+
+  it.effect.each(["same", "missing", "cycle"] as const)(
+    "keeps the last usable cursor for a retry after an unusable history cursor (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        let requests = 0;
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          cachedHistory: { historyCursor: "first", hasMoreHistory: true },
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.sync(() => {
+              requests++;
+              const nextCursor =
+                mode === "missing" ? null : mode === "cycle" && requests === 1 ? "second" : "first";
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  snapshotSequence: 14,
+                  items: [],
+                  nextCursor: requests <= 2 ? nextCursor : null,
+                  hasMoreHistory: requests <= 2,
+                }),
+              );
+            }),
+          ),
+        });
+        yield* awaitSubscriptionCount(harness, 1);
+        const result = yield* harness.loadEarlier(mode === "cycle" ? undefined : "target");
+        expect(result._tag).toBe("error");
+        expect((yield* SubscriptionRef.get(harness.threadState)).history).toMatchObject({
+          historyCursor: mode === "cycle" ? "second" : "first",
+          loading: false,
+          hasMoreHistory: true,
+        });
+        expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
       }),
   );
 

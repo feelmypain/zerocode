@@ -201,7 +201,7 @@ vi.mock("react", () => ({
   useMemo: <T>(factory: () => T) => factory(),
 }));
 vi.mock("../components/Sidebar.logic", () => ({
-  orderItemsByPreferredIds: ({ items }: { items: unknown[] }) => items,
+  orderSidebarProjects: (items: unknown[]) => items,
 }));
 vi.mock("../composerDraftStore", () => {
   const useComposerDraftStore = Object.assign(() => null, {

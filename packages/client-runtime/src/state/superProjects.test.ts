@@ -109,7 +109,7 @@ describe("superProjects", () => {
     ).toEqual([scratch, coordinator, another, elsewhere]);
   });
 
-  it("identifies Super Projects, honors kept keys, and excludes subagents", () => {
+  it("identifies Super Projects, honors kept keys, and excludes work shown under a parent", () => {
     const superThread = makeThread({
       id: ThreadId.make("super-1"),
       projectId: PROJ_ALPHA,
@@ -128,8 +128,25 @@ describe("superProjects", () => {
       id: ThreadId.make("sub-1"),
       projectId: PROJ_DELTA,
       managedProjectIds: [PROJ_BETA],
-      lineage: { relationshipToParent: "subagent" },
+      lineage: {
+        rootThreadId: superThread.id,
+        parentThreadId: superThread.id,
+        relationshipToParent: "subagent",
+      },
     });
+    const sideChat = {
+      ...superThread,
+      lineage: {
+        rootThreadId: superThread.id,
+        parentThreadId: superThread.id,
+        relationshipToParent: "fork" as const,
+        sideChat: true,
+      },
+    };
+    const workflowStep = {
+      ...sideChat,
+      lineage: { ...sideChat.lineage, sideChat: false, workflowStep: true },
+    };
     const keptKeys = new Set([scopedThreadKey(scopeThreadRef(ENV_1, keptSuper.id))]);
 
     expect(isSuperProjectThread(superThread, keptKeys)).toBe(true);
@@ -137,6 +154,8 @@ describe("superProjects", () => {
     expect(isSuperProjectThread(keptSuper)).toBe(false);
     expect(isSuperProjectThread(regularThread, keptKeys)).toBe(false);
     expect(isSuperProjectThread(subagentThread, keptKeys)).toBe(false);
+    expect(isSuperProjectThread(sideChat, keptKeys)).toBe(false);
+    expect(isSuperProjectThread(workflowStep, keptKeys)).toBe(false);
 
     expect([
       ...collectActiveSuperProjectMemberKeys(
@@ -207,11 +226,31 @@ describe("superProjects", () => {
       projectId: PROJ_BETA,
       ephemeral: true,
     });
-    const subagent = makeThread({
+    const fork = {
+      ...olderActive,
+      id: ThreadId.make("beta-fork"),
+      lineage: {
+        rootThreadId: olderActive.id,
+        parentThreadId: olderActive.id,
+        relationshipToParent: "fork" as const,
+      },
+      pinnedAt: "2026-03-03T10:00:00.000Z",
+    };
+    const subagent = {
+      ...fork,
       id: ThreadId.make("beta-subagent"),
-      projectId: PROJ_BETA,
-      lineage: { relationshipToParent: "subagent" },
-    });
+      lineage: { ...fork.lineage, relationshipToParent: "subagent" as const },
+    };
+    const sideChat = {
+      ...fork,
+      id: ThreadId.make("beta-side-chat"),
+      lineage: { ...fork.lineage, sideChat: true },
+    };
+    const workflowStep = {
+      ...fork,
+      id: ThreadId.make("beta-workflow-step"),
+      lineage: { ...fork.lineage, workflowStep: true },
+    };
     const anotherSuper = makeThread({
       id: ThreadId.make("beta-super"),
       projectId: PROJ_BETA,
@@ -236,6 +275,9 @@ describe("superProjects", () => {
         archived,
         ephemeral,
         subagent,
+        sideChat,
+        workflowStep,
+        fork,
         anotherSuper,
         selfSuper,
         otherEnv,
@@ -247,9 +289,24 @@ describe("superProjects", () => {
 
     expect(resolved.map((thread) => thread.id)).toEqual([
       newerActive.id,
+      fork.id,
       olderActive.id,
       newerSettled.id,
     ]);
+  });
+
+  it("breaks ties consistently even when child activity dates are unavailable", () => {
+    const invalid = { projectId: PROJ_BETA, createdAt: "", updatedAt: "" };
+    const first = makeThread({ ...invalid, id: ThreadId.make("alpha") });
+    const second = makeThread({ ...invalid, id: ThreadId.make("beta") });
+    expect(
+      resolveSuperProjectChildThreads({
+        threads: [second, first],
+        environmentId: ENV_1,
+        memberProjectId: PROJ_BETA,
+        superThreadId: ThreadId.make("parent"),
+      }),
+    ).toEqual([first, second]);
   });
 
   it("rolls up urgency onto member status dots and resolves child statuses while ignoring settled children", () => {

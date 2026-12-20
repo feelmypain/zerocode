@@ -68,7 +68,7 @@ import {
 } from "../NotificationMailbox.ts";
 import { isPlaceholderThreadTitle } from "../placeholderThreadTitle.ts";
 import { applyToProjection, threadShellFromProjection } from "../ProjectionStore.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "../QueuedRunOrder.ts";
+import { queuedRunGroups, queuedRunsByPosition } from "../QueuedRunOrder.ts";
 import {
   cancelledBeforeStart,
   continuationFailedBeforePrompt,
@@ -138,13 +138,15 @@ function withoutPreparationResult(
 function queueTailModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
 ): ModelSelection {
+  const queued = queuedRunsByPosition(projection.runs);
+  if (!queued.length) return projection.thread.modelSelection;
+  // Completions always follow the thread, so interleaving them cannot change the last pick.
+  const followsThread = new Set(
+    projection.messages.filter(followsCurrentConversation).map((message) => message.id),
+  );
   return (
-    queuedRunsInDeliveryOrder(projection).findLast(
-      (run) =>
-        !followsCurrentConversation(
-          projection.messages.find((message) => message.id === run.userMessageId),
-        ),
-    )?.modelSelection ?? projection.thread.modelSelection
+    queued.findLast((run) => !followsThread.has(run.userMessageId))?.modelSelection ??
+    projection.thread.modelSelection
   );
 }
 
@@ -2045,18 +2047,18 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
                   }),
               ),
             );
-      const queueIsHeld = projection.runs.some(
-        (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
-      );
-      // Buffered wakes need a ZeroCode run for output the CLI already started producing.
-      // Stop still holds wakes that arrive before the active run settles.
-      const wakeSkipsHold =
+      const queuedRuns = projection.runs.filter((run) => run.status === "queued");
+      let queueIsHeld = queuedRuns.some((run) => run.queueHeld === true);
+      // Stop can reach a run with no queued messages to hold. A provider wake
+      // also follows its own turn when an older queue is held.
+      if (
         !worktreeSetupUnresolved &&
         activeRun !== undefined &&
-        queueIsHeld &&
         command.createdBy === "agent" &&
-        command.creationSource === "provider" &&
-        !(yield* stopReachedRun(command, command.threadId, activeRun.id));
+        (queuedRuns.length === 0 || (queueIsHeld && command.creationSource === "provider"))
+      ) {
+        queueIsHeld = yield* stopReachedRun(command, command.threadId, activeRun.id);
+      }
       let steerFollowUpQueuePosition: number | undefined;
       if (command.steerFollowUpAfterRunOrdinal !== undefined) {
         const afterRunOrdinal = command.steerFollowUpAfterRunOrdinal;
@@ -2073,12 +2075,11 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
         steerFollowUpQueuePosition =
           Math.max(
             0,
-            ...projection.runs
+            ...queuedRuns
               .filter(
                 (candidate) =>
-                  candidate.status === "queued" &&
-                  (candidate.ordinal <= afterRunOrdinal ||
-                    earlierSteerMessageIds.has(candidate.userMessageId)),
+                  candidate.ordinal <= afterRunOrdinal ||
+                  earlierSteerMessageIds.has(candidate.userMessageId),
               )
               .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
           ) + 1;
@@ -2098,22 +2099,14 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
-        (heldRunsToRelease.length === 0 &&
-          queueIsHeld &&
-          !wakeSkipsHold &&
-          queuedRunStop?.skipsHeldQueue !== true)
+        (heldRunsToRelease.length === 0 && queueIsHeld && queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
           : {}),
         queuePosition:
           queuedRunStop !== undefined
             ? 1
             : (steerFollowUpQueuePosition ??
-              Math.max(
-                0,
-                ...projection.runs
-                  .filter((candidate) => candidate.status === "queued")
-                  .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
-              ) + 1),
+              Math.max(0, ...queuedRuns.map((run) => run.queuePosition ?? run.ordinal)) + 1),
         requestedAt: now,
         startedAt: null,
         completedAt: null,
@@ -2207,12 +2200,8 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
         payload: run,
       });
       if (steerFollowUpQueuePosition !== undefined) {
-        for (const queued of projection.runs) {
-          if (
-            queued.status !== "queued" ||
-            (queued.queuePosition ?? queued.ordinal) < steerFollowUpQueuePosition
-          )
-            continue;
+        for (const queued of queuedRuns) {
+          if ((queued.queuePosition ?? queued.ordinal) < steerFollowUpQueuePosition) continue;
           yield* emitEvent({
             type: "run.updated",
             threadId: command.threadId,
@@ -2221,7 +2210,7 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
             occurredAt: now,
             payload: {
               ...queued,
-              ...(heldRunsToRelease.includes(queued) ? { queueHeld: false } : {}),
+              ...(heldRunsToRelease.length > 0 && queued.queueHeld ? { queueHeld: false } : {}),
               queuePosition: (queued.queuePosition ?? queued.ordinal) + 1,
             },
           });
@@ -4064,46 +4053,7 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
       });
       return;
     }
-    yield* emitEvent({
-      type: "run.updated",
-      threadId: command.threadId,
-      runId: queuedRun.id,
-      nodeId: queuedRootNode.id,
-      providerInstanceId: queuedRun.providerInstanceId,
-      occurredAt: now,
-      payload: {
-        ...queuedRun,
-        status: "cancelled",
-        queuePosition: null,
-        completedAt: now,
-      },
-    });
-    yield* emitEvent({
-      type: "run-attempt.updated",
-      threadId: command.threadId,
-      runId: queuedRun.id,
-      nodeId: queuedRootNode.id,
-      providerInstanceId: queuedRun.providerInstanceId,
-      occurredAt: now,
-      payload: {
-        ...queuedAttempt,
-        status: "cancelled",
-        completedAt: now,
-      },
-    });
-    yield* emitEvent({
-      type: "node.updated",
-      threadId: command.threadId,
-      runId: queuedRun.id,
-      nodeId: queuedRootNode.id,
-      providerInstanceId: queuedRun.providerInstanceId,
-      occurredAt: now,
-      payload: {
-        ...queuedRootNode,
-        status: "cancelled",
-        completedAt: now,
-      },
-    });
+    yield* emitQueuedRunCancellation({ command, events, projection, run: queuedRun, now });
 
     yield* dispatchSteerIntoRun({
       command,
@@ -4141,8 +4091,9 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
     const projection = yield* loadProjectionForCommand(command, ["runs", "messages"], {
       messageRoles: ["user"],
     });
-    const queuedRuns = queuedRunsInDeliveryOrder(projection);
-    const moving = queuedRuns.find((run) => run.id === command.runId);
+    const moving = projection.runs.find(
+      (run) => run.id === command.runId && run.status === "queued",
+    );
     if (moving === undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -4163,7 +4114,7 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
         cause: "Automatic completion deliveries cannot be reordered.",
       });
     }
-    const automaticRuns = queuedRuns.filter((run) => isAutomaticCompletionRun(projection, run));
+    const { completions: automaticRuns, messages: reorderableRuns } = queuedRunGroups(projection);
     if (
       command.beforeRunId !== null &&
       automaticRuns.some((run) => run.id === command.beforeRunId)
@@ -4174,7 +4125,6 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
         cause: "Queued messages cannot be reordered ahead of automatic completion delivery.",
       });
     }
-    const reorderableRuns = queuedRuns.filter((run) => !isAutomaticCompletionRun(projection, run));
     const withoutMoving = reorderableRuns.filter((run) => run.id !== command.runId);
     const beforeIndex =
       command.beforeRunId === null

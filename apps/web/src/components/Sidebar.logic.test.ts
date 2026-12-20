@@ -8,14 +8,8 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
-  collectActiveSuperProjectMemberKeys,
   filterSidebarProjectScopeItems,
   filterSidebarV2VisibleThreads,
-  filterTopLevelInboxActiveThreads,
-  isSuperProjectThread,
-  resolveSuperProjectChildThreads,
-  resolveSuperProjectChildThreadStatus,
-  resolveSuperProjectMemberStatusDot,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
@@ -721,11 +715,12 @@ describe("getFallbackThreadIdAfterDelete", () => {
           messages: [],
         }),
       ],
-      deletedThreadId: ThreadId.make("thread-active"),
+      deletedThread: makeThread({ id: ThreadId.make("thread-active") }),
       deletedThreadIds: new Set([ThreadId.make("thread-active"), ThreadId.make("thread-newest")]),
       sortOrder: "created_at",
       now: "2026-03-09T10:10:00.000Z",
       delegatedUnderParent: new Set(),
+      hiddenThreadKeys: new Set(),
     });
 
     expect(fallbackThreadId).toBe(ThreadId.make("thread-next"));
@@ -737,6 +732,9 @@ describe("getFallbackThreadIdAfterDelete", () => {
       { snoozedUntil: "2099-01-01T00:00:00.000Z", snoozedAt: "2026-03-09T10:06:00.000Z" },
     ],
     ["delegated", { id: ThreadId.make("thread-delegated") }],
+    ["archived", { archivedAt: "2026-03-09T10:04:00.000Z" }],
+    ["ephemeral", { ephemeral: true }],
+    ["tag-hidden", { id: ThreadId.make("thread-hidden") }],
     ["settled", { settledOverride: "settled", settledAt: "2026-03-09T10:06:00.000Z" }],
     [
       "side chat",
@@ -779,7 +777,7 @@ describe("getFallbackThreadIdAfterDelete", () => {
           updatedAt: "2026-03-09T10:03:00.000Z",
         }),
       ],
-      deletedThreadId: ThreadId.make("thread-active"),
+      deletedThread: makeThread({ id: ThreadId.make("thread-active") }),
       sortOrder: "created_at",
       now: "2026-03-09T10:10:00.000Z",
       delegatedUnderParent: new Set([
@@ -787,6 +785,9 @@ describe("getFallbackThreadIdAfterDelete", () => {
           environmentId: localEnvironmentId,
           threadId: ThreadId.make("thread-delegated"),
         }),
+      ]),
+      hiddenThreadKeys: new Set([
+        threadKey({ environmentId: localEnvironmentId, threadId: ThreadId.make("thread-hidden") }),
       ]),
     });
 
@@ -989,6 +990,14 @@ describe("sortSidebarV2ProjectGroups", () => {
         (project) => project.projectKey,
       ),
     ).toEqual(["logical-newer", "logical-older"]);
+    const readThreads = new Proxy(threads, {
+      get() {
+        throw new Error("Manual project order does not depend on thread activity");
+      },
+    });
+    expect(sortSidebarV2ProjectGroups(projects, readThreads, "manual", new Set())).toEqual(
+      projects,
+    );
   });
 });
 
@@ -1857,252 +1866,6 @@ describe("groupSidebarThreadsByProject", () => {
         threads: folder.threads.map((entry) => entry.id),
       })),
     ).toEqual([{ projectKey: "beta", threads: ["super-1"] }]);
-  });
-});
-
-describe("super project sidebar helpers", () => {
-  it("identifies active Super Projects and collects their primary + managed member keys", () => {
-    const alpha = ProjectId.make("alpha");
-    const beta = ProjectId.make("beta");
-    const gamma = ProjectId.make("gamma");
-    const superThread = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("super-1"),
-      projectId: alpha,
-      managedProjectIds: [beta],
-    });
-    const keptSuper = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("kept-1"),
-      projectId: gamma,
-      managedProjectIds: [],
-    });
-    const regularThread = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("regular-1"),
-      projectId: ProjectId.make("delta"),
-    });
-    const subagentThread = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("sub-1"),
-      projectId: ProjectId.make("epsilon"),
-      managedProjectIds: [ProjectId.make("zeta")],
-      lineage: {
-        rootThreadId: superThread.id,
-        parentThreadId: superThread.id,
-        relationshipToParent: "subagent",
-      },
-    });
-    const keptKeys = new Set([scopedThreadKey(scopeThreadRef(localEnvironmentId, keptSuper.id))]);
-
-    expect(isSuperProjectThread(superThread, keptKeys)).toBe(true);
-    expect(isSuperProjectThread(keptSuper, keptKeys)).toBe(true);
-    expect(isSuperProjectThread(regularThread, keptKeys)).toBe(false);
-    expect(isSuperProjectThread(subagentThread, keptKeys)).toBe(false);
-
-    expect([
-      ...collectActiveSuperProjectMemberKeys(
-        [superThread, keptSuper, regularThread, subagentThread],
-        keptKeys,
-      ),
-    ]).toEqual([
-      `${localEnvironmentId}:${alpha}`,
-      `${localEnvironmentId}:${beta}`,
-      `${localEnvironmentId}:${gamma}`,
-    ]);
-  });
-
-  it("resolves a member project's child chats newest first and excludes Super Projects, subagents, ephemeral, and archived threads", () => {
-    const alpha = ProjectId.make("alpha");
-    const beta = ProjectId.make("beta");
-    const superId = ThreadId.make("super-1");
-    const olderBeta = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("beta-older"),
-      projectId: beta,
-      updatedAt: "2026-03-01T10:00:00.000Z",
-    });
-    const newerBeta = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("beta-newer"),
-      projectId: beta,
-      updatedAt: "2026-03-02T10:00:00.000Z",
-    });
-    const archivedBeta = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("beta-archived"),
-      projectId: beta,
-      archivedAt: "2026-03-03T10:00:00.000Z",
-    });
-    const ephemeralBeta = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("beta-ephemeral"),
-      projectId: beta,
-      ephemeral: true,
-    });
-    const anotherSuperInBeta = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("beta-super"),
-      projectId: beta,
-      managedProjectIds: [alpha],
-    });
-    const subagentInBeta = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("beta-subagent"),
-      projectId: beta,
-      lineage: {
-        rootThreadId: newerBeta.id,
-        parentThreadId: newerBeta.id,
-        relationshipToParent: "subagent",
-      },
-    });
-    const superThread = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: superId,
-      projectId: beta,
-      managedProjectIds: [alpha],
-    });
-
-    const resolved = resolveSuperProjectChildThreads({
-      threads: [
-        olderBeta,
-        newerBeta,
-        archivedBeta,
-        ephemeralBeta,
-        anotherSuperInBeta,
-        subagentInBeta,
-        superThread,
-      ],
-      environmentId: localEnvironmentId,
-      memberProjectId: beta,
-      superThreadId: superId,
-    });
-
-    expect(resolved.map((thread) => thread.id)).toEqual([newerBeta.id, olderBeta.id]);
-  });
-
-  it("sorts active child chats ahead of settled child chats inside a Super Project member", () => {
-    const alpha = ProjectId.make("alpha");
-    const beta = ProjectId.make("beta");
-    const superId = ThreadId.make("super-sort");
-    const olderActive = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("beta-active"),
-      projectId: beta,
-      updatedAt: "2026-03-01T10:00:00.000Z",
-    });
-    const newerSettled = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("beta-settled"),
-      projectId: beta,
-      updatedAt: "2026-03-05T10:00:00.000Z",
-      settledOverride: "settled",
-    });
-
-    const resolved = resolveSuperProjectChildThreads({
-      threads: [newerSettled, olderActive],
-      environmentId: localEnvironmentId,
-      memberProjectId: beta,
-      superThreadId: superId,
-    });
-    expect(resolved.map((thread) => thread.id)).toEqual([olderActive.id, newerSettled.id]);
-    expect(alpha).toBeDefined();
-  });
-
-  it("hides member-project active threads from top-level Inbox unless scoped to projects", () => {
-    const alpha = ProjectId.make("alpha");
-    const beta = ProjectId.make("beta");
-    const gamma = ProjectId.make("gamma");
-    const superThread = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("super-inbox"),
-      projectId: alpha,
-      managedProjectIds: [beta],
-    });
-    const alphaChild = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("alpha-child"),
-      projectId: alpha,
-    });
-    const betaChild = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("beta-child"),
-      projectId: beta,
-    });
-    const gammaStandalone = makeThreadFixture({
-      environmentId: localEnvironmentId,
-      id: ThreadId.make("gamma-standalone"),
-      projectId: gamma,
-    });
-    const memberKeys = collectActiveSuperProjectMemberKeys([superThread]);
-
-    expect(
-      filterTopLevelInboxActiveThreads({
-        threads: [superThread, alphaChild, betaChild, gammaStandalone],
-        superProjectMemberKeys: memberKeys,
-        isScopedToProjects: false,
-      }).map((thread) => thread.id),
-    ).toEqual([superThread.id, gammaStandalone.id]);
-
-    expect(
-      filterTopLevelInboxActiveThreads({
-        threads: [superThread, alphaChild, betaChild, gammaStandalone],
-        superProjectMemberKeys: memberKeys,
-        isScopedToProjects: true,
-      }).map((thread) => thread.id),
-    ).toEqual([superThread.id, alphaChild.id, betaChild.id, gammaStandalone.id]);
-  });
-
-  it("rolls up live/urgent child statuses onto member rows while ignoring settled children", () => {
-    const idle = {
-      hasActionableProposedPlan: false,
-      hasPendingApprovals: false,
-      hasPendingUserInput: false,
-      interactionMode: "default" as const,
-      latestRun: makeLatestRun(),
-      lastVisitedAt: "2026-03-09T10:06:00.000Z",
-      runtime: null,
-      settledOverride: null,
-      snoozedUntil: null,
-      snoozeAcknowledgedAt: null,
-    };
-    const runningRuntime = {
-      status: "running" as const,
-      activeRunId: null,
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      providerName: "Codex",
-      lastError: null,
-      updatedAt: "2026-03-09T10:00:00.000Z",
-    };
-    const working = { ...idle, runtime: runningRuntime };
-    const unread = { ...idle, lastVisitedAt: "2026-03-09T10:00:00.000Z" };
-    const woke = { ...idle, snoozedUntil: "2026-03-09T10:04:00.000Z" };
-    const failed = {
-      ...idle,
-      runtime: { ...runningRuntime, status: "failed" as const },
-      latestRun: {
-        ...makeLatestRun({ completedAt: "2026-03-09T10:10:00.000Z" }),
-        status: "failed" as const,
-      },
-    };
-    const needsInput = { ...idle, hasPendingUserInput: true };
-    const settledAlert = { ...needsInput, settledOverride: "settled" as const };
-    const now = "2026-03-09T10:06:00.000Z";
-
-    expect(resolveSuperProjectMemberStatusDot([idle, settledAlert], now)).toBeNull();
-    expect(resolveSuperProjectMemberStatusDot([idle, working], now)).toBe("working");
-    expect(resolveSuperProjectMemberStatusDot([working, unread], now)).toBe("unread");
-    expect(resolveSuperProjectMemberStatusDot([unread, woke], now)).toBe("attention");
-    expect(resolveSuperProjectMemberStatusDot([woke, failed], now)).toBe("failed");
-    expect(resolveSuperProjectMemberStatusDot([failed, needsInput], now)).toBe("attention");
-
-    expect(resolveSuperProjectChildThreadStatus(settledAlert, now)).toBeNull();
-    expect(resolveSuperProjectChildThreadStatus(idle, now)).toBeNull();
-    expect(resolveSuperProjectChildThreadStatus(working, now)).toBe("working");
-    expect(resolveSuperProjectChildThreadStatus(unread, now)).toBe("done");
-    expect(resolveSuperProjectChildThreadStatus(woke, now)).toBe("woke");
-    expect(resolveSuperProjectChildThreadStatus(failed, now)).toBe("failed");
-    expect(resolveSuperProjectChildThreadStatus(needsInput, now)).toBe("input");
   });
 });
 

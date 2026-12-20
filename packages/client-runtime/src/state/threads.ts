@@ -132,17 +132,17 @@ function startsTurn(item: OrchestrationV2TurnItem): boolean {
   );
 }
 
-function historyMetaFromCachedSnapshot(
-  snapshot: OrchestrationV2ThreadDetailSnapshot,
+function historyMetaFromSnapshot(
+  snapshot?: Pick<
+    OrchestrationV2ThreadDetailSnapshot,
+    "historyCursor" | "hasMoreHistory" | "latestLocalTurnOrdinal"
+  >,
 ): ThreadHistoryMeta {
-  const historyCursor = snapshot.historyCursor ?? null;
-  const hasMoreHistory = snapshot.hasMoreHistory ?? false;
+  if (!snapshot) return EMPTY_THREAD_HISTORY_META;
   return {
-    historyCursor,
-    hasMoreHistory,
-    loading: false,
-    error: null,
-    expanded: false,
+    ...EMPTY_THREAD_HISTORY_META,
+    historyCursor: snapshot.historyCursor ?? null,
+    hasMoreHistory: snapshot.hasMoreHistory ?? false,
     latestLocalTurnOrdinal: snapshot.latestLocalTurnOrdinal ?? null,
   };
 }
@@ -318,10 +318,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         data: cachedThread,
         status: statusWithoutLiveData(cachedThread),
         error: Option.none(),
-        history: Option.match(cached, {
-          onNone: () => EMPTY_THREAD_HISTORY_META,
-          onSome: historyMetaFromCachedSnapshot,
-        }),
+        history: historyMetaFromSnapshot(Option.getOrUndefined(cached)),
         sequence: initialSequence,
       };
   const state = yield* SubscriptionRef.make(initialState);
@@ -380,29 +377,18 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   ) {
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (committed.state.status === "deleted") return;
+    const { projection, snapshotSequence } = snapshot;
+    const history = historyMetaFromSnapshot(snapshot);
     if (
       committed.persisted &&
-      matchesThreadSnapshot(
-        committed,
-        snapshot.projection,
-        snapshot.snapshotSequence,
-        historyMetaFromCachedSnapshot(snapshot),
-      )
+      matchesThreadSnapshot(committed, projection, snapshotSequence, history)
     )
       return;
     yield* cache.saveThread(environmentId, snapshot).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
           savedSnapshot = snapshot;
-          if (
-            !matchesThreadSnapshot(
-              committed,
-              snapshot.projection,
-              snapshot.snapshotSequence,
-              historyMetaFromCachedSnapshot(snapshot),
-            )
-          )
-            return;
+          if (!matchesThreadSnapshot(committed, projection, snapshotSequence, history)) return;
           committed = { ...committed, persisted: true };
           if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
         }),
@@ -498,12 +484,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ),
     );
 
+  // A new snapshot can reuse the old boundary cursor while replacing the rows it belongs to.
+  let historyGeneration = 0;
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
     thread: OrchestrationV2ThreadProjection,
-    options?: {
-      readonly resetHistory?: boolean;
-      readonly history?: ThreadHistoryMeta;
-    },
+    history?: ThreadHistoryMeta,
   ) {
     const waiting = yield* Ref.get(awaitingCompletion);
     const sequence = yield* SubscriptionRef.get(lastSequence);
@@ -511,12 +496,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // state when only the projection changes. Bounded installs pass history so
     // projection + cursor persist together in one enqueue.
     const next = yield* SubscriptionRef.updateAndGet(state, (previous) => {
-      const history =
-        options?.history !== undefined
-          ? options.history
-          : options?.resetHistory === true
-            ? EMPTY_THREAD_HISTORY_META
-            : previous.history;
+      if (history !== undefined) historyGeneration++;
       return {
         ...previous,
         data: Option.some(thread),
@@ -526,7 +506,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? ("synchronizing" as const)
             : ("live" as const),
         error: previous.error,
-        history,
+        history: history ?? previous.history,
         sequence,
       };
     });
@@ -545,12 +525,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       );
     }
   });
-
-  const patchHistoryMeta = (patch: (history: ThreadHistoryMeta) => ThreadHistoryMeta) =>
-    SubscriptionRef.update(state, (current) => ({
-      ...current,
-      history: patch(current.history),
-    }));
 
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
     yield* Ref.set(awaitingCompletion, false);
@@ -697,13 +671,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
       let history = current.history;
       if (item.event.type === "thread.history-cleared") {
-        history = {
-          ...history,
-          hasMoreHistory: false,
-          historyCursor: null,
-          latestLocalTurnOrdinal: null,
-          expanded: false,
-        };
+        historyGeneration++;
+        history = EMPTY_THREAD_HISTORY_META;
       } else if (partial !== undefined && item.event.type === "turn-item.updated") {
         const ordinal = item.event.payload.ordinal;
         const watermark = history.latestLocalTurnOrdinal;
@@ -834,25 +803,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (item.kind === "snapshot") {
       yield* Ref.set(forceSnapshot, false);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
-      const hasProgressiveHistory =
-        item.historyCursor !== undefined ||
-        item.hasMoreHistory !== undefined ||
-        item.latestLocalTurnOrdinal !== undefined;
-      yield* setThread(
-        boundedSnapshotProjection(item),
-        hasProgressiveHistory
-          ? {
-              history: {
-                historyCursor: item.historyCursor ?? null,
-                hasMoreHistory: item.hasMoreHistory ?? false,
-                loading: false,
-                error: null,
-                expanded: false,
-                latestLocalTurnOrdinal: item.latestLocalTurnOrdinal ?? null,
-              },
-            }
-          : { resetHistory: true },
-      );
+      yield* setThread(boundedSnapshotProjection(item), historyMetaFromSnapshot(item));
       return;
     }
 
@@ -937,24 +888,34 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       (workAnchorId === undefined && !current.history.hasMoreHistory)
     )
       return { _tag: "noop" };
-    if (workAnchorId === undefined && current.history.loading) return { _tag: "busy" };
+    const generation = historyGeneration;
     let requestCursor = initialCursor;
+    const visited = new Set([requestCursor]);
     const isCurrent = (latest: EnvironmentThreadState) =>
-      workAnchorId === undefined
+      generation === historyGeneration &&
+      (workAnchorId === undefined
         ? isActiveHistoryRequestCursor(requestCursor, latest.history)
-        : workCursor(latest) === requestCursor;
+        : workCursor(latest) === requestCursor);
+    if (workAnchorId === undefined) {
+      const claim = yield* SubscriptionRef.modify(
+        state,
+        (latest): readonly ["noop" | "busy" | "loading", EnvironmentThreadState] => {
+          if (!isCurrent(latest) || !latest.history.hasMoreHistory) return ["noop", latest];
+          if (latest.history.loading) return ["busy", latest];
+          return [
+            "loading",
+            { ...latest, history: { ...latest.history, loading: true, error: null } },
+          ];
+        },
+      );
+      if (claim !== "loading") return { _tag: claim };
+    }
     const staleResult = (
       latest: EnvironmentThreadState,
     ): ThreadHistoryController.ThreadHistoryLoadEarlierResult =>
       workAnchorId !== undefined && workCursor(latest) !== null
         ? { _tag: "error", message: WORK_HISTORY_CHANGED_ERROR }
         : { _tag: "noop" };
-    if (workAnchorId === undefined)
-      yield* patchHistoryMeta((history) =>
-        isActiveHistoryRequestCursor(requestCursor, history)
-          ? { ...history, loading: true, error: null }
-          : history,
-      );
     const failLoad = (message: string) =>
       SubscriptionRef.modify(
         state,
@@ -1004,19 +965,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (Result.isFailure(pageResult)) return yield* failLoad(HISTORY_LOAD_ERROR);
           const page = pageResult.success;
           const complete = view !== "conversation";
-          const keepPaging =
+          const hasNext =
             complete &&
-            (workAnchorId !== undefined
-              ? page.nextCursor !== null
-              : throughEntryId === undefined &&
-                page.hasMoreHistory &&
-                !page.items.some(({ item }) => startsTurn(item)));
-          if (keepPaging && (page.nextCursor === null || page.nextCursor === requestCursor))
+            (workAnchorId === undefined ? page.hasMoreHistory : page.nextCursor !== null);
+          if (hasNext && (!page.nextCursor || visited.has(page.nextCursor)))
             return yield* failLoad(
               workAnchorId === undefined
                 ? "History did not advance."
                 : "Work history did not advance.",
             );
+          const keepPaging =
+            hasNext &&
+            (workAnchorId !== undefined ||
+              (throughEntryId === undefined && !page.items.some(({ item }) => startsTurn(item))));
           const waiting = yield* Ref.get(awaitingCompletion);
           const result = yield* applyLock.withPermits(1)(
             SubscriptionRef.modify(
@@ -1060,19 +1021,25 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ),
           );
           if (result._tag !== "loaded") return result;
-          if (complete) yield* applyLock.withPermits(1)(remember);
           nextCursor = keepPaging ? page.nextCursor : null;
+          if (nextCursor !== null) {
+            requestCursor = nextCursor;
+            visited.add(requestCursor);
+          }
+          if (complete) yield* applyLock.withPermits(1)(remember);
         }
         if (nextCursor === null) return { _tag: "loaded" } as const;
-        requestCursor = nextCursor;
       }
     });
     return yield* runLoad.pipe(
-      Effect.onInterrupt(() =>
-        SubscriptionRef.update(state, (latest) => ({
-          ...latest,
-          history: clearActiveHistoryLoading(requestCursor, latest.history),
-        })),
+      Effect.onError(() =>
+        workAnchorId === undefined
+          ? SubscriptionRef.update(state, (latest) =>
+              isCurrent(latest)
+                ? { ...latest, history: clearActiveHistoryLoading(requestCursor, latest.history) }
+                : latest,
+            )
+          : Effect.void,
       ),
     );
   });
@@ -1269,23 +1236,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 yield* Ref.set(acceptsBoundedSocketSnapshots, true);
               }
               // Atomic projection + progressive meta so a settled bounded window
-              // never persists as a complete full-timeline cache entry. Socket
-              // snapshots still go through applyItem (resetHistory).
+              // never persists as a complete full-timeline cache entry.
               yield* applyLock.withPermits(1)(
                 Effect.gen(function* () {
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
-                  const history: ThreadHistoryMeta =
-                    httpResult.history !== undefined
-                      ? {
-                          historyCursor: httpResult.history.historyCursor,
-                          hasMoreHistory: httpResult.history.hasMoreHistory,
-                          loading: false,
-                          error: null,
-                          expanded: false,
-                          latestLocalTurnOrdinal: httpResult.history.latestLocalTurnOrdinal ?? null,
-                        }
-                      : EMPTY_THREAD_HISTORY_META;
-                  yield* setThread(httpResult.snapshot.projection, { history });
+                  yield* setThread(
+                    httpResult.snapshot.projection,
+                    historyMetaFromSnapshot(httpResult.history),
+                  );
                   yield* remember;
                 }),
               );

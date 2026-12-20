@@ -759,33 +759,29 @@ export function makeQueueRunner(shared: OrchestratorShared, callbacks: QueueRunn
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
       if (worktreeMissing || instanceDisabledForProject || providerFailed) {
         // A buffered wake prompts nothing: it replays output the CLI already produced.
-        const wakes =
+        const buffered = new Set(
           worktreeMissing || instanceDisabledForProject
             ? []
-            : queuedRunsInDeliveryOrder(projection).filter((run) => {
-                const message = projection.messages.find(
-                  (candidate) => candidate.id === run.userMessageId,
-                );
-                return (
-                  run.queueHeld !== true &&
-                  message !== undefined &&
-                  isBufferedProviderNotification(message)
-                );
-              });
+            : projection.messages
+                .filter(isBufferedProviderNotification)
+                .map((message) => message.id),
+        );
+        const queued = projection.runs.filter((run) => run.status === "queued");
+        const held = queued.filter(
+          (run) => run.queueHeld === true || !buffered.has(run.userMessageId),
+        );
         const now = yield* DateTime.now;
         yield* writeSystemEvents(
-          projection.runs
-            .filter((run) => run.status === "queued" && !wakes.some((wake) => wake.id === run.id))
-            .map((run) => ({
-              type: "run.updated" as const,
-              threadId,
-              runId: run.id,
-              providerInstanceId: run.providerInstanceId,
-              occurredAt: now,
-              payload: { ...run, queueHeld: true },
-            })),
+          held.map((run) => ({
+            type: "run.updated" as const,
+            threadId,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...run, queueHeld: true },
+          })),
         );
-        return wakes.length > 0;
+        return held.length < queued.length;
       }
       // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.
       // Started runs have prompts; cancelled queued messages do not.

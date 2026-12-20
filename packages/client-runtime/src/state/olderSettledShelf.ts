@@ -112,21 +112,15 @@ export function readUnloadedProjectThreadCount(input: {
   }>;
   readonly threads: ReadonlyArray<ProjectThreadRow>;
 }): number {
-  const environmentIds = [...new Set(input.members.map((member) => member.environmentId))];
-  const scopes: OlderSettledScope[] = environmentIds.map((environmentId) => ({
-    environmentId,
-    projectIds: input.members.flatMap((member) =>
-      member.environmentId === environmentId ? [member.id] : [],
-    ),
-  }));
-  const threads = input.threads.filter((thread) =>
-    input.members.some(
-      (member) => member.environmentId === thread.environmentId && member.id === thread.projectId,
-    ),
-  );
+  const groups = new Map<EnvironmentId, ProjectId[]>();
+  for (const { environmentId, id } of input.members) {
+    const projects = groups.get(environmentId);
+    if (projects) projects.push(id);
+    else groups.set(environmentId, [id]);
+  }
   return unloadedOlderSettledCount({
     olderSettled: input.olderSettled,
-    scopes,
-    threads,
+    scopes: Array.from(groups, ([environmentId, projectIds]) => ({ environmentId, projectIds })),
+    threads: input.threads,
   });
 }

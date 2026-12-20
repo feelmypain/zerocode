@@ -1,32 +1,41 @@
 import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@zerocode/contracts";
 import * as DateTime from "effect/DateTime";
 
-export function isAutomaticCompletionRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
-  run: OrchestrationV2Run,
-): boolean {
-  return projection.messages.some(
-    (message) => message.id === run.userMessageId && message.delegatedCompletion !== undefined,
-  );
+export function queuedRunsByPosition(runs: ReadonlyArray<OrchestrationV2Run>) {
+  return runs
+    .filter((run) => run.status === "queued")
+    .sort(
+      (left, right) =>
+        (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
+        left.ordinal - right.ordinal,
+    );
 }
 
-export function queuedRunsInDeliveryOrder(
+export function queuedRunGroups(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
-): ReadonlyArray<OrchestrationV2Run> {
+) {
+  const completions: OrchestrationV2Run[] = [];
+  const messages: OrchestrationV2Run[] = [];
+  const queued = queuedRunsByPosition(projection.runs);
+  if (!queued.length) return { completions, messages };
   const automaticCompletionMessageIds = new Set(
     projection.messages
       .filter((message) => message.delegatedCompletion !== undefined)
       .map((message) => message.id),
   );
-  const queued = projection.runs
-    .filter((run) => run.status === "queued")
-    .toSorted(
-      (left, right) =>
-        (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-        left.ordinal - right.ordinal,
-    );
-  const completions = queued.filter((run) => automaticCompletionMessageIds.has(run.userMessageId));
-  const messages = queued.filter((run) => !automaticCompletionMessageIds.has(run.userMessageId));
+  for (const run of queued) {
+    if (automaticCompletionMessageIds.has(run.userMessageId)) completions.push(run);
+    else messages.push(run);
+  }
+  return { completions, messages };
+}
+
+export function queuedRunsInDeliveryOrder(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+): ReadonlyArray<OrchestrationV2Run> {
+  const { completions, messages } = queuedRunGroups(projection);
+  if (completions.length === 0) return messages;
+  if (messages.length === 0) return completions;
   // Completions and messages each keep their queue order and interleave by request time,
   // so neither kind can hold the other back while more of it keeps arriving.
   const ordered: Array<OrchestrationV2Run> = [];

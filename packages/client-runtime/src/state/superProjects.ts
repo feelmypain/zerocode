@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@zerocode/contracts";
+import { isListedThreadLineage, type EnvironmentId, type ThreadId } from "@zerocode/contracts";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell, ThreadRunSummary } from "./models.ts";
@@ -8,7 +8,7 @@ import { getThreadSortTimestamp, type ThreadSortInput } from "./threadSort.ts";
 export interface SuperProjectIdentityInput {
   readonly environmentId: EnvironmentId;
   readonly id: ThreadId;
-  readonly lineage?: { readonly relationshipToParent?: string | null } | null | undefined;
+  readonly lineage?: EnvironmentThreadShell["lineage"] | null | undefined;
   readonly managedProjectIds: ReadonlyArray<string>;
 }
 
@@ -129,7 +129,7 @@ export function isSuperProjectThread(
   thread: SuperProjectIdentityInput,
   keptSuperProjectThreadKeys?: ReadonlySet<string>,
 ): boolean {
-  if (thread.lineage?.relationshipToParent === "subagent") return false;
+  if (thread.lineage && !isListedThreadLineage(thread.lineage)) return false;
   if (thread.managedProjectIds.length > 0) return true;
   if (keptSuperProjectThreadKeys && keptSuperProjectThreadKeys.size > 0) {
     return keptSuperProjectThreadKeys.has(
@@ -250,7 +250,7 @@ export function resolveSuperProjectChildThreadStatus(
 
 /**
  * Chats belonging to a member project inside a Super Project (excluding the Super Project
- * itself, other Super Projects, subagents, ephemeral, and archived threads), active before
+ * itself, other Super Projects, nested, ephemeral, and archived threads), active before
  * settled and newest first within each group.
  */
 export function resolveSuperProjectChildThreads<T extends SuperProjectChildThreadInput>(input: {
@@ -267,15 +267,21 @@ export function resolveSuperProjectChildThreads<T extends SuperProjectChildThrea
       thread.id !== input.superThreadId &&
       thread.archivedAt === null &&
       thread.ephemeral !== true &&
-      thread.lineage?.relationshipToParent !== "subagent" &&
+      (!thread.lineage || isListedThreadLineage(thread.lineage)) &&
       !isSuperProjectThread(thread, input.keptSuperProjectThreadKeys),
   );
-  return matching.sort((left, right) => {
-    const leftSettled = left.settledOverride === "settled" ? 1 : 0;
-    const rightSettled = right.settledOverride === "settled" ? 1 : 0;
-    if (leftSettled !== rightSettled) return leftSettled - rightSettled;
-    const byTime =
-      getThreadSortTimestamp(right, "updated_at") - getThreadSortTimestamp(left, "updated_at");
-    return byTime !== 0 ? byTime : left.id.localeCompare(right.id);
-  });
+  if (matching.length < 2) return matching;
+  return matching
+    .map((thread) => ({
+      thread,
+      settled: thread.settledOverride === "settled" ? 1 : 0,
+      timestamp: getThreadSortTimestamp(thread, "updated_at"),
+    }))
+    .sort(
+      (left, right) =>
+        left.settled - right.settled ||
+        right.timestamp - left.timestamp ||
+        left.thread.id.localeCompare(right.thread.id),
+    )
+    .map(({ thread }) => thread);
 }

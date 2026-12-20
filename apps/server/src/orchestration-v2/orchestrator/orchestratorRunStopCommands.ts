@@ -40,13 +40,13 @@ import type {
   PendingOrchestrationEffectV2,
 } from "../EffectOutbox.ts";
 import { isBufferedProviderNotification } from "../NotificationMailbox.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "../QueuedRunOrder.ts";
+import { queuedRunGroups } from "../QueuedRunOrder.ts";
 import * as RunExecutionService from "../RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "../runInterruptResult.ts";
 import {
   cancelledAppOwnedTask,
   delegatedTasksStopEffect,
-  hasLiveRun,
+  isLiveRun,
   OrchestratorDispatchError,
   OrchestratorProjectionError,
   OrchestratorProviderAdapterError,
@@ -55,6 +55,24 @@ import {
   withPullRequestWatch,
   WORKSPACE_PREPARATION_INPUT,
 } from "./orchestratorShared.ts";
+
+function backgroundWorkOwner(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "runs" | "providerThreads" | "turnItems"
+  >,
+  latestRun = latestExecutedRun(projection.runs),
+) {
+  if (latestRun === null) return undefined;
+  const pending = derivePendingBackgroundWork({
+    latestRun,
+    providerThreads: projection.providerThreads,
+    turnItems: projection.turnItems,
+    activeProviderThreadId: projection.thread.activeProviderThreadId,
+    runs: projection.runs,
+  });
+  return pending.length > 0 ? latestRun : undefined;
+}
 
 type DyingNativeSubagent = {
   readonly projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "subagents" | "turnItems">;
@@ -1103,14 +1121,7 @@ export function makeRunStopCommands(
         ? undefined
         : projection.providerThreads.find((candidate) => candidate.id === run?.providerThreadId);
     const hasBackgroundWork =
-      run?.id === projection.runs.findLast((candidate) => candidate.status !== "queued")?.id &&
-      derivePendingBackgroundWork({
-        latestRun: run,
-        providerThreads: projection.providerThreads,
-        turnItems: projection.turnItems,
-        activeProviderThreadId: projection.thread.activeProviderThreadId,
-        runs: projection.runs,
-      }).length > 0;
+      run !== undefined && !isLiveRun(run) && backgroundWorkOwner(projection)?.id === run.id;
     // A failed start has no provider turn. Background work still belongs
     // to the provider thread, so Stop reaches its latest accepted turn.
     const providerTurn =
@@ -1494,8 +1505,8 @@ export function makeRunStopCommands(
       readonly now: DateTime.Utc;
     }) {
       const { command, events, effects, projection, now, targetRunId } = input;
-      const others = queuedRunsInDeliveryOrder(projection).filter(
-        (run) => run.id !== input.queuedRunId && !isAutomaticCompletionRun(projection, run),
+      const others = queuedRunGroups(projection).messages.filter(
+        (run) => run.id !== input.queuedRunId,
       );
       for (const [index, run] of others.entries()) {
         const queuePosition = index + 2;
@@ -1574,21 +1585,9 @@ export function makeRunStopCommands(
       )
         ? Effect.void
         : Ref.update(effects, (existing) => [...existing, delegatedTasksStopEffect(command)]);
-    const latestRun = projection.runs.findLast((run) => run.status !== "queued");
-    const target =
-      projection.runs.findLast(
-        (run) =>
-          run.status === "preparing" || run.status === "starting" || run.status === "running",
-      ) ??
-      (derivePendingBackgroundWork({
-        latestRun,
-        providerThreads: projection.providerThreads,
-        turnItems: projection.turnItems,
-        activeProviderThreadId: projection.thread.activeProviderThreadId,
-        runs: projection.runs,
-      }).length > 0
-        ? latestRun
-        : undefined);
+    const liveRun = projection.runs.findLast(isLiveRun);
+    const latestRun = liveRun ?? latestExecutedRun(projection.runs);
+    const target = liveRun ?? backgroundWorkOwner(projection, latestRun);
     if (target !== undefined) {
       const interruptEvents = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
       const interruptEffects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
@@ -1623,14 +1622,9 @@ export function makeRunStopCommands(
       });
     }
     const now = yield* DateTime.now;
-    // Record that Stop reached the turn it could not interrupt and the thread's last executed
-    // run, so a late tool call from their agent starts nothing.
-    const executed = latestExecutedRun(projection.runs);
-    const reached = new Map<RunId, OrchestrationV2Run>();
-    if (target !== undefined) reached.set(target.id, target);
-    if (executed !== null && !hasLiveRun({ runs: [executed] })) reached.set(executed.id, executed);
-    for (const run of reached.values()) {
-      yield* markStoppedRun({ command, events, thread: projection.thread, run, now });
+    // A late tool call from the last run must not restart work after Stop.
+    if (latestRun !== null) {
+      yield* markStoppedRun({ command, events, thread: projection.thread, run: latestRun, now });
     }
     // Record and item are written together, so an active record without a live item lost its end.
     const staleNative = (target === undefined ? projection.subagents : []).filter(

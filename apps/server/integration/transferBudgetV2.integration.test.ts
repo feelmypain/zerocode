@@ -19,6 +19,7 @@ import {
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadShell,
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellResumable,
   OrchestrationV2GetThreadProjectionError,
@@ -33,6 +34,7 @@ import {
   type OrchestrationV2ShellStreamItem,
   type ThreadId,
 } from "@zerocode/contracts";
+import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -266,7 +268,7 @@ function difference(
 }
 type StreamItem = OrchestrationV2ThreadStreamItem | OrchestrationV2ShellStreamItem;
 const collectUntil = Effect.fn("transfer.collectUntil")(function* <T extends StreamItem>(
-  queue: Queue.Queue<T>,
+  queue: Queue.Dequeue<T, Cause.Done>,
   done: (item: T) => boolean,
 ) {
   const items: T[] = [];
@@ -297,19 +299,13 @@ function subscriptionStream(
     ...resume,
   });
 }
-const subscribe = Effect.fn("transfer.subscribe")(function* (
-  client: MeasuredWsClient,
-  subscription: Subscription,
-) {
-  const queue = yield* Queue.unbounded<StreamItem>();
-  yield* subscriptionStream(client, subscription).pipe(
-    Stream.runForEach((item) => Queue.offer(queue, item)),
+const subscribe = (client: MeasuredWsClient, subscription: Subscription) =>
+  subscriptionStream(client, subscription).pipe(
+    Stream.orDie,
+    Stream.toQueue({ capacity: "unbounded" }),
     Scope.provide(client.scope),
-    Effect.forkIn(client.scope),
   );
-  return queue;
-});
-const synchronized = (queue: Queue.Queue<StreamItem>) =>
+const synchronized = (queue: Queue.Dequeue<StreamItem, Cause.Done>) =>
   collectUntil(queue, (item) => item.kind === "synchronized").pipe(
     Effect.map((items) =>
       items.some((item) => item.kind === "snapshot") ? ("snapshot" as const) : ("replay" as const),
@@ -398,7 +394,13 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           // Shell items carry the shell read when their batch is projected, and unchanged
           // shells are skipped, so a turn split across batches may never yield an item at
           // the last sequence. Wait for the final shell instead.
-          const finalShell = yield* projection.getThreadShell(THREAD_ID);
+          const storedShell = yield* projection.getThreadShell(THREAD_ID);
+          if (!storedShell) return yield* Effect.die("Missing final thread shell");
+          // The socket applies decoding defaults, including empty membership on ordinary threads.
+          const wire = Schema.toCodecJson(OrchestrationV2ThreadShell);
+          const finalShell = yield* Schema.decodeEffect(wire)(
+            yield* Schema.encodeEffect(wire)(storedShell),
+          );
           const shellTerminal = (item: StreamItem) =>
             item.kind === "thread.updated" && NodeUtil.isDeepStrictEqual(item.thread, finalShell);
           const liveTurn = yield* collectUntil(tq, threadTerminal);

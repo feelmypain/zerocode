@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@zerocode/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@zerocode/contracts";
 import * as Cause from "effect/Cause";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -7,6 +7,7 @@ import { threadEnvironment } from "../state/threads";
 import { toastManager } from "../components/ui/toast";
 import { useThreadUndoNotice } from "./showThreadUndoNotice";
 import { announce } from "../lib/announce";
+import { makeThreadFixture } from "../test-fixtures";
 
 const commands = vi.hoisted(() => ({
   pin: vi.fn(),
@@ -55,10 +56,15 @@ vi.mock("./useHandleNewThread", () => ({
 vi.mock("../composerDraftStore", () => ({ useComposerDraftStore: () => vi.fn() }));
 vi.mock("../lib/composerDraftUploads", () => ({ releaseComposerDraftUploads: vi.fn() }));
 vi.mock("../terminalUiStateStore", () => ({ useTerminalUiStateStore: () => vi.fn() }));
-vi.mock("../uiStateStore", () => ({ useUiStateStore: () => vi.fn() }));
+vi.mock("../uiStateStore", () => ({
+  useUiStateStore: Object.assign(() => vi.fn(), {
+    getState: () => ({ unmarkSuperProjectKept: vi.fn() }),
+  }),
+}));
 vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn() }));
 vi.mock("../lib/archivedThreadsState", () => ({ refreshArchivedThreadsForEnvironment: vi.fn() }));
 const threadShell = vi.hoisted(() => ({
+  id: "thread",
   title: "Thread",
   pinOrderKey: "a0",
   pinnedAt: null as string | null,
@@ -71,10 +77,12 @@ const threadShell = vi.hoisted(() => ({
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
+const currentThreads = vi.hoisted(() => vi.fn((): ReturnType<typeof makeThreadFixture>[] => []));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
+  readThreadShells: currentThreads,
 }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => {
@@ -128,6 +136,7 @@ beforeEach(() => {
   threadShell.unsettledAt = null;
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
+  currentThreads.mockReset();
 });
 afterEach(() => {
   vi.runAllTimers();
@@ -269,6 +278,25 @@ describe("archive navigation", () => {
 });
 
 describe("delete navigation", () => {
+  it("uses the current project list when another device updates it during deletion", async () => {
+    router.state.matches[0]!.params = target;
+    const sibling = makeThreadFixture({
+      environmentId: target.environmentId,
+      projectId: ProjectId.make(threadShell.projectId),
+      id: ThreadId.make("sibling"),
+    });
+    commands.delete.mockImplementation(async () => {
+      currentThreads.mockReturnValue([sibling]);
+      return { _tag: "Success", value: undefined };
+    });
+    await useThreadActions().deleteThread(target);
+    expect(router.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        params: { environmentId: target.environmentId, threadId: sibling.id },
+      }),
+    );
+  });
+
   it.each([
     { type: "REPLACE", by: "the app's missing-thread redirect", fallsBack: true },
     { type: "PUSH", by: "the user opening another thread", fallsBack: false },

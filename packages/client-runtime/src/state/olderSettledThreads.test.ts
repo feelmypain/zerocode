@@ -206,6 +206,32 @@ it("counts older threads the client does not hold, once", () => {
   ).toBe(18);
 });
 
+it("keeps a stale count in one project from consuming another project's unloaded rows", () => {
+  const other = ProjectId.make("project-b");
+  expect(
+    unloadedOlderSettledCount({
+      olderSettled: () => ({ ...older, counts: new Map([[other, 2]]) }),
+      scopes: [{ environmentId, projectIds: null }],
+      threads: [{ source: row("not-yet-counted", { settledDay: 10 }), environmentId }],
+    }),
+  ).toBe(2);
+});
+
+it("counts overlapping project scopes once and keeps identical IDs on other machines distinct", () => {
+  const second = EnvironmentId.make("env-b");
+  expect(
+    unloadedOlderSettledCount({
+      olderSettled: () => older,
+      scopes: [
+        { environmentId, projectIds: [project, project] },
+        { environmentId, projectIds: null },
+        { environmentId: second, projectIds: [project] },
+      ],
+      threads: [{ source: row("local", { settledDay: 10 }), environmentId }],
+    }),
+  ).toBe(5);
+});
+
 describe("wantedOlderSettledPages", () => {
   const otherEnvironment = EnvironmentId.make("env-b");
   const full = (settledAt: string): OlderSettledPages => ({
@@ -498,6 +524,43 @@ describe("createOlderSettledThreadAtoms", () => {
       const retried = yield* until(onePage, (pages) => pages.status === "ready");
       expect(retried.reads).toHaveLength(1);
       expect(retried.frontier).toBeNull();
+    }),
+  );
+
+  it.effect("stops a repeated full page and retries only the stalled cursor", () =>
+    Effect.gen(function* () {
+      const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();
+      const scope = { environmentId, projectIds: null };
+      setShell({
+        snapshot: shellSnapshot({ sequence: 3, asOfSequence: 3, count: 51 }),
+        generation: 1,
+      });
+      const full = Array.from({ length: 25 }, (_, i) =>
+        row(`same-${String(i).padStart(2, "0")}`, { settledDay: 15 }),
+      );
+      const page = Effect.succeed({ snapshotSequence: 3, threads: full, counts: [] });
+      yield* Queue.offer(replies, page);
+      yield* Queue.offer(replies, page);
+      const two = atoms.pagesAtom(scope, 2);
+      registry.mount(two);
+      const stalled = yield* until(two, (pages) => pages.status !== "pending");
+      expect(stalled.status).toBe("failed");
+      expect(stalled.reads).toHaveLength(1);
+      expect(requests).toHaveLength(2);
+      atoms.retryPages(registry, scope, 2);
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({
+          snapshotSequence: 3,
+          threads: [row("same-25", { settledDay: 15 })],
+          counts: [],
+        }),
+      );
+      const recovered = yield* until(two, (pages) => pages.status === "ready");
+      expect(recovered.reads).toHaveLength(2);
+      expect(recovered.frontier).toBeNull();
+      expect(requests).toHaveLength(3);
+      expect(requests[2]).toEqual(requests[1]);
     }),
   );
 

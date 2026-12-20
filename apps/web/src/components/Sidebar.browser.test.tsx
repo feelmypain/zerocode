@@ -8,6 +8,7 @@ import {
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@zerocode/client-runtime/state/shell";
+import { threadKey } from "@zerocode/client-runtime/state/entities";
 import {
   DEFAULT_CLIENT_SETTINGS,
   type ContextMenuItem,
@@ -34,6 +35,7 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   readThreadShell,
+  useDelegatedUnderParent,
   useProjects,
   useServerConfigs,
   useQuietThreadShells,
@@ -1664,9 +1666,19 @@ describe("sidebar super project drag and drop", () => {
       title: "Beta newer chat",
       updatedAt: "2026-03-02T10:00:00.000Z",
     });
+    const delegated = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("beta-delegated"),
+      projectId: beta.id,
+      title: "Task listed under its parent",
+    });
+    vi.mocked(useDelegatedUnderParent).mockReturnValue(
+      new Set([threadKey(scopeThreadRef(environmentId, delegated.id))]),
+    );
+    stack.defer(() => vi.mocked(useDelegatedUnderParent).mockReset());
     await setupSuperProjectSidebarHarness(stack, {
       projects: [alpha, beta],
-      threads: [superThread, betaOlder, betaNewer],
+      threads: [superThread, betaOlder, betaNewer, delegated],
     });
 
     const show = vi.fn().mockResolvedValueOnce(null);

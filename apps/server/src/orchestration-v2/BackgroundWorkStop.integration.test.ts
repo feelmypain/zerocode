@@ -37,18 +37,20 @@ const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "test-model" };
 
 const stopEarlierBackgroundWork = ({
-  wakeAfterStop = false,
+  wakeAfterStop,
   failedStart = false,
   stopWithQueue,
+  cancelFollowUp = false,
   olderStart = false,
   backgroundWorkAfterStop,
   stalledRun,
   workflowMember = false,
 }: {
-  readonly wakeAfterStop?: boolean;
+  readonly wakeAfterStop?: "empty" | "held";
   readonly failedStart?: boolean;
   readonly backgroundWorkAfterStop?: "running" | "unknown";
   readonly stopWithQueue?: "thread.stop" | "run.interrupt";
+  readonly cancelFollowUp?: boolean;
   readonly olderStart?: boolean;
   readonly workflowMember?: boolean;
   readonly stalledRun?: "missing-session-terminal" | "returned-interrupt" | "superseded-attempt";
@@ -216,7 +218,7 @@ const stopEarlierBackgroundWork = ({
             createdBy: provider ? "agent" : "user",
             creationSource: provider ? "provider" : "web",
           });
-        yield* send("follow-up");
+        if (wakeAfterStop === "held") yield* send("follow-up");
         yield* orchestrator.dispatch({
           type: "thread.stop",
           commandId: CommandId.make("stop"),
@@ -224,22 +226,18 @@ const stopEarlierBackgroundWork = ({
         });
         // Stop is committed, but its provider interrupt has not run yet.
         yield* send("Background task completed.", true);
-        const [stopped, followUp, wake] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        const [stopped, ...queued] = (yield* orchestrator.getThreadProjection(threadId)).runs;
         assert.equal(stopped?.status, "running");
-        assert.isTrue(followUp?.queueHeld);
-        assert.isTrue(wake?.queueHeld);
+        assert.lengthOf(queued, wakeAfterStop === "held" ? 2 : 1);
 
         yield* drainUnconfirmedStop;
         yield* orchestrator.resumeQueuedRuns;
         yield* worker.drain();
         const after = yield* orchestrator.getThreadProjection(threadId);
-        assert.deepEqual(
-          after.runs.map((run) => run.status),
-          ["interrupted", "queued", "queued"],
-        );
-        assert.isTrue(after.runs.find((run) => run.id === followUp?.id)?.queueHeld);
-        assert.isTrue(after.runs.find((run) => run.id === wake?.id)?.queueHeld);
         assert.lengthOf(started, 1);
+        assert.equal(after.runs[0]?.status, "interrupted");
+        assert.deepEqual(after.runs.slice(1), queued);
+        for (const run of queued) assert.isTrue(run.queueHeld);
         return;
       }
       const first = started[0]!;
@@ -1006,6 +1004,14 @@ const stopEarlierBackgroundWork = ({
             },
           ],
         });
+        if (cancelFollowUp) {
+          yield* orchestrator.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make("cancel-follow-up"),
+            threadId,
+            runId: queued.id,
+          });
+        }
       }
 
       if (olderStart) {
@@ -1058,7 +1064,14 @@ const stopEarlierBackgroundWork = ({
       if (olderStart) {
         assert.equal(after.runs.find((run) => run.id === watcherRun.runId)?.status, "interrupted");
       }
-      if (stopWithQueue !== undefined) {
+      if (cancelFollowUp) {
+        assert.equal(after.runs.at(-1)?.status, "cancelled");
+        assert.isTrue(
+          after.turnItems.some(
+            (item) => item.type === "run_interrupt_request" && item.runId === latestRun.runId,
+          ),
+        );
+      } else if (stopWithQueue !== undefined) {
         assert.equal(after.runs.at(-1)?.status, "queued");
         assert.equal(after.runs.at(-1)?.queueHeld, true);
         assert.lengthOf(started, 1);
@@ -1133,6 +1146,11 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
 );
 
 it.effect.each(["thread.stop", "run.interrupt"] as const)(
+  "%s stops background work after the queued message was removed",
+  (stopType) => stopEarlierBackgroundWork({ stopWithQueue: stopType, cancelFollowUp: true }),
+);
+
+it.effect.each(["thread.stop", "run.interrupt"] as const)(
   "%s reaches later background work when an older run is starting",
   (stopType) => stopEarlierBackgroundWork({ stopWithQueue: stopType, olderStart: true }),
 );
@@ -1142,6 +1160,7 @@ it.effect.each(["missing-session-terminal", "returned-interrupt", "superseded-at
   (stalledRun) => stopEarlierBackgroundWork({ stalledRun }),
 );
 
-it.effect("Stop holds a provider wake that queues before the stopped turn ends", () =>
-  stopEarlierBackgroundWork({ wakeAfterStop: true }),
+it.effect.each(["held", "empty"] as const)(
+  "Stop holds a provider wake that queues before the stopped turn ends (queue was %s)",
+  (wakeAfterStop) => stopEarlierBackgroundWork({ wakeAfterStop }),
 );
