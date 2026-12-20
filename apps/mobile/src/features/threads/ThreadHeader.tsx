@@ -7,6 +7,7 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
+import { managedProjectCountMessage } from "./threadProjectDisplay";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import {
   threadTerminalMenu,
@@ -19,6 +20,7 @@ export function ThreadHeader(props: {
   readonly subtitle: string;
   readonly ephemeral?: boolean;
   readonly managedProjectCount?: number;
+  readonly primaryIsScratch?: boolean;
   readonly onPressManagedProjects?: () => void;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
@@ -43,9 +45,7 @@ export function ThreadHeader(props: {
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const managedProjectsBadgeLabel =
     !isEphemeral && props.managedProjectCount !== undefined && props.managedProjectCount > 0
-      ? gt("{count, plural, one {+{count} project} other {+{count} projects}}", {
-          count: props.managedProjectCount,
-        })
+      ? m(managedProjectCountMessage(props.managedProjectCount, props.primaryIsScratch))
       : null;
   const tappableManagedProjectsBadge =
     managedProjectsBadgeLabel !== null && props.onPressManagedProjects !== undefined

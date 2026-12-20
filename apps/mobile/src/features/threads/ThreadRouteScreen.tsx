@@ -60,13 +60,13 @@ import { LoadingScreen } from "../../components/LoadingScreen";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { connectionRetryLabel } from "./floating-working-status";
-import { scopeThreadRef } from "@zerocode/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@zerocode/client-runtime/environment";
 import {
   deleteMobileEphemeralThreadOnLeave,
   trackMobileEphemeralThread,
   trackOpenedMobileEphemeralThread,
 } from "../../lib/ephemeralThreads";
-import { useThreadShell } from "../../state/entities";
+import { useProject, useThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -641,8 +641,19 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
+  const managedProjectIds =
+    selectedThread && !isEphemeralThread
+      ? normalizeManagedProjectIds(selectedThread.managedProjectIds, selectedThread.projectId)
+      : [];
+  const leadingManagedId = selectedThreadProject?.isScratch ? managedProjectIds[0] : undefined;
+  const leadingManagedProject = useProject(
+    selectedThread && leadingManagedId
+      ? scopeProjectRef(selectedThread.environmentId, leadingManagedId)
+      : null,
+  );
+  const headerProject = leadingManagedId ? leadingManagedProject : selectedThreadProject;
   const headerSubtitle = [
-    isEphemeralThread ? null : (selectedThreadProject?.title ?? null),
+    isEphemeralThread ? null : (headerProject?.title ?? null),
     selectedEnvironmentConnection?.environmentLabel ?? null,
     // A linked environment's delegated task names its parent; other linked work its origin.
     delegatedFrom !== null
@@ -1189,14 +1200,8 @@ function ThreadRouteContent(
               title={selectedThread.title}
               subtitle={threadStatusLabel ?? headerSubtitle}
               ephemeral={isEphemeralThread}
-              managedProjectCount={
-                !isEphemeralThread && threadStatusLabel === null
-                  ? normalizeManagedProjectIds(
-                      selectedThread.managedProjectIds,
-                      selectedThread.projectId,
-                    ).length
-                  : 0
-              }
+              managedProjectCount={threadStatusLabel === null ? managedProjectIds.length : 0}
+              primaryIsScratch={selectedThreadProject?.isScratch}
               onPressManagedProjects={
                 !isEphemeralThread && canThreadManageProjects(selectedThread)
                   ? handleOpenManagedProjects

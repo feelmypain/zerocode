@@ -3554,14 +3554,18 @@ const make = Effect.gen(function* () {
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
       const { parent } = yield* loadCaller(scope, []);
-      const callerManagedIds = parent?.thread.managedProjectIds ?? [];
-      const spansManagedProjects =
-        !input.allProjects && input.projectId === undefined && callerManagedIds.length > 0;
-      const scopedProjectIds = spansManagedProjects
-        ? [...new Set([parent!.thread.projectId, ...callerManagedIds])]
-        : null;
+      const listFailure = (error: unknown) =>
+        failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
+      const projectScope =
+        !input.allProjects &&
+        input.projectId === undefined &&
+        parent?.thread.managedProjectIds?.length
+          ? yield* threadManagement
+              .threadProjectScope(parent.thread)
+              .pipe(Effect.mapError(listFailure))
+          : null;
       const projectId =
-        input.allProjects || spansManagedProjects
+        input.allProjects || projectScope !== null
           ? null
           : yield* resolveProjectTarget(
               parent,
@@ -3571,12 +3575,17 @@ const make = Effect.gen(function* () {
       if (!input.allProjects && input.projectId !== undefined) {
         yield* requireProject(input.projectId);
       }
-      const listFailure = (error: unknown) =>
-        failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
       const projectThreads = yield* threadManagement
         .listProjectThreads({
-          ...(scopedProjectIds !== null
-            ? { projectIds: scopedProjectIds }
+          ...(projectScope !== null
+            ? {
+                projectIds: projectScope.projectIds,
+                ...(projectScope.coordinatorThreadId &&
+                parent?.thread.archivedAt === null &&
+                parent.thread.deletedAt === null
+                  ? { coordinator: parent.thread }
+                  : {}),
+              }
             : { projectId: projectId ?? undefined }),
           includeSubagents: input.includeSubagents !== false,
         })
@@ -3666,7 +3675,7 @@ const make = Effect.gen(function* () {
       );
       return {
         projectId,
-        ...(scopedProjectIds === null ? {} : { projectIds: scopedProjectIds }),
+        ...(projectScope === null ? {} : { projectIds: projectScope.projectIds }),
         currentThreadId: parent?.thread.id ?? null,
         threads: page.map((shell) =>
           listItemFromShell(scope, shell, nowMs, projectTitles.get(shell.projectId)),

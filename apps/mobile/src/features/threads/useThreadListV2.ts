@@ -1,3 +1,4 @@
+import type { EnvironmentProject } from "@zerocode/client-runtime/state/shell";
 import type { OlderSettledScope } from "@zerocode/client-runtime/state/threads";
 import type { EnvironmentId } from "@zerocode/contracts";
 import { useMemo, useSyncExternalStore } from "react";
@@ -46,6 +47,7 @@ function observeInbox(
  */
 export function useThreadListV2(input: {
   readonly threads: LayoutInput["threads"];
+  readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs: LayoutInput["projectRefs"];
@@ -69,6 +71,13 @@ export function useThreadListV2(input: {
   readonly collapsedSuperProjectKeys?: ReadonlySet<string>;
 }) {
   const { threads, workingShelfEnabled } = input;
+  const scratchProjectKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const project of input.projects) {
+      if (project.isScratch) keys.add(scopedProjectKey(project.environmentId, project.id));
+    }
+    return keys;
+  }, [input.projects]);
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -137,6 +146,7 @@ export function useThreadListV2(input: {
     () =>
       buildThreadListV2Items({
         pendingOrder: input.pendingOrder,
+        scratchProjectKeys,
         threads: threads.filter(
           (thread) => thread.archivedAt === null && thread.ephemeral !== true,
         ),
@@ -172,6 +182,7 @@ export function useThreadListV2(input: {
       }),
     [
       input.pendingOrder,
+      scratchProjectKeys,
       threads,
       input.environmentId,
       input.projectRefs,

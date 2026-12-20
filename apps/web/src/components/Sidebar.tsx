@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@zerocode/client-runtime/errors";
+import { superProjectMemberIds } from "@zerocode/client-runtime/state/super-projects";
 import { msg, T, useGT } from "gt-react";
 import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
@@ -493,6 +494,7 @@ function useSidebarThreads(input: {
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   readonly keptSuperProjectThreadKeySet: ReadonlySet<string>;
+  readonly scratchProjectKeys: ReadonlySet<string>;
   readonly isScopedToProjects: boolean;
 }) {
   const {
@@ -601,6 +603,7 @@ function useSidebarThreads(input: {
   const superProjectMemberKeys = collectActiveSuperProjectMemberKeys(
     activeSuperProjectThreads,
     keptSuperProjectThreadKeySet,
+    input.scratchProjectKeys,
   );
   const superProjectActiveThreads =
     folderGroups === null
@@ -937,6 +940,11 @@ function useSidebarLookups() {
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
   );
+  const scratchProjectKeys = new Set(
+    projects
+      .filter((project) => project.isScratch)
+      .map((project) => `${project.environmentId}:${project.id}`),
+  );
   const projectDisplayNameByKey = new Map(
     projectGroups.flatMap((group) =>
       group.memberProjects.map(
@@ -961,6 +969,7 @@ function useSidebarLookups() {
     environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
+    scratchProjectKeys,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectGroupByMemberKey,
@@ -1135,6 +1144,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
+    scratchProjectKeys,
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectGroupByMemberKey,
@@ -1536,6 +1546,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
     keptSuperProjectThreadKeySet,
+    scratchProjectKeys,
     isScopedToProjects: scopedProjectGroups.length > 0,
   });
 
@@ -1580,18 +1591,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         Extract<SidebarProjectScopeItem, { readonly kind: "super-project-member" }>
       > = [];
       const memberScopeKeySet = new Set<string>();
-      const memberIds: ReadonlyArray<{
-        readonly projectId: ProjectId;
-        readonly isPrimary: boolean;
-      }> = [
-        { projectId: superThread.projectId, isPrimary: true },
-        ...secondaryIds.map((projectId) => ({ projectId, isPrimary: false })),
-      ];
-      for (const { projectId, isPrimary } of memberIds) {
+      const memberIds = superProjectMemberIds(
+        superThread.projectId,
+        secondaryIds,
+        scratchProjectKeys.has(`${superThread.environmentId}:${superThread.projectId}`),
+      );
+      for (const projectId of memberIds) {
+        const isWorkspace = projectId === superThread.projectId;
         const memberKey = `${superThread.environmentId}:${projectId}` as const;
         const project = projectByKey.get(memberKey) ?? null;
         const projectGroup = projectGroupByMemberKey.get(memberKey) ?? null;
-        if (project === null || projectGroup === null || projectGroup.archived) continue;
+        if (project === null || project.isScratch || projectGroup === null || projectGroup.archived)
+          continue;
         if (memberScopeKeySet.has(projectGroup.projectKey)) continue;
         memberScopeKeySet.add(projectGroup.projectKey);
         groupedScopeKeys.add(projectGroup.projectKey);
@@ -1604,12 +1615,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           superThreadKey: superKey,
           project,
           projectGroup,
-          isPrimary,
+          isPrimary: projectId === memberIds[0],
           canRemove:
-            canOperateSuper && (isPrimary ? canMovePrimary && secondaryIds.length > 0 : true),
+            canOperateSuper && (!isWorkspace || (canMovePrimary && secondaryIds.length > 0)),
           canDrag:
             canOperateSuper &&
-            (isPrimary ? (canMovePrimary && secondaryIds.length > 0) || isKeptSingle : true),
+            (!isWorkspace || (canMovePrimary && secondaryIds.length > 0) || isKeptSingle),
         });
       }
       if (memberItems.length === 0) continue;
@@ -1620,7 +1631,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         threadRef: superRef,
         threadKey: superKey,
         memberScopeKeys: [...memberScopeKeySet],
-        memberCount: 1 + secondaryIds.length,
+        memberCount: memberItems.length,
       });
       items.push(...memberItems);
     }
@@ -2344,6 +2355,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ?.threadMoveProject === true;
       const plan = planSuperProjectRemoval({
         primaryProjectId: currentThread.projectId,
+        primaryIsScratch: scratchProjectKeys.has(
+          `${threadRef.environmentId}:${currentThread.projectId}`,
+        ),
         managedProjectIds: currentThread.managedProjectIds,
         projectIdToRemove: projectId,
         isKeptSuperProject: isKept,
@@ -2426,6 +2440,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 }
                 return;
               }
+            }
+            if (plan.nextManagedProjectIds.length === 0) {
+              useUiStateStore.getState().unmarkSuperProjectKept(threadKey);
             }
             options?.onRemoved?.();
           })();
@@ -5098,6 +5115,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onManagedProjectContextMenu={handleSuperProjectMemberContextMenu}
                           activeRouteThreadKey={routeRowThreadKey}
                           isKeptSuperProject={keptSuperProjectThreadKeySet.has(threadKey)}
+                          scratchProjectKeys={scratchProjectKeys}
                           canMovePrimaryProject={
                             thread.lineage.parentThreadId === null &&
                             serverConfigs.get(thread.environmentId)?.environment?.capabilities

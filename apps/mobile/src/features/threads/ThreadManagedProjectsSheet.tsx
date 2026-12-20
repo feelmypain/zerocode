@@ -17,7 +17,6 @@ import {
   type EditorId,
   type EnvironmentId,
   type FileManagerRevealKind,
-  type OrchestrationProjectShell,
   type ProjectId,
   type ThreadId,
 } from "@zerocode/contracts";
@@ -142,11 +141,18 @@ export function buildManagedProjectCandidates(input: {
   readonly primaryProjectId: ProjectId;
   readonly managedProjectIds: ReadonlyArray<ProjectId>;
   readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly scratchWorkspaceRoot?: string | null;
   readonly query: string;
 }): ManagedProjectCandidateGroups {
-  const selectedIds = normalizeManagedProjectIds(input.managedProjectIds, input.primaryProjectId);
-  const selectedSet = new Set(selectedIds);
   const projectById = new Map(input.projects.map((project) => [project.id, project] as const));
+  const selectedIds = normalizeManagedProjectIds(
+    input.managedProjectIds,
+    input.primaryProjectId,
+  ).filter((id) => {
+    const project = projectById.get(id);
+    return !project || !isScratchProject(project, input.scratchWorkspaceRoot);
+  });
+  const selectedSet = new Set(selectedIds);
   const foldedQuery = foldSearchQuery(input.query);
 
   const attached: ManagedProjectCandidate[] = selectedIds
@@ -170,7 +176,7 @@ export function buildManagedProjectCandidates(input: {
         project.id !== input.primaryProjectId &&
         !selectedSet.has(project.id) &&
         project.archivedAt == null &&
-        project.isScratch !== true,
+        !isScratchProject(project, input.scratchWorkspaceRoot),
     )
     .sort((left, right) => {
       const leftPinned = left.pinnedAt != null ? 1 : 0;
@@ -203,11 +209,14 @@ export function formatManagedProjectsSummary(
   input: {
     readonly primaryProjectId: ProjectId;
     readonly managedProjectIds: ReadonlyArray<ProjectId>;
-    readonly projectById?: ReadonlyMap<ProjectId, Pick<OrchestrationProjectShell, "title">>;
+    readonly projectById?: ReadonlyMap<ProjectId, Pick<EnvironmentProject, "title" | "isScratch">>;
   },
   resolve: MessageResolver = m,
 ): string {
-  const selectedIds = normalizeManagedProjectIds(input.managedProjectIds, input.primaryProjectId);
+  const selectedIds = normalizeManagedProjectIds(
+    input.managedProjectIds,
+    input.primaryProjectId,
+  ).filter((id) => !input.projectById?.get(id)?.isScratch);
   if (selectedIds.length === 0) {
     return resolve(msg("None", { $context: "no managed projects attached" }));
   }
@@ -501,8 +510,7 @@ export function ThreadManagedProjectsView(props: {
   const scratchWorkspaceRoot = serverConfig?.scratchWorkspaceRoot;
   const canShowOpenIn = canOpenInEditor && availableEditors.length > 0;
   const primaryIsScratch =
-    primaryProject !== null &&
-    (primaryProject.isScratch === true || isScratchProject(primaryProject, scratchWorkspaceRoot));
+    primaryProject !== null && isScratchProject(primaryProject, scratchWorkspaceRoot);
   const primaryOpenInCwd = primaryProject
     ? thread.worktreePath?.trim() || primaryProject.workspaceRoot?.trim() || null
     : null;
@@ -512,6 +520,7 @@ export function ThreadManagedProjectsView(props: {
     primaryProjectId: thread.projectId,
     managedProjectIds: thread.managedProjectIds,
     projects: environmentProjects,
+    scratchWorkspaceRoot,
     query,
   });
   const hasSearch = query.trim().length > 0;
@@ -572,7 +581,7 @@ export function ThreadManagedProjectsView(props: {
 
   const handleToggle = (projectId: ProjectId) => {
     const nextIds = toggleManagedProjectSelection({
-      currentIds: thread.managedProjectIds,
+      currentIds: selectedIds,
       primaryProjectId: thread.projectId,
       targetProjectId: projectId,
     });
@@ -629,8 +638,8 @@ export function ThreadManagedProjectsView(props: {
           <View className="gap-1 px-1 pb-4">
             <Text className="text-sm text-foreground-muted">
               <T>
-                Attach other projects in this environment so this thread can inspect and edit their
-                repositories alongside the primary project.
+                Attach projects in this environment so this thread can inspect and edit their
+                repositories.
               </T>
             </Text>
             {notice ? (
@@ -640,7 +649,7 @@ export function ThreadManagedProjectsView(props: {
             ) : null}
           </View>
 
-          {primaryProject ? (
+          {primaryProject && !primaryIsScratch ? (
             <View className="mb-5">
               <Text className="px-1 pb-2 text-sm font-zerocode-medium text-foreground-muted">
                 <T>Primary project</T>
@@ -715,10 +724,6 @@ export function ThreadManagedProjectsView(props: {
               </View>
               {initialAttached.map((candidate, index) => {
                 const candidateOpenInCwd = candidate.project?.workspaceRoot?.trim() || null;
-                const candidateIsScratch =
-                  candidate.project !== null &&
-                  (candidate.project.isScratch === true ||
-                    isScratchProject(candidate.project, scratchWorkspaceRoot));
                 const showOverflowRow = !hasSearch && overflowAttachedCount > 0;
                 return (
                   <ProjectCandidateRow
@@ -730,7 +735,7 @@ export function ThreadManagedProjectsView(props: {
                     isLast={index === initialAttached.length - 1 && !showOverflowRow}
                     onPress={() => handleToggle(candidate.projectId)}
                     openInHost={
-                      canShowOpenIn && !candidateIsScratch && candidateOpenInCwd !== null
+                      canShowOpenIn && candidateOpenInCwd !== null
                         ? {
                             availableEditors,
                             fileManagerKind,
@@ -750,10 +755,6 @@ export function ThreadManagedProjectsView(props: {
                 >
                   {overflowAttached.map((candidate) => {
                     const candidateOpenInCwd = candidate.project?.workspaceRoot?.trim() || null;
-                    const candidateIsScratch =
-                      candidate.project !== null &&
-                      (candidate.project.isScratch === true ||
-                        isScratchProject(candidate.project, scratchWorkspaceRoot));
                     return (
                       <ProjectCandidateRow
                         key={candidate.projectId}
@@ -764,7 +765,7 @@ export function ThreadManagedProjectsView(props: {
                         isLast={false}
                         onPress={() => handleToggle(candidate.projectId)}
                         openInHost={
-                          canShowOpenIn && !candidateIsScratch && candidateOpenInCwd !== null
+                          canShowOpenIn && candidateOpenInCwd !== null
                             ? {
                                 availableEditors,
                                 fileManagerKind,

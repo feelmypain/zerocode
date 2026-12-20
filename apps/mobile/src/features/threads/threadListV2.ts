@@ -44,6 +44,7 @@ import {
   resolveSuperProjectChildThreadStatus,
   resolveSuperProjectChildThreads,
   resolveSuperProjectMemberStatusDot,
+  superProjectMemberIds,
   type SuperProjectChildThreadStatus,
   type SuperProjectMemberStatusDot,
 } from "@zerocode/client-runtime/state/super-projects";
@@ -58,6 +59,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
+import { managedProjectCountMessage } from "./threadProjectDisplay";
 
 import { relativeTime } from "../../lib/time";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -341,6 +343,7 @@ export function threadListV2RowAccessibilityLabel(
     readonly hasQueuedMessages: boolean;
     readonly regeneratingTitle: boolean;
     readonly managedProjectsCount?: number;
+    readonly primaryIsScratch?: boolean;
   },
   resolve: MessageResolver = m,
 ): string {
@@ -355,11 +358,7 @@ export function threadListV2RowAccessibilityLabel(
     input.title,
     meta,
     input.managedProjectsCount !== undefined && input.managedProjectsCount > 0
-      ? resolve(
-          msg("{count, plural, one {+{count} project} other {+{count} projects}}", {
-            count: input.managedProjectsCount,
-          }),
-        )
+      ? resolve(managedProjectCountMessage(input.managedProjectsCount, input.primaryIsScratch))
       : null,
     input.providerNameLabel,
     input.hasQueuedMessages ? resolve(msg("messages queued to send")) : null,
@@ -795,6 +794,7 @@ function sortSettledThreadsReusingLast(
 
 export function buildThreadListV2Items(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
+  readonly scratchProjectKeys?: ReadonlySet<string>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs?: ReadonlyArray<{
@@ -853,10 +853,13 @@ export function buildThreadListV2Items(input: {
       isListedThreadLineage(thread.lineage) &&
       (input.environmentId === null || thread.environmentId === input.environmentId) &&
       (projectKeys === null ||
-        projectKeys.has(`${thread.environmentId}:${thread.projectId}`) ||
-        thread.managedProjectIds.some((projectId) =>
-          projectKeys.has(`${thread.environmentId}:${projectId}`),
-        )),
+        (projectKeys.has(`${thread.environmentId}:${thread.projectId}`) &&
+          (!isSuperProjectThread(thread) ||
+            !input.scratchProjectKeys?.has(`${thread.environmentId}:${thread.projectId}`))) ||
+        thread.managedProjectIds.some((projectId) => {
+          const key = `${thread.environmentId}:${projectId}`;
+          return projectKeys.has(key) && !input.scratchProjectKeys?.has(key);
+        })),
   );
   // The same matches as the command palette, typo fallback included. Only
   // listed threads are ranked: a hidden exact match must not turn typos off.
@@ -953,7 +956,11 @@ export function buildThreadListV2Items(input: {
   );
   const superProjectMemberKeys =
     activeSuperProjectThreads.length > 0
-      ? collectActiveSuperProjectMemberKeys(activeSuperProjectThreads)
+      ? collectActiveSuperProjectMemberKeys(
+          activeSuperProjectThreads,
+          undefined,
+          input.scratchProjectKeys,
+        )
       : null;
   const visibleActive =
     superProjectMemberKeys !== null && superProjectMemberKeys.size > 0
@@ -983,7 +990,12 @@ export function buildThreadListV2Items(input: {
         superThread.projectId,
       );
       if (managedIds.length === 0) continue;
-      const memberProjectIds = [superThread.projectId, ...managedIds];
+      const memberProjectIds = superProjectMemberIds(
+        superThread.projectId,
+        managedIds,
+        input.scratchProjectKeys?.has(`${superThread.environmentId}:${superThread.projectId}`) ===
+          true,
+      );
       const memberStatusDots: Record<string, SuperProjectMemberStatusDot> = {};
       const allMemberChildren: EnvironmentThreadShell[] = [];
       const activeChildThreads: EnvironmentThreadShell[] = [];

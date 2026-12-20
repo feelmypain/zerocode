@@ -1,11 +1,20 @@
 import {
   AuthOrchestrationOperateScope,
+  normalizeManagedProjectIds,
   type EnvironmentId,
+  type ProjectId,
+  type ScopedProjectRef,
   type ScopedThreadRef,
   type ThreadId,
 } from "@zerocode/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
-import { scopeThreadRef, scopedThreadKey } from "@zerocode/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@zerocode/client-runtime/environment";
+import { isScratchProject } from "@zerocode/client-runtime/state/projects";
+import { superProjectMemberIds } from "@zerocode/client-runtime/state/super-projects";
 import type { EnvironmentProject } from "@zerocode/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -27,7 +36,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { useProjects, useQuietThreadShell } from "../../state/entities";
+import { useProjects, useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { useAtomValue } from "@effect/atom-react";
@@ -60,7 +69,7 @@ interface ChatHeaderProps {
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
-  onNewThreadInProject: () => void;
+  onNewThreadInProject: (projectRef: ScopedProjectRef) => void;
   onKeepEphemeralThread?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
@@ -93,7 +102,6 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
-  const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
@@ -110,31 +118,36 @@ export const ChatHeader = memo(function ChatHeader({
   const isEphemeral = activeThreadEphemeral === true;
   const activeThreadShell = useQuietThreadShell(isServerThread ? activeThreadRef : null);
   const projects = useProjects();
-  const showKeptSuperProjectBadge =
+  const scratchRoot = useServerConfigs().get(activeThreadEnvironmentId)?.scratchWorkspaceRoot;
+  const findProject = (id: ProjectId) =>
+    projects.find(
+      (project) => project.environmentId === activeThreadEnvironmentId && project.id === id,
+    );
+  const primaryIsScratch = activeProject !== null && isScratchProject(activeProject, scratchRoot);
+  const memberIds =
     !isEphemeral &&
     isServerThread &&
     activeThreadShell !== null &&
-    activeThreadShell.lineage.relationshipToParent !== "subagent" &&
-    isKeptSuperProject;
-  const managedProjectNames =
-    !isEphemeral &&
-    isServerThread &&
-    activeThreadShell !== null &&
-    activeThreadShell.lineage.relationshipToParent !== "subagent" &&
-    activeThreadShell.managedProjectIds.length > 0
-      ? activeThreadShell.managedProjectIds.map((managedProjectId) => {
-          const project = projects.find(
-            (candidate) =>
-              candidate.environmentId === activeThreadEnvironmentId &&
-              candidate.id === managedProjectId,
-          );
-          return project
-            ? project.isScratch
-              ? gt("No project")
-              : project.title
-            : managedProjectId;
-        })
+    activeThreadShell.lineage.relationshipToParent !== "subagent"
+      ? superProjectMemberIds(
+          activeThreadShell.projectId,
+          normalizeManagedProjectIds(
+            activeThreadShell.managedProjectIds,
+            activeThreadShell.projectId,
+          ).filter((id) => {
+            const project = findProject(id);
+            return !project || !isScratchProject(project, scratchRoot);
+          }),
+          primaryIsScratch,
+        )
       : [];
+  const breadcrumbProject =
+    primaryIsScratch && memberIds[0] ? findProject(memberIds[0]) : activeProject;
+  const activeProjectName =
+    primaryIsScratch && memberIds.length === 0 ? gt("No project") : breadcrumbProject?.title;
+  const showKeptSuperProjectBadge =
+    memberIds.length === 1 && (primaryIsScratch || isKeptSuperProject);
+  const managedProjectNames = memberIds.slice(1).map((id) => findProject(id)?.title ?? id);
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -305,7 +318,7 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt("Thread breadcrumb")}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject && !isEphemeral ? (
+        {breadcrumbProject && !isEphemeral ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               <SharedTooltipTrigger
@@ -313,7 +326,11 @@ export const ChatHeader = memo(function ChatHeader({
                   <button
                     type="button"
                     aria-label={gt("New thread in {project}", { project: activeProjectName })}
-                    onClick={onNewThreadInProject}
+                    onClick={() =>
+                      onNewThreadInProject(
+                        scopeProjectRef(activeThreadEnvironmentId, breadcrumbProject.id),
+                      )
+                    }
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
@@ -325,7 +342,7 @@ export const ChatHeader = memo(function ChatHeader({
                   </>
                 }
               >
-                <ProjectFavicon project={activeProject} className="size-3.5" />
+                <ProjectFavicon project={breadcrumbProject} className="size-3.5" />
                 <MiddleTruncate
                   data-slot="workspace-breadcrumb-text"
                   value={activeProjectName ?? ""}

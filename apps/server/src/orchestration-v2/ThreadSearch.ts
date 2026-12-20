@@ -83,6 +83,7 @@ const SearchRequest = Schema.Struct({
   hitLimit: Schema.Number,
   projectId: Schema.NullOr(ProjectId),
   projectIds: Schema.optional(Schema.NullOr(TokenList)),
+  coordinatorThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   after: Schema.optional(Schema.NullOr(Schema.String)),
   before: Schema.optional(Schema.NullOr(Schema.String)),
   /** Threads the caller already lists, left out before the hit limit. */
@@ -249,6 +250,7 @@ export const messageHitsQuery = (
     hitLimit,
     projectId,
     projectIds = null,
+    coordinatorThreadId = null,
     after = null,
     before = null,
     excludedThreadIds,
@@ -272,7 +274,8 @@ export const messageHitsQuery = (
         AND projects.deleted_at IS NULL
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
         AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+          OR threads.project_id IN (SELECT value FROM json_each(${projectIds}))
+          OR threads.thread_id = ${coordinatorThreadId})
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
         AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
           IS NOT 'subagent'
@@ -409,6 +412,7 @@ export class ThreadSearch extends Context.Service<
       input: OrchestrationSearchThreadsInput & {
         readonly projectId?: ProjectId | undefined;
         readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+        readonly coordinatorThreadId?: ThreadId | undefined;
         readonly excludeThreadIds?: ReadonlyArray<ThreadId> | undefined;
         readonly after?: string | undefined;
         readonly before?: string | undefined;
@@ -476,9 +480,10 @@ export const make = Effect.gen(function* () {
     Request: Schema.Struct({
       projectId: Schema.NullOr(ProjectId),
       projectIds: Schema.NullOr(TokenList),
+      coordinatorThreadId: Schema.NullOr(ThreadId),
     }),
     Result: TitleCandidateRow,
-    execute: ({ projectId, projectIds }) => sql`
+    execute: ({ projectId, projectIds, coordinatorThreadId }) => sql`
       SELECT
         threads.payload_json AS thread,
         projects.title AS "projectTitle",
@@ -498,7 +503,8 @@ export const make = Effect.gen(function* () {
           THEN COALESCE(json_extract(threads.payload_json, '$.ephemeral'), 0) ELSE 0 END <> 1
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
         AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+          OR threads.project_id IN (SELECT value FROM json_each(${projectIds}))
+          OR threads.thread_id = ${coordinatorThreadId})
     `,
   });
 
@@ -614,6 +620,7 @@ export const make = Effect.gen(function* () {
     input: OrchestrationSearchThreadsInput & {
       readonly projectId: ProjectId | null;
       readonly projectIds?: ReadonlyArray<ProjectId> | null;
+      readonly coordinatorThreadId?: ThreadId | null;
       readonly after?: string | null;
       readonly before?: string | null;
       /** Threads the caller already lists, which must not use up the limit. */
@@ -652,6 +659,7 @@ export const make = Effect.gen(function* () {
               ...messageSearch,
               projectId: input.projectId,
               projectIds: input.projectIds ?? null,
+              coordinatorThreadId: input.coordinatorThreadId ?? null,
               after: input.after ?? null,
               before: input.before ?? null,
               excludedThreadIds: [...(input.excludedThreadIds ?? [])],
@@ -742,7 +750,10 @@ export const make = Effect.gen(function* () {
     const singleProjectId = projectIds !== null ? null : (input.projectId ?? null);
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
-    const allCandidates = yield* read(titleCandidates({ projectId: singleProjectId, projectIds }));
+    const coordinatorThreadId = input.coordinatorThreadId ?? null;
+    const allCandidates = yield* read(
+      titleCandidates({ projectId: singleProjectId, projectIds, coordinatorThreadId }),
+    );
     const candidates = allCandidates.filter((row) => !excluded.has(row.thread.id));
     const afterMs = input.after === undefined ? null : Date.parse(input.after);
     const beforeMs = input.before === undefined ? null : Date.parse(input.before);
@@ -798,6 +809,7 @@ export const make = Effect.gen(function* () {
       limit: 50,
       projectId: singleProjectId,
       projectIds,
+      coordinatorThreadId,
       after: input.after ?? null,
       before: input.before ?? null,
       excludedThreadIds: shown,

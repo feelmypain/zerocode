@@ -1688,6 +1688,49 @@ it.effect.each([true, false])(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("searches managed projects and a scratch coordinator before applying limits", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const search = yield* ThreadSearch.ThreadSearch;
+    const scratch = ProjectId.make("scratch");
+    const managed = ProjectId.make("managed");
+    const coordinator = ThreadId.make("coordinator");
+    const other = ThreadId.make("other-scratch");
+    const member = ThreadId.make("member");
+    yield* createProject(scratch);
+    yield* createProject(managed);
+    yield* Effect.forEach(
+      [
+        thread(coordinator, scratch, { title: "Release checklist" }),
+        thread(other, scratch, { title: "Release" }),
+        thread(member, managed, { title: "Implementation" }),
+        message(coordinator, "first", "user", "Review proposal", { minute: 1 }),
+        message(member, "second", "user", "Implementation proposal", { minute: 2 }),
+        message(other, "last", "user", "Proposal", { minute: 3 }),
+      ],
+      projections.apply,
+      { discard: true },
+    );
+    const scope = { projectIds: [managed], coordinatorThreadId: coordinator };
+    const titles = yield* search.searchThreads({ ...scope, query: "Release", limit: 1 });
+    assert.deepEqual(
+      titles.matches.map((hit) => hit.threadId),
+      [coordinator],
+    );
+    const contents = yield* search.searchThreads({ ...scope, query: "proposal", limit: 2 });
+    assert.deepEqual(contents.matches.map((hit) => hit.threadId).toSorted(), [coordinator, member]);
+    const excluded = yield* search.searchThreads({
+      ...scope,
+      query: "proposal",
+      excludeThreadIds: [coordinator],
+    });
+    assert.deepEqual(
+      excluded.matches.map((hit) => hit.threadId),
+      [member],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "searchThreads spans projectIds, returns projectTitle and matchItemId, demotes scheduled chatter, and filters by date/sort/excludeThreadIds",
   () =>

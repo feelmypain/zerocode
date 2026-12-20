@@ -108,6 +108,24 @@ export function initialOrganizeSuperProjectForm(
   };
 }
 
+export function visibleOrganizeSuperProjectForm(
+  form: OrganizeSuperProjectFormState,
+  scratchProjectId: ProjectId | null | undefined,
+): OrganizeSuperProjectFormState {
+  if (!scratchProjectId) return form;
+  const primaryProjectId =
+    form.primaryProjectId === scratchProjectId ? undefined : form.primaryProjectId;
+  const managedProjectIds = form.managedProjectIds.filter((id) => id !== scratchProjectId);
+  if (form.mode === "new_thread" && !primaryProjectId && managedProjectIds.length > 0) {
+    return {
+      ...form,
+      primaryProjectId: managedProjectIds[0],
+      managedProjectIds: managedProjectIds.slice(1),
+    };
+  }
+  return { ...form, primaryProjectId, managedProjectIds };
+}
+
 export function switchOrganizeSuperProjectMode(
   form: OrganizeSuperProjectFormState,
   nextMode: ProjectActionOrganizeMode,
@@ -168,8 +186,8 @@ export function makeOrganizeSuperProjectPrimary(
 
 export function canConfirmOrganizeSuperProject(form: OrganizeSuperProjectFormState): boolean {
   return (
-    form.primaryProjectId !== undefined &&
-    (form.mode === "current_thread" || form.title.trim().length > 0)
+    form.mode === "current_thread" ||
+    (form.primaryProjectId !== undefined && form.title.trim().length > 0)
   );
 }
 
@@ -248,6 +266,7 @@ export function projectActionRequestDisplay(
   item: ProjectActionRequestItem,
   visibility: OrchestrationV2ProjectedTurnItem["visibility"],
   resolve: MFunctionType = mFallback,
+  scratchProjectId?: ProjectId | null,
 ): ProjectActionRequestDisplay {
   if (item.actionStatus === "pending") {
     return visibility === "local"
@@ -281,7 +300,10 @@ export function projectActionRequestDisplay(
           : resolve(msg("Deleted (files kept)")),
       };
     case "organize_super_project": {
-      const total = (item.resultManagedProjectIds?.length ?? 0) + 1;
+      const primary = item.resultPrimaryProjectId ?? item.proposedPrimaryProjectId;
+      const total =
+        (scratchProjectId && scratchProjectId === primary ? 0 : 1) +
+        (item.resultManagedProjectIds?.filter((id) => id !== scratchProjectId).length ?? 0);
       return {
         kind: "answered",
         outcome: "approved",

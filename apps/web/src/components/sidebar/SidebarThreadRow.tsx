@@ -33,6 +33,7 @@ import {
   scopedThreadKey,
 } from "@zerocode/client-runtime/environment";
 import { isScratchProject } from "@zerocode/client-runtime/state/projects";
+import { superProjectMemberIds } from "@zerocode/client-runtime/state/super-projects";
 import { toServerClock } from "@zerocode/client-runtime/clock";
 import {
   AuthOrchestrationOperateScope,
@@ -367,7 +368,7 @@ function SidebarThreadTooltip({
   terminalProcessCount,
 }: {
   thread: SidebarThreadSummary;
-  project: ProjectFaviconProject | null;
+  project: (ProjectFaviconProject & Pick<EnvironmentProject, "isScratch">) | null;
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
@@ -389,6 +390,7 @@ function SidebarThreadTooltip({
     .filter((instanceId) => instanceId !== modelInstanceId)
     .map((instanceId) => providerEntryByInstanceId.get(instanceId)?.displayName ?? instanceId);
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
+  const scratchCoordinator = project?.isScratch && thread.managedProjectIds.length > 0;
   const gt = useGT();
   const m = useMessages();
   return (
@@ -403,7 +405,7 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
-        {projectDisplayName ? (
+        {projectDisplayName && !scratchCoordinator ? (
           <div className="flex min-w-0 items-center gap-2">
             {project ? <ProjectFavicon project={project} className="size-3 shrink-0" /> : null}
             <div className="min-w-0 truncate text-foreground/75">{projectDisplayName}</div>
@@ -414,10 +416,15 @@ function SidebarThreadTooltip({
           <div className="flex min-w-0 items-center gap-2">
             <LayersIcon className="size-3 shrink-0 stroke-muted-foreground" />
             <div className="min-w-0 truncate text-foreground/75">
-              {gt(
-                "{count, plural, one {+{count} additional project} other {+{count} additional projects}}",
-                { count: thread.managedProjectIds.length },
-              )}
+              {scratchCoordinator
+                ? gt(
+                    "{count, plural, one {Super Project · {count} project} other {Super Project · {count} projects}}",
+                    { count: thread.managedProjectIds.length },
+                  )
+                : gt(
+                    "{count, plural, one {+{count} additional project} other {+{count} additional projects}}",
+                    { count: thread.managedProjectIds.length },
+                  )}
             </div>
           </div>
         ) : null}
@@ -795,6 +802,7 @@ type SidebarThreadRowProps = {
     | undefined;
   activeRouteThreadKey?: string | null | undefined;
   isKeptSuperProject?: boolean | undefined;
+  scratchProjectKeys?: ReadonlySet<string>;
   canMovePrimaryProject?: boolean | undefined;
   onProjectChipDragStart?:
     | ((project: EnvironmentProject, originThreadKey: string, event: PointerEvent) => void)
@@ -994,7 +1002,7 @@ function SidebarManagedProjectsList(props: {
   readonly threadRef: ScopedThreadRef;
   readonly threadKey: string;
   readonly primaryProjectId: ProjectId;
-  readonly managedProjectIds: ReadonlyArray<ProjectId>;
+  readonly memberIds: ReadonlyArray<ProjectId>;
   readonly isKeptSuperProject: boolean;
   readonly canMovePrimaryProject: boolean;
   readonly canOperate: boolean;
@@ -1049,11 +1057,8 @@ function SidebarManagedProjectsList(props: {
   const projectById = new Map(environmentProjects.map((project) => [project.id, project] as const));
   const scratchWorkspaceRoot =
     serverConfigs.get(props.threadRef.environmentId)?.scratchWorkspaceRoot ?? null;
-  const secondaryProjectIds = normalizeManagedProjectIds(
-    props.managedProjectIds,
-    props.primaryProjectId,
-  );
-  const attachedProjectIds = new Set<ProjectId>([props.primaryProjectId, ...secondaryProjectIds]);
+  const secondaryProjectIds = props.memberIds.filter((id) => id !== props.primaryProjectId);
+  const attachedProjectIds = new Set(props.memberIds);
   const availableProjects = environmentProjects
     .filter(
       (project) =>
@@ -1066,11 +1071,6 @@ function SidebarManagedProjectsList(props: {
       left.title.localeCompare(right.title, undefined, { sensitivity: "base" }),
     );
   const atLimit = secondaryProjectIds.length >= THREAD_MANAGED_PROJECTS_MAX;
-
-  const memberEntries = [
-    { projectId: props.primaryProjectId, isPrimary: true },
-    ...secondaryProjectIds.map((projectId) => ({ projectId, isPrimary: false })),
-  ];
 
   const isMemberExpanded = (memberProjectId: ProjectId, hasActiveChild: boolean): boolean => {
     const entry = toggledByProjectId[memberProjectId];
@@ -1102,25 +1102,23 @@ function SidebarManagedProjectsList(props: {
         props.inFolder && "ml-8",
       )}
     >
-      {memberEntries.map(({ projectId, isPrimary }) => {
+      {props.memberIds.map((projectId) => {
+        const isWorkspace = projectId === props.primaryProjectId;
+        const isPrimary = projectId === props.memberIds[0];
         const project = projectById.get(projectId) ?? null;
-        const displayName = project
-          ? project.isScratch || isScratchProject(project, scratchWorkspaceRoot)
-            ? gt("No project")
-            : project.title
-          : projectId;
+        const displayName = project?.title ?? projectId;
         const canDrag =
           props.canOperate &&
           project !== null &&
           props.onSuperProjectMemberDragStart !== undefined &&
-          (isPrimary
+          (isWorkspace
             ? (props.canMovePrimaryProject && secondaryProjectIds.length > 0) ||
               (props.isKeptSuperProject && secondaryProjectIds.length === 0)
             : true);
         const canRemove =
           props.canOperate &&
           props.onDetachManagedProject !== undefined &&
-          (isPrimary ? props.canMovePrimaryProject && secondaryProjectIds.length > 0 : true);
+          (!isWorkspace || (props.canMovePrimaryProject && secondaryProjectIds.length > 0));
         const childThreads = resolveSuperProjectChildThreads({
           threads,
           environmentId: props.threadRef.environmentId,
@@ -2039,9 +2037,18 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     thread.managedProjectIds,
     thread.projectId,
   );
-  const isSuperProject =
-    !isSubagent && (secondaryManagedProjectIds.length > 0 || props.isKeptSuperProject === true);
-  const superProjectCount = 1 + secondaryManagedProjectIds.length;
+  const memberIds =
+    !isSubagent && (secondaryManagedProjectIds.length > 0 || props.isKeptSuperProject)
+      ? superProjectMemberIds(
+          thread.projectId,
+          secondaryManagedProjectIds.filter(
+            (id) => !props.scratchProjectKeys?.has(`${thread.environmentId}:${id}`),
+          ),
+          props.project?.isScratch === true,
+        )
+      : [];
+  const superProjectCount = memberIds.length;
+  const isSuperProject = superProjectCount > 0;
 
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
@@ -2644,7 +2651,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   threadRef={threadRef}
                   threadKey={threadKey}
                   primaryProjectId={thread.projectId}
-                  managedProjectIds={thread.managedProjectIds}
+                  memberIds={memberIds}
                   isKeptSuperProject={props.isKeptSuperProject === true}
                   canMovePrimaryProject={props.canMovePrimaryProject === true}
                   canOperate={canOperateThread}
@@ -2956,7 +2963,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 threadRef={threadRef}
                 threadKey={threadKey}
                 primaryProjectId={thread.projectId}
-                managedProjectIds={thread.managedProjectIds}
+                memberIds={memberIds}
                 isKeptSuperProject={props.isKeptSuperProject === true}
                 canMovePrimaryProject={props.canMovePrimaryProject === true}
                 canOperate={canOperateThread}

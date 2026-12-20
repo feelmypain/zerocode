@@ -9,6 +9,7 @@ import {
   projectActionRequestFailureMessage,
   switchOrganizeSuperProjectMode,
   toggleOrganizeSuperProject,
+  visibleOrganizeSuperProjectForm,
   type ProjectActionRequestItem,
 } from "@zerocode/client-runtime/project-action-request";
 import { isScratchProject } from "@zerocode/client-runtime/state/projects";
@@ -650,7 +651,14 @@ const OrganizeSuperProjectCard = memo(function OrganizeSuperProjectCard(props: A
   const projects = useProjects();
   const serverConfig = useServerConfigs().get(environmentId);
   const submission = useProjectActionSubmission(environmentId, item, disabled);
-  const [form, setForm] = useState(() => initialOrganizeSuperProjectForm(item, isSubagentThread));
+  const [draft, setForm] = useState(() => initialOrganizeSuperProjectForm(item, isSubagentThread));
+  const scratchProjectId = projects.find(
+    (candidate) =>
+      candidate.environmentId === environmentId &&
+      isScratchProject(candidate, serverConfig?.scratchWorkspaceRoot),
+  )?.id;
+  const form = visibleOrganizeSuperProjectForm(draft, scratchProjectId);
+  const leadingProjectId = form.primaryProjectId ?? form.managedProjectIds[0];
 
   const envProjects = projects.filter(
     (candidate) =>
@@ -693,9 +701,9 @@ const OrganizeSuperProjectCard = memo(function OrganizeSuperProjectCard(props: A
               variant={form.mode === "current_thread" ? "secondary" : "ghost"}
               disabled={submission.responseDisabled}
               onClick={() => {
-                setForm((prev) =>
+                setForm(
                   switchOrganizeSuperProjectMode(
-                    prev,
+                    form,
                     "current_thread",
                     threadPrimaryProjectId,
                     item.proposedPrimaryProjectId,
@@ -712,9 +720,9 @@ const OrganizeSuperProjectCard = memo(function OrganizeSuperProjectCard(props: A
             variant={form.mode === "new_thread" ? "secondary" : "ghost"}
             disabled={submission.responseDisabled}
             onClick={() => {
-              setForm((prev) =>
+              setForm(
                 switchOrganizeSuperProjectMode(
-                  prev,
+                  form,
                   "new_thread",
                   threadPrimaryProjectId,
                   item.proposedPrimaryProjectId,
@@ -741,7 +749,7 @@ const OrganizeSuperProjectCard = memo(function OrganizeSuperProjectCard(props: A
             value={form.title}
             placeholder={gt("Super Project title")}
             onChange={(event) => {
-              setForm((prev) => ({ ...prev, title: event.target.value }));
+              setForm({ ...form, title: event.target.value });
               submission.clearError();
             }}
           />
@@ -775,7 +783,7 @@ const OrganizeSuperProjectCard = memo(function OrganizeSuperProjectCard(props: A
                     role="checkbox"
                     aria-checked={isChecked}
                     disabled={submission.responseDisabled || isPrimary || atLimit}
-                    onClick={() => setForm((prev) => toggleOrganizeSuperProject(prev, project.id))}
+                    onClick={() => setForm(toggleOrganizeSuperProject(form, project.id))}
                     className={cn(
                       "flex min-w-0 flex-1 items-center gap-2 text-left",
                       submission.responseDisabled || isPrimary || atLimit
@@ -794,7 +802,7 @@ const OrganizeSuperProjectCard = memo(function OrganizeSuperProjectCard(props: A
                       </span>
                     </span>
                   </button>
-                  {isPrimary ? (
+                  {project.id === leadingProjectId ? (
                     <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-2xs font-medium text-primary">
                       <T>Primary</T>
                     </span>
@@ -803,9 +811,7 @@ const OrganizeSuperProjectCard = memo(function OrganizeSuperProjectCard(props: A
                       size="micro"
                       variant="ghost"
                       disabled={submission.responseDisabled}
-                      onClick={() =>
-                        setForm((prev) => makeOrganizeSuperProjectPrimary(prev, project.id))
-                      }
+                      onClick={() => setForm(makeOrganizeSuperProjectPrimary(form, project.id))}
                     >
                       <T>Make primary</T>
                     </Button>

@@ -155,7 +155,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           : input.projectId !== undefined
             ? { projectId: input.projectId }
             : caller !== undefined && callerManagedIds.length > 0
-              ? { projectIds: [...new Set([caller.projectId, ...callerManagedIds])] }
+              ? yield* threads.threadProjectScope(caller).pipe(Effect.mapError(unavailable))
               : { projectId: caller?.projectId };
       const { matches } = yield* threadSearch
         .searchThreads({

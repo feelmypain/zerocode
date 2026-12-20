@@ -15,6 +15,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   useQuietThreadShell: (() => entitiesState.shell) as never,
   useProjects: () => entitiesState.projects,
+  useServerConfigs: () => new Map(),
 }));
 vi.mock(import("./managedProjectsDialogState"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -41,7 +42,11 @@ import { useUiStateStore } from "~/uiStateStore";
 import { render, stubGlobal } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
 
-function header(title: string) {
+function header(
+  title: string,
+  activeProject: EnvironmentProject | null = null,
+  onNewThreadInProject = () => {},
+) {
   return (
     <>
       <ChatHeader
@@ -49,11 +54,11 @@ function header(title: string) {
         activeThreadId={ThreadId.make("thread")}
         activeThreadTitle={title}
         isServerThread
-        activeProject={null}
+        activeProject={activeProject}
         parentThreadLink={null}
         onOpenThread={() => {}}
         rightPanelOpen={false}
-        onNewThreadInProject={() => {}}
+        onNewThreadInProject={onNewThreadInProject}
       />
       <div tabIndex={0}>Outside rename</div>
     </>
@@ -307,23 +312,10 @@ it("shows a kept 1-project Super Project badge on a single-project server thread
     .not.toBeInTheDocument();
 });
 
-it("hides project breadcrumb, managed projects badge, and draft project settings on ephemeral chats", async () => {
+function setupScratchCoordinator(ephemeral: boolean) {
   const environmentId = EnvironmentId.make("environment");
   const threadId = ThreadId.make("thread");
-  const scratchProject: EnvironmentProject = {
-    id: ProjectId.make("scratch"),
-    environmentId,
-    title: "Scratch",
-    workspaceRoot: "/scratch",
-    repositoryIdentity: null,
-    defaultModelSelection: null,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    scripts: [],
-    isScratch: true,
-    projectIcon: { kind: "emoji", emoji: "📝" },
-  };
-  const apiProject: EnvironmentProject = {
+  const api: EnvironmentProject = {
     id: ProjectId.make("api"),
     environmentId,
     title: "API",
@@ -334,28 +326,65 @@ it("hides project breadcrumb, managed projects badge, and draft project settings
     updatedAt: "2026-01-01T00:00:00.000Z",
     scripts: [],
   };
-  entitiesState.projects = [scratchProject, apiProject];
-  entitiesState.shell = {
+  const scratch: EnvironmentProject = {
+    ...api,
+    id: ProjectId.make("scratch"),
+    title: "Scratch",
+    workspaceRoot: "/scratch",
+    isScratch: true,
+    projectIcon: { kind: "emoji", emoji: "📝" },
+  };
+  const shell = {
     id: threadId,
     environmentId,
-    projectId: scratchProject.id,
-    managedProjectIds: [apiProject.id],
-    ephemeral: true,
+    projectId: scratch.id,
+    managedProjectIds: [api.id],
+    ephemeral,
     lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
   };
-  useUiStateStore.getState().markSuperProjectKept(scopedThreadKey({ environmentId, threadId }));
-  const showContextMenu = vi.fn(async () => null);
-  using _bridge = stubGlobal("desktopBridge", {
-    contextMenu: { show: showContextMenu, close: () => {} },
-  });
-  using _reset = {
+  entitiesState.projects = [scratch, api];
+  entitiesState.shell = shell;
+  return {
+    api,
+    scratch,
+    shell,
+    environmentId,
+    threadId,
     [Symbol.dispose]: () => {
       entitiesState.shell = null;
       entitiesState.projects = [];
       useUiStateStore.setState({ keptSuperProjectThreadKeys: [] });
     },
   };
+}
 
+it("links a scratch coordinator to its first real member and drops the badge after detaching it", async () => {
+  using fixture = setupScratchCoordinator(false);
+  const { scratch, api, shell, environmentId, threadId } = fixture;
+  const newThread = vi.fn();
+  await using screen = await render(header("Platform", scratch, newThread));
+  const badge = screen.getByTestId("chat-header-managed-projects-badge");
+  await expect.element(badge).toHaveAttribute("aria-label", "Manage Super Project (1 project)");
+  await screen.getByRole("button", { name: "New thread in API" }).click();
+  expect(newThread).toHaveBeenCalledExactlyOnceWith({ environmentId, projectId: api.id });
+
+  entitiesState.shell = { ...shell, managedProjectIds: [] };
+  useUiStateStore.getState().markSuperProjectKept(scopedThreadKey({ environmentId, threadId }));
+  await screen.rerender(header("Scratch", scratch, newThread));
+  await expect.element(badge).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "New thread in No project" }))
+    .toBeVisible();
+});
+
+it("hides project breadcrumb, managed projects badge, and draft project settings on ephemeral chats", async () => {
+  using fixture = setupScratchCoordinator(true);
+  const { scratch: scratchProject, environmentId, threadId } = fixture;
+  useUiStateStore.getState().markSuperProjectKept(scopedThreadKey({ environmentId, threadId }));
+  const showContextMenu = vi.fn(async () => null);
+  using _bridge = stubGlobal("desktopBridge", {
+    contextMenu: { show: showContextMenu, close: () => {} },
+  });
   const renderHeader = (options: { isServerThread: boolean; activeThreadEphemeral: boolean }) => (
     <ChatHeader
       activeThreadEnvironmentId={environmentId}
@@ -392,9 +421,7 @@ it("hides project breadcrumb, managed projects badge, and draft project settings
     .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   expect(showContextMenu).not.toHaveBeenCalled();
 
-  // Keeping the chat restores the project breadcrumb.
+  entitiesState.shell = { ...fixture.shell, ephemeral: false };
   await screen.rerender(renderHeader({ isServerThread: true, activeThreadEphemeral: false }));
-  await expect
-    .element(screen.getByRole("button", { name: "New thread in No project" }))
-    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "New thread in API" })).toBeVisible();
 });

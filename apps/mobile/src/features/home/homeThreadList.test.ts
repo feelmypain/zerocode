@@ -5,7 +5,11 @@ import type {
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@zerocode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildHomeProjectScopes, findHomeProjectScope } from "./homeThreadList";
+import {
+  buildHomeProjectScopes,
+  findHomeProjectScope,
+  sortHomeProjectScopes,
+} from "./homeThreadList";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildThreadListV2Items } from "../threads/threadListV2";
 
@@ -45,6 +49,45 @@ function makeThread(
 }
 
 describe("home project scopes", () => {
+  it("attributes a scratch coordinator's activity to its first managed project", () => {
+    const environmentId = EnvironmentId.make("local");
+    const scratch = makeProject({
+      environmentId,
+      id: ProjectId.make("scratch"),
+      title: "No project",
+      isScratch: true,
+    });
+    const member = makeProject({ environmentId, id: ProjectId.make("app"), title: "App" });
+    const scopes = buildHomeProjectScopes({
+      projects: [scratch, member],
+      environmentId,
+      projectGroupingMode: "separate",
+    });
+    const sorted = sortHomeProjectScopes({
+      scopes,
+      threads: [
+        makeThread({
+          environmentId,
+          id: ThreadId.make("standalone"),
+          projectId: scratch.id,
+          title: "Standalone",
+          updatedAt: "2026-06-02T00:00:00.000Z",
+        }),
+        makeThread({
+          environmentId,
+          id: ThreadId.make("coordinator"),
+          projectId: scratch.id,
+          managedProjectIds: [member.id],
+          title: "Coordinator",
+          updatedAt: "2026-06-03T00:00:00.000Z",
+        }),
+      ],
+      pendingTasks: [],
+      projectSortOrder: "updated_at",
+    });
+    expect(sorted.map((scope) => scope.representative.id)).toEqual([member.id, scratch.id]);
+  });
+
   it("filters threads across both scratch hosts while retaining the selected environment boundary", () => {
     const localEnvironmentId = EnvironmentId.make("local");
     const remoteEnvironmentId = EnvironmentId.make("remote");

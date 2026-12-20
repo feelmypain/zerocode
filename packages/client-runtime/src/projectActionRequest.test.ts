@@ -24,6 +24,7 @@ import {
   projectActionRequestHeadline,
   switchOrganizeSuperProjectMode,
   toggleOrganizeSuperProject,
+  visibleOrganizeSuperProjectForm,
   type ProjectActionRequestItem,
 } from "./projectActionRequest.ts";
 
@@ -271,6 +272,50 @@ describe("projectActionRequest helpers", () => {
       createWorkspaceRootIfMissing: true,
       attachToThread: true,
     });
+  });
+
+  it("keeps the scratch workspace out of both modes of a Super Project approval", () => {
+    const scratch = ProjectId.make("scratch");
+    const selected = ProjectId.make("selected");
+    const item = makeItem({
+      actionKind: "organize_super_project",
+      organizeMode: "current_thread",
+      proposedPrimaryProjectId: scratch,
+      proposedManagedProjectIds: [selected],
+      proposedTitle: "Coordination",
+    });
+    const current = visibleOrganizeSuperProjectForm(
+      initialOrganizeSuperProjectForm(item, false),
+      scratch,
+    );
+    expect(current.primaryProjectId).toBeUndefined();
+    expect(canConfirmOrganizeSuperProject(current)).toBe(true);
+    expect(
+      projectActionRequestDisplay(
+        { ...item, actionStatus: "approved", resultManagedProjectIds: [selected] },
+        "local",
+        undefined,
+        scratch,
+      ),
+    ).toMatchObject({ label: "Updated (1 project)" });
+    expect(buildOrganizeSuperProjectAnswer(current)).toEqual({
+      type: "approve_organize",
+      mode: "current_thread",
+      title: "Coordination",
+      managedProjectIds: [selected],
+    });
+    const next = visibleOrganizeSuperProjectForm(
+      switchOrganizeSuperProjectMode(current, "new_thread", scratch, scratch),
+      scratch,
+    );
+    expect(next.primaryProjectId).toBe(selected);
+    expect(next.managedProjectIds).toEqual([]);
+    expect(
+      visibleOrganizeSuperProjectForm(
+        switchOrganizeSuperProjectMode(next, "current_thread", scratch, scratch),
+        scratch,
+      ),
+    ).toEqual(current);
   });
 
   it("manages organize Super Project primary swaps and mode switches", () => {

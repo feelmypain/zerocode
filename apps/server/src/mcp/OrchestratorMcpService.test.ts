@@ -6222,7 +6222,16 @@ describe("OrchestratorMcpService managedProjectIds", () => {
               Layer.mock(RemoteDelegation.RemoteDelegation)({}),
               Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
               Layer.mock(ThreadManagementService.ThreadManagementService)({
-                listProjectThreads: () => Effect.succeed([superShell]),
+                threadProjectScope: () =>
+                  Effect.succeed({
+                    projectIds: [managedA, managedB],
+                    coordinatorThreadId: superThreadId,
+                  }),
+                listProjectThreads: ({ projectId, projectIds, coordinator }) => {
+                  if (projectId !== undefined) return Effect.succeed([superShell]);
+                  assert.deepEqual(projectIds, [managedA, managedB]);
+                  return Effect.succeed(coordinator ? [coordinator] : []);
+                },
                 getShellSnapshot: () =>
                   Effect.succeed({
                     threads: [superShell],
@@ -6339,6 +6348,22 @@ describe("OrchestratorMcpService managedProjectIds", () => {
             capabilities: new Set(["orchestration"]),
             issuedAt: 1,
           };
+          const defaultList = yield* mcp.listThreads(
+            {
+              ...parentScope,
+              thread: {
+                threadId: superThreadId,
+                providerSessionId: "provider-session:super-coordinator",
+                providerInstanceId: superShell.providerInstanceId,
+              },
+            },
+            {},
+          );
+          assert.deepEqual(defaultList.projectIds, [managedA, managedB]);
+          assert.deepEqual(
+            defaultList.threads.map((thread) => thread.threadId),
+            [superThreadId],
+          );
           yield* mcp.createThreads(parentScope, {
             threads: [{ title: "Created super", managedProjectIds: [managedA, managedB] }],
             clientRequestId: "super-create-1",

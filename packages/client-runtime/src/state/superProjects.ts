@@ -139,21 +139,33 @@ export function isSuperProjectThread(
   return false;
 }
 
-/**
- * Project keys (`${environmentId}:${projectId}`) belonging to any active Super Project
- * (primary project + managed projects). Used to avoid duplicating those projects as
- * standalone top-level folders or standalone dropdown entries.
- */
+// A coordinator can run in its private scratch folder. The shared scratch
+// project also backs every unrelated No project chat on the machine.
+export function superProjectMemberIds<Id extends string>(
+  primaryId: Id,
+  managedIds: readonly Id[],
+  primaryIsScratch: boolean,
+): readonly Id[] {
+  return primaryIsScratch ? managedIds : [primaryId, ...managedIds];
+}
+
 export function collectActiveSuperProjectMemberKeys(
   threads: ReadonlyArray<SuperProjectMemberThreadInput>,
   keptSuperProjectThreadKeys?: ReadonlySet<string>,
+  scratchKeys?: ReadonlySet<string>,
 ): Set<string> {
   const memberKeys = new Set<string>();
   for (const thread of threads) {
     if (!isSuperProjectThread(thread, keptSuperProjectThreadKeys)) continue;
-    memberKeys.add(`${thread.environmentId}:${thread.projectId}`);
-    for (const managedProjectId of thread.managedProjectIds) {
-      memberKeys.add(`${thread.environmentId}:${managedProjectId}`);
+    const prefix = `${thread.environmentId}:`;
+    const ids = superProjectMemberIds(
+      thread.projectId,
+      thread.managedProjectIds,
+      scratchKeys?.has(prefix + thread.projectId) === true,
+    );
+    for (const id of ids) {
+      const key = prefix + id;
+      if (!scratchKeys?.has(key)) memberKeys.add(key);
     }
   }
   return memberKeys;

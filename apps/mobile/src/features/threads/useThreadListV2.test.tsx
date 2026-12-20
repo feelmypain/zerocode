@@ -41,6 +41,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   const environmentIds = new Set([environmentId, otherEnvironmentId]);
   const input: Parameters<typeof useThreadListV2>[0] = {
     threads,
+    projects: [],
     pendingTasks: [],
     environmentId: null,
     projectRefs: null,
@@ -241,4 +242,32 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   expect(loaded.layout.items).toHaveLength(160);
   expect(loaded.olderSettledShelf.isListed(threads[150]!)).toBe(true);
   expect(loaded.items).not.toBe(loading.items);
+
+  const coordinator = { ...threads[0]!, managedProjectIds: [ProjectId.make("managed")] };
+  const unrelated = { ...threads[2]!, projectId: coordinator.projectId };
+  const pair = { ...input, threads: [coordinator, unrelated] };
+  await act(async () => root.render(<Probe input={pair} tab="chats" />));
+  expect(seen.at(-1)!.layout.items.map((item) => item.thread.id)).toEqual([coordinator.id]);
+
+  // The server configuration can identify scratch after the thread shells are already visible.
+  const scratch = {
+    environmentId,
+    id: coordinator.projectId,
+    title: "No project",
+    workspaceRoot: "/scratch",
+    isScratch: true as const,
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: input.now,
+    updatedAt: input.now,
+  };
+  await act(async () =>
+    root.render(<Probe input={{ ...pair, projects: [scratch] }} tab="chats" />),
+  );
+  expect(
+    seen
+      .at(-1)!
+      .layout.items.map((item) => item.thread.id)
+      .toSorted(),
+  ).toEqual([coordinator.id, unrelated.id]);
 });

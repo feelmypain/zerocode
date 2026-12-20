@@ -112,6 +112,13 @@ function SuperProjectDissolveDialog(props: {
       : fallbackId;
 
   const remainingProject = projectById.get(request.remainingProjectId) ?? null;
+  const coordinator = projectById.get(thread.projectId);
+  if (
+    (coordinator && isScratchProject(coordinator, scratchWorkspaceRoot)) ||
+    (remainingProject && isScratchProject(remainingProject, scratchWorkspaceRoot))
+  ) {
+    return null;
+  }
   const remainingProjectTitle = formatProjectTitle(remainingProject, request.remainingProjectId);
   const removedProjectTitles = request.removedProjectIds.map((projectId) =>
     formatProjectTitle(projectById.get(projectId) ?? null, projectId),
@@ -126,11 +133,7 @@ function SuperProjectDissolveDialog(props: {
       shell.id !== thread.id,
   ).length;
 
-  const canDeleteRemainingProject =
-    canOperate &&
-    remainingProject !== null &&
-    !remainingProject.isScratch &&
-    !isScratchProject(remainingProject, scratchWorkspaceRoot);
+  const canDeleteRemainingProject = canOperate && remainingProject !== null;
   const willAlsoRemoveProject = alsoRemoveProject && canDeleteRemainingProject;
 
   const failSubmit = (

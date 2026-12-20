@@ -27,7 +27,15 @@ import {
   isWorkspaceError,
   type SpawnPty,
 } from "./native.ts";
-import { commandErrors, inspectLog, isPq, securityOptions, sshArgs, sshFailure } from "./policy.ts";
+import {
+  commandErrors,
+  firstUseFingerprint,
+  inspectLog,
+  isPq,
+  securityOptions,
+  sshArgs,
+  sshFailure,
+} from "./policy.ts";
 
 const HISTORY_LIMIT = 512 * 1024;
 const INSTALL_PUBLIC_KEY = [
@@ -257,17 +265,18 @@ export class SshTerminal {
         trusted = false;
       }
       signal.throwIfAborted();
+      let acceptedFingerprint: string | undefined;
       const helper = await openAskpass(cwd, async (prompt) => {
         if (trusted) return this.#credential(prompt, host.auth);
-        const fingerprint = /key fingerprint is (SHA256:[A-Za-z0-9+/]{43})/iu.exec(prompt)?.[1];
-        if (!fingerprint || !/authenticity of host/i.test(prompt) || !/yes\/no/i.test(prompt))
-          return null;
+        const fingerprint = firstUseFingerprint(prompt);
+        if (!fingerprint) return null;
         const answer = await this.#ask(
           "trust",
           "Compare this server fingerprint with one from your host or administrator.",
           fingerprint,
         );
         if (answer !== "yes" || signal.aborted) return null;
+        acceptedFingerprint = fingerprint;
         trusted = true;
         return "yes";
       });
@@ -309,7 +318,11 @@ export class SshTerminal {
           }
           const { method, details, acceptedKey } = inspectLog(finalLog);
           if (!method || signal.aborted || this.#session.status !== "connecting") return;
-          if (!trusted || !details.fingerprint)
+          if (
+            !trusted ||
+            !details.fingerprint ||
+            (releaseTrust && details.fingerprint !== acceptedFingerprint)
+          )
             fail("OpenSSH could not verify the connected server.");
           if (
             (host.auth !== "password" && method !== "publickey") ||

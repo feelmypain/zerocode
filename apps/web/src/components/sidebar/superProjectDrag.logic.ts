@@ -328,6 +328,7 @@ export function resolveNewSuperProjectPeers<
 
 export function planSuperProjectRemoval(input: {
   readonly primaryProjectId: ProjectId;
+  readonly primaryIsScratch?: boolean;
   readonly managedProjectIds: ReadonlyArray<ProjectId>;
   readonly projectIdToRemove: ProjectId;
   readonly isKeptSuperProject: boolean;
@@ -339,6 +340,7 @@ export function planSuperProjectRemoval(input: {
   );
 
   if (input.projectIdToRemove === input.primaryProjectId) {
+    if (input.primaryIsScratch) return { kind: "noop" };
     if (normalizedManaged.length === 0) {
       return input.isKeptSuperProject
         ? { kind: "dissolve-kept-single", remainingProjectId: input.primaryProjectId }
@@ -370,7 +372,7 @@ export function planSuperProjectRemoval(input: {
   }
 
   const nextManagedProjectIds = normalizedManaged.filter((id) => id !== input.projectIdToRemove);
-  if (nextManagedProjectIds.length === 0) {
+  if (nextManagedProjectIds.length === 0 && !input.primaryIsScratch) {
     return {
       kind: "last-project-remaining",
       remainingProjectId: input.primaryProjectId,

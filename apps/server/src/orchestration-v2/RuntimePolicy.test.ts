@@ -21,6 +21,8 @@ import { acpPermissionDisposition } from "@zerocode/provider-acp/server/clientPo
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectMemoryService from "../project/ProjectMemoryService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -258,6 +260,58 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     }),
   );
 });
+
+it.effect("uses managed memories without loading the scratch project's memory", () =>
+  Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const managedId = ProjectId.make("managed");
+    const result = yield* policy.resolve({
+      thread: makeThread({
+        now: yield* DateTime.now,
+        worktreePath: "/scratch/private",
+        managedProjectIds: [managedId],
+      }),
+      modelSelection,
+    });
+    assert.equal(result.cwd, "/scratch/private");
+    assert.deepEqual(result.workspace?.extraRoots, ["/managed-root"]);
+    assert.deepEqual(
+      result.projectMemory?.map((row) => row.projectId),
+      [managedId],
+    );
+  }).pipe(
+    Effect.provide(
+      layerWithPolicy().pipe(
+        Layer.provide(
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            scratchProjectId: Effect.succeed(projectId),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ProjectMemoryService.ProjectMemoryService)({
+            getMany: (ids) =>
+              Effect.succeed(
+                new Map(
+                  ids.map((id) => [
+                    id,
+                    {
+                      projectId: id,
+                      content: "Example",
+                      charCount: 7,
+                      maxChars: 3000,
+                      updatedAt: null,
+                      updatedBy: null,
+                    },
+                  ]),
+                ),
+              ),
+          }),
+        ),
+      ),
+    ),
+  ),
+);
 
 it.effect(
   "requests folder config indexes and preserves them through runtime policy into workspace instructions",

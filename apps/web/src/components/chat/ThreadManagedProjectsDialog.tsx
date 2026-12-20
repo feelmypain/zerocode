@@ -102,35 +102,35 @@ function ThreadManagedProjectsDialog(props: {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
 
-  const initialIds = normalizeManagedProjectIds(thread.managedProjectIds, thread.projectId);
-  const [selectedIds, setSelectedIds] = useState<ReadonlyArray<ProjectId>>(() => initialIds);
+  const environmentProjects = projects.filter(
+    (project) => project.environmentId === threadRef.environmentId,
+  );
+  const scratchIds = new Set(
+    environmentProjects
+      .filter((project) => isScratchProject(project, serverConfig?.scratchWorkspaceRoot))
+      .map((project) => project.id),
+  );
+  const primaryIsScratch = scratchIds.has(thread.projectId);
+  const initialIds = normalizeManagedProjectIds(thread.managedProjectIds, thread.projectId).filter(
+    (id) => !scratchIds.has(id),
+  );
+  const [draftIds, setSelectedIds] = useState<ReadonlyArray<ProjectId>>(() => initialIds);
+  const selectedIds = draftIds.filter((id) => !scratchIds.has(id));
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const initialSelectedSet = new Set(initialIds);
   const selectedSet = new Set(selectedIds);
-  const environmentProjects = projects.filter(
-    (project) => project.environmentId === threadRef.environmentId,
-  );
-  const primaryProject =
-    environmentProjects.find((project) => project.id === thread.projectId) ?? null;
-  const primaryProjectTitle = primaryProject
-    ? primaryProject.isScratch ||
-      isScratchProject(primaryProject, serverConfig?.scratchWorkspaceRoot)
-      ? gt("No project")
-      : primaryProject.title
-    : thread.projectId;
-
   const projectById = new Map(environmentProjects.map((project) => [project.id, project] as const));
+  const primaryId = primaryIsScratch ? selectedIds[0] : thread.projectId;
+  const primaryProject = primaryId ? projectById.get(primaryId) : undefined;
+  const primaryProjectTitle = primaryProject?.title ?? primaryId;
   const eligibleProjects = environmentProjects
     .filter((project) => {
-      if (project.id === thread.projectId) return false;
+      if (project.id === thread.projectId || scratchIds.has(project.id)) return false;
       const wasAttached = initialSelectedSet.has(project.id);
       if (project.archivedAt != null && !wasAttached) return false;
-      if (isScratchProject(project, serverConfig?.scratchWorkspaceRoot) && !wasAttached) {
-        return false;
-      }
       return true;
     })
     .toSorted((left, right) =>
@@ -140,10 +140,7 @@ function ThreadManagedProjectsDialog(props: {
   const candidates: Array<ManagedProjectCandidate> = [
     ...eligibleProjects.map((project) => ({
       id: project.id,
-      title:
-        project.isScratch || isScratchProject(project, serverConfig?.scratchWorkspaceRoot)
-          ? gt("No project")
-          : project.title,
+      title: project.title,
       workspaceRoot: project.workspaceRoot,
       archived: project.archivedAt != null,
       project,
@@ -175,20 +172,15 @@ function ThreadManagedProjectsDialog(props: {
 
   const toggleProject = (projectId: ProjectId, checked: boolean) => {
     setSubmitError(null);
-    setSelectedIds((current) => {
-      if (checked) {
-        if (current.includes(projectId) || current.length >= THREAD_MANAGED_PROJECTS_MAX) {
-          return current;
-        }
-        return [...current, projectId];
-      }
-      return current.filter((id) => id !== projectId);
-    });
+    if (checked && (selectedSet.has(projectId) || atLimit)) return;
+    setSelectedIds(
+      checked ? [...selectedIds, projectId] : selectedIds.filter((id) => id !== projectId),
+    );
   };
 
   const handleSave = async () => {
     if (submittingRef.current || !canOperate) return;
-    if (initialIds.length > 0 && normalizedSelected.length === 0) {
+    if (!primaryIsScratch && initialIds.length > 0 && normalizedSelected.length === 0) {
       onOpenChange(false);
       openSuperProjectDissolveDialog({
         threadRef,
@@ -226,7 +218,7 @@ function ThreadManagedProjectsDialog(props: {
       );
       return;
     }
-    if (normalizedSelected.length > 0) {
+    if (primaryIsScratch || normalizedSelected.length > 0) {
       useUiStateStore.getState().unmarkSuperProjectKept(scopedThreadKey(threadRef));
     }
     onOpenChange(false);
@@ -248,16 +240,20 @@ function ThreadManagedProjectsDialog(props: {
         <div className="space-y-3 px-6">
           <div className="flex items-center justify-between gap-2 text-xs">
             <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-              {primaryProject ? (
-                <ProjectFavicon project={primaryProject} className="size-3.5 shrink-0" />
-              ) : (
-                <FolderIcon aria-hidden className="size-3.5 shrink-0" />
-              )}
-              <span className="truncate">
-                <T>
-                  Primary: <Var>{primaryProjectTitle}</Var>
-                </T>
-              </span>
+              {primaryProjectTitle ? (
+                <>
+                  {primaryProject ? (
+                    <ProjectFavicon project={primaryProject} className="size-3.5 shrink-0" />
+                  ) : (
+                    <FolderIcon aria-hidden className="size-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    <T>
+                      Primary: <Var>{primaryProjectTitle}</Var>
+                    </T>
+                  </span>
+                </>
+              ) : null}
             </div>
             <Badge
               variant={atLimit ? "warning" : "secondary"}

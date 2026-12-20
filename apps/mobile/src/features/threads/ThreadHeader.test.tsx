@@ -136,7 +136,10 @@ describe("ThreadHeader and DraftThreadHeader", () => {
     vi.clearAllMocks();
   });
 
-  it("renders a tappable +{count} project(s) badge that opens managed projects", () => {
+  it.each([
+    { scratch: false, count: 2, label: "+2 projects" },
+    { scratch: true, count: 1, label: "1 project" },
+  ])("opens managed projects from the $label badge", ({ scratch, count, label }) => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const onPressManagedProjects = vi.fn();
     const container = document.createElement("div");
@@ -153,7 +156,8 @@ describe("ThreadHeader and DraftThreadHeader", () => {
         <ThreadHeader
           title="Super Project Chat"
           subtitle="Core"
-          managedProjectCount={2}
+          managedProjectCount={count}
+          primaryIsScratch={scratch}
           onPressManagedProjects={onPressManagedProjects}
           gitControls={makeGitControls()}
           hasThreadCwd
@@ -164,9 +168,9 @@ describe("ThreadHeader and DraftThreadHeader", () => {
     });
 
     const badge = container.querySelector<HTMLButtonElement>("button");
-    expect(badge?.textContent).toBe("+2 projects");
+    expect(badge?.textContent).toBe(label);
     expect(mocks.appBarProps?.subtitle).toBe("Core");
-    expect(mocks.appBarProps?.subtitleBadge?.label).toBe("+2 projects");
+    expect(mocks.appBarProps?.subtitleBadge?.label).toBe(label);
 
     act(() => {
       badge!.click();

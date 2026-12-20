@@ -135,6 +135,12 @@ vi.mock("../../state/shell", () => ({
   useEnvironmentShellReadiness: () => ({ cacheRead: true, status: "live", hasError: false }),
 }));
 vi.mock("../../state/entities", () => ({
+  useProject: (
+    ref: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId } | null,
+  ) =>
+    ref?.environmentId === ENV_ID && ref.projectId === MANAGED_PROJECT_ID
+      ? { ...REAL_PROJECT, id: MANAGED_PROJECT_ID, title: "Managed app" }
+      : null,
   useProjects: () => (mocks.selectedProject ? [mocks.selectedProject] : []),
   useThreadShell: (ref: { readonly threadId: ThreadId } | null) =>
     ref ? (mocks.threadShellById.get(ref.threadId) ?? null) : null,
@@ -417,7 +423,8 @@ describe("ThreadRouteScreen ephemeral and Super Project behavior", () => {
     });
   });
 
-  it("wires ThreadHeader onPressManagedProjects to ThreadManagedProjectsSheet for Super Projects", () => {
+  it.each(["scratch", "real"])("opens management from a %s root", (kind) => {
+    const scratch = kind === "scratch";
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const superProjectThread = makeThreadShellFixture({
       environmentId: ENV_ID,
@@ -426,7 +433,10 @@ describe("ThreadRouteScreen ephemeral and Super Project behavior", () => {
       managedProjectIds: [MANAGED_PROJECT_ID],
     });
     mocks.selectedThread = superProjectThread;
-    mocks.selectedProject = REAL_PROJECT;
+    const rootProject = scratch
+      ? { ...REAL_PROJECT, title: "No project", isScratch: true as const }
+      : REAL_PROJECT;
+    mocks.selectedProject = rootProject;
     mocks.threadShellById.set(THREAD_ID, superProjectThread);
 
     const container = document.createElement("div");
@@ -451,7 +461,12 @@ describe("ThreadRouteScreen ephemeral and Super Project behavior", () => {
       );
     });
 
-    expect(mocks.rememberedProjects).toContain(REAL_PROJECT);
+    expect(mocks.rememberedProjects).toContain(rootProject);
+    expect(mocks.threadHeaderProps?.subtitle).toContain(
+      scratch ? "Managed app" : rootProject.title,
+    );
+    expect(mocks.threadHeaderProps?.subtitle).not.toContain("No project");
+    expect(mocks.threadHeaderProps?.primaryIsScratch).toBe(rootProject.isScratch);
     expect(mocks.threadHeaderProps?.managedProjectCount).toBe(1);
     const controls = mocks.threadHeaderProps?.gitControls as { onOpenSshHosts?: () => void };
     expect(controls.onOpenSshHosts).toBeDefined();

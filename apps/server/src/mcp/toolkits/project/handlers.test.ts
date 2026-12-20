@@ -1806,6 +1806,15 @@ it.effect(
       const memoryLayer = ProjectMemoryService.layer.pipe(
         Layer.provide(SqlitePersistence.layerMemory),
       );
+      let scratchId: ProjectId | undefined;
+      const folders = Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/tmp/projects",
+        scratchProjectId: Effect.sync(() => scratchId),
+        isScratchProject: (id) => Effect.succeed(id === scratchId),
+      });
+      const threadProjectScope = yield* ManagedProjectFolders.makeThreadProjectScope.pipe(
+        Effect.provide(folders),
+      );
       const deps = Layer.mergeAll(
         memoryLayer,
         ServerConfig.layerTest(process.cwd(), { prefix: "zerocode-subproject-ctx-cfg-" }).pipe(
@@ -1824,6 +1833,7 @@ it.effect(
           issuedAt: 1,
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
+          threadProjectScope,
           getThreadShell: (id) =>
             Effect.succeed(
               (id === ThreadId.make("thread:bastion-recent")
@@ -1868,10 +1878,7 @@ it.effect(
         Layer.mock(Project.ProjectService)({
           getById: (id) => Effect.succeed(Option.fromNullishOr(projectsById.get(id))),
         }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: "/tmp/projects",
-          isScratchProject: () => Effect.succeed(false),
-        }),
+        folders,
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
         Layer.mock(Repositories.SourceControlRepositoryService)({}),
         Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
@@ -1963,6 +1970,20 @@ it.effect(
               ],
             },
           ],
+        });
+
+        scratchId = majinId;
+        const managedOnly = yield* toolkit
+          .handle("zerocode_subproject_context", {})
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(managedOnly.at(-1)?.result).toMatchObject({
+          projects: [{ projectId: bastionId, role: "subproject" }],
+        });
+        const managedMemories = yield* toolkit
+          .handle("zerocode_project_memory", { action: "read" })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(managedMemories.at(-1)?.result).toMatchObject({
+          memories: [{ projectId: bastionId, role: "subproject" }],
         });
       }).pipe(
         Effect.provide(

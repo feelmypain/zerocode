@@ -567,7 +567,7 @@ it("handles direct Step 2 Cancel, Step 1 Back navigation, command errors, projec
     toastSpy.mockRestore();
   }
 
-  // Scratch remaining project hides the project removal checkbox; subagent does not open dialog.
+  // Stale scratch requests and subagent requests cannot open the dialog.
   {
     await using _dialog = await openDialog(
       {
@@ -583,10 +583,9 @@ it("handles direct Step 2 Cancel, Step 1 Back navigation, command errors, projec
       },
     );
 
-    await page.getByTestId("super-project-delete-conversation-option").click();
-    await expect
-      .element(page.getByTestId("super-project-also-remove-project-checkbox"))
-      .not.toBeInTheDocument();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(state.moveThreadToProject).not.toHaveBeenCalled();
+    expect(state.deleteThread).not.toHaveBeenCalled();
   }
 
   {

@@ -119,6 +119,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const projects = useProjects();
   const serverConfig = useServerConfigs().get(props.environmentId);
+  const primaryIsScratch =
+    project !== null && isScratchProject(project, serverConfig?.scratchWorkspaceRoot);
   const isSubagentThread = thread?.lineage?.relationshipToParent === "subagent";
   const managedProjectIds =
     !isEphemeral && props.isServerThread && !isSubagentThread
@@ -146,6 +148,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       ];
     },
   );
+  const firstManagedTarget = primaryIsScratch ? managedOpenInTargets[0] : undefined;
   const managedRepositories: Array<ThreadManagedRepository> = managedProjectIds.flatMap(
     (managedId) => {
       const candidate = projects.find(
@@ -193,7 +196,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.gitCwd !== null &&
     serverConfig !== undefined &&
     project !== null &&
-    !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+    !primaryIsScratch;
   const branchToolbarProps = {
     showGitControls: folderIsRepo,
     environmentId: props.environmentId,
@@ -305,11 +308,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                         keybindings={props.keybindings}
                         environmentId={props.environmentId}
                         availableEditors={props.availableEditors}
-                        openInCwd={props.gitCwd}
+                        openInCwd={firstManagedTarget?.cwd ?? props.gitCwd}
                         enableShortcut={props.openInShortcutEnabled}
                         displayMode="panel"
-                        primaryProjectName={props.activeProjectName}
-                        secondaryProjectTargets={managedOpenInTargets}
+                        primaryProjectName={firstManagedTarget?.name ?? props.activeProjectName}
+                        secondaryProjectTargets={
+                          primaryIsScratch ? managedOpenInTargets.slice(1) : managedOpenInTargets
+                        }
                       />
                     ) : null}
 
@@ -341,6 +346,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   environmentId={props.environmentId}
                   threadId={props.threadId}
                   projectId={props.projectId}
+                  primaryIsScratch={primaryIsScratch}
                   availableEditors={props.availableEditors}
                   keybindings={props.keybindings}
                   showOpenInPicker={props.showOpenInPicker}

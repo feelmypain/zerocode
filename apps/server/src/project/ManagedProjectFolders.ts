@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -112,6 +113,10 @@ export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
   {
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
+    readonly scratchProjectId: Effect.Effect<
+      ProjectId | undefined,
+      ProjectStore.ProjectStoreV2Error
+    >;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly folderForThread: (input: {
@@ -131,6 +136,36 @@ export class ManagedProjectFolders extends Context.Service<
     >;
   }
 >()("zerocode/project/ManagedProjectFolders") {}
+
+// Only production configures managed folders. The standalone orchestration runtime
+// and replay harness have no scratch workspace.
+export const configuredScratch = Effect.serviceOption(ManagedProjectFolders).pipe(
+  Effect.map(
+    Option.getOrElse(() => ({
+      scratchRoot: Effect.succeedNone,
+      scratchProjectId: Effect.undefined,
+    })),
+  ),
+);
+
+// A scratch coordinator shares its backing project with unrelated conversations.
+// Keep the coordinator in thread results without making that project a member.
+export const makeThreadProjectScope = Effect.gen(function* () {
+  const folders = yield* configuredScratch;
+  return Effect.fn("ManagedProjectFolders.threadProjectScope")(function* (thread: {
+    readonly id: ThreadId;
+    readonly projectId: ProjectId;
+    readonly managedProjectIds?: ReadonlyArray<ProjectId> | undefined;
+  }) {
+    if (!thread.managedProjectIds?.length) return { projectIds: [thread.projectId] };
+    const ids = [...new Set([thread.projectId, ...thread.managedProjectIds])];
+    const scratch = yield* folders.scratchProjectId;
+    return {
+      projectIds: ids.filter((id) => id !== scratch),
+      ...(thread.projectId === scratch ? { coordinatorThreadId: thread.id } : {}),
+    };
+  });
+});
 
 const folderWords = (text: string) =>
   foldLatinDiacritics(text)
@@ -230,6 +265,7 @@ const make = Effect.gen(function* () {
   const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const projects = yield* ProjectService.ProjectService;
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
   const random = yield* SecureRandom.SecureRandom;
 
   // Non-recursive mkdir atomically claims a name; racers move on after AlreadyExists.
@@ -297,6 +333,17 @@ const make = Effect.gen(function* () {
       Result.isSuccess(probed)
         ? scratchProjectRoot(probed.success).pipe(Effect.asSome)
         : Effect.succeedNone,
+    ),
+  );
+  const scratchProjectId = scratchRoot.pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.undefined,
+        onSome: (root) =>
+          projectStore
+            .findActiveByWorkspaceRoot(root)
+            .pipe(Effect.map((row) => Option.getOrUndefined(row)?.projectId)),
+      }),
     ),
   );
 
@@ -510,6 +557,7 @@ const make = Effect.gen(function* () {
 
   return ManagedProjectFolders.of({
     scratchRoot,
+    scratchProjectId,
     ensureScratchProject,
     isScratchProject,
     folderForThread,
@@ -518,4 +566,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(ManagedProjectFolders, make);
+export const layer = Layer.effect(ManagedProjectFolders, make).pipe(
+  Layer.provide(ProjectStore.layer),
+);

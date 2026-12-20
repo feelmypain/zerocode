@@ -244,6 +244,67 @@ it("supports reorganizing projects and switching between updating the thread and
   });
 });
 
+it("reviews only real members when switching between a scratch thread and a new Super Project", async () => {
+  const scratch = makeProject("scratch", "Scratch", "/scratch");
+  setup([scratch, PROJ_API, PROJ_WEB]);
+  const item = makeRequest({
+    actionKind: "organize_super_project",
+    organizeMode: "current_thread",
+    proposedTitle: "Platform",
+    proposedPrimaryProjectId: scratch.id,
+    proposedManagedProjectIds: [PROJ_API.id],
+  });
+  await using _screen = await render(
+    <ComposerBanner.Root variant="info">
+      <ComposerPendingProjectActionPanel
+        environmentId={ENV_ID}
+        requests={[item]}
+        threadPrimaryProjectId={scratch.id}
+      />
+    </ComposerBanner.Root>,
+  );
+  const api = page.getByRole("checkbox", { name: /billing-api/ });
+  await expect.element(page.getByText("1 selected")).toBeVisible();
+  await expect.element(page.getByText("Scratch")).not.toBeInTheDocument();
+  await expect.element(api).toBeEnabled();
+  await page.getByRole("button", { name: "Create new Super Project" }).click();
+  await expect.element(api).toBeDisabled();
+  await page.getByRole("checkbox", { name: /customer-web/ }).click();
+  await page.getByRole("button", { name: "Create Super Project" }).click();
+  expect(state.answer).toHaveBeenLastCalledWith({
+    environmentId: ENV_ID,
+    input: {
+      threadId: THREAD_ID,
+      turnItemId: item.id,
+      answer: {
+        type: "approve_organize",
+        mode: "new_thread",
+        title: "Platform",
+        primaryProjectId: PROJ_API.id,
+        managedProjectIds: [PROJ_WEB.id],
+      },
+    },
+  });
+  await page.getByRole("button", { name: "Update this thread" }).click();
+  await expect.element(page.getByText("2 selected")).toBeVisible();
+  await api.click();
+  await expect.element(page.getByText("1 selected")).toBeVisible();
+  await page.getByRole("button", { name: "Update Super Project" }).click();
+  expect(state.answer).toHaveBeenLastCalledWith({
+    environmentId: ENV_ID,
+    input: {
+      threadId: THREAD_ID,
+      turnItemId: item.id,
+      answer: {
+        type: "approve_organize",
+        mode: "current_thread",
+        title: "Platform",
+        managedProjectIds: [PROJ_WEB.id],
+      },
+    },
+  });
+});
+
 it("declines when pressing Escape and surfaces server validation errors inline", async () => {
   setup();
   state.answer.mockResolvedValueOnce(

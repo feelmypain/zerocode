@@ -248,8 +248,8 @@ export function useChatViewWorkspace(input: ChatViewWorkspaceInput) {
     !isServerThread && draftFallback
       ? draftFallback.selection
       : activeProjectSettings.settings.defaultModelSelection;
-  const handleNewThreadInActiveProject = () => {
-    startNewThreadForProject(activeProjectRef, handleNewThread);
+  const handleNewThreadInActiveProject = (projectRef = activeProjectRef) => {
+    startNewThreadForProject(projectRef, handleNewThread);
   };
   const handleNewThreadInActiveProjectStable = useStableCallback(handleNewThreadInActiveProject);
   const projectGroupingSettings = selectProjectGroupingSettings(settings);

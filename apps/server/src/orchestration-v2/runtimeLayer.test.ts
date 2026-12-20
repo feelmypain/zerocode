@@ -365,6 +365,13 @@ const layerTest = Layer.mergeAll(
   EffectOutbox.layer,
   ThreadCommandExecutor.layer,
 ).pipe(
+  Layer.provide(
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/workspace/example/projects",
+      scratchRoot: Effect.succeedSome("/workspace/example/scratch"),
+      scratchProjectId: Effect.succeed(ProjectId.make("example-scratch")),
+    }),
+  ),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
   Layer.provide(SqlitePersistence.layerMemory),
@@ -4001,6 +4008,69 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(projection.thread.modelSelection.model, "gpt-5.5");
       assert.isNotNull(projection.thread.archivedAt);
       assert.isNotNull(projection.thread.deletedAt);
+    }),
+  );
+
+  it.effect("lists the scratch coordinator with its managed project and no scratch siblings", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const scratch = ProjectId.make("example-scratch");
+      const managed = ProjectId.make("example-managed");
+      const coordinator = ThreadId.make("example-coordinator");
+      const member = ThreadId.make("example-member");
+      for (const [projectId, workspaceRoot] of [
+        [scratch, "/workspace/example/scratch"],
+        [managed, "/workspace/example/managed"],
+      ] as const) {
+        yield* seedProject({
+          projectId,
+          title: "Example",
+          workspaceRoot,
+          defaultModelSelection: null,
+          createdAt: "2026-09-07T00:00:00.000Z",
+        });
+      }
+      const create = (threadId: ThreadId, projectId: ProjectId, managedProjectIds: ProjectId[]) =>
+        threads.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`create:${threadId}`),
+          threadId,
+          projectId,
+          managedProjectIds,
+          title: threadId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+      yield* create(coordinator, scratch, [managed]);
+      yield* create(ThreadId.make("example-sibling"), scratch, []);
+      yield* create(member, managed, []);
+      const { thread } = yield* threads.getThreadRecords(coordinator, []);
+      const scope = yield* threads.threadProjectScope(thread);
+      assert.deepEqual(scope, { projectIds: [managed], coordinatorThreadId: coordinator });
+      const listed = yield* threads.listProjectThreads({
+        projectIds: scope.projectIds,
+        coordinator: thread,
+        includeSubagents: false,
+      });
+      assert.deepEqual(listed.map((entry) => entry.id).toSorted(), [coordinator, member]);
+      const invalid = yield* create(ThreadId.make("example-invalid"), managed, [scratch]).pipe(
+        Effect.flip,
+      );
+      assert.instanceOf(invalid, Orchestrator.OrchestratorDispatchError);
+      const rejected = yield* threads
+        .dispatch({
+          type: "thread.managed-projects.set",
+          commandId: CommandId.make("example-add-scratch"),
+          threadId: member,
+          managedProjectIds: [scratch],
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(rejected, Orchestrator.OrchestratorDispatchError);
     }),
   );
 
@@ -14776,9 +14846,20 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
               "Z",
               scenario === "wake" ? "+00:00" : "Z",
             );
+      // The provider can report a usage limit only after workspace setup finishes.
+      const preparation = projection.turnItems.find(
+        (item) => item.runId === run.id && item.type === "command_execution",
+      )!;
       yield* events.write({
         commandId: CommandId.make(`recovery:failure:${scenario}`),
         events: [
+          {
+            id: EventId.make(`recovery:prepared:${scenario}`),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...preparation, status: "completed", completedAt: now, updatedAt: now },
+          },
           {
             id: EventId.make(`recovery:run:${scenario}`),
             type: "run.updated",
@@ -14801,7 +14882,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
               providerTurnId: null,
               nativeItemRef: null,
               parentItemId: null,
-              ordinal: 2,
+              ordinal: preparation.ordinal + 1,
               status: "failed",
               title: "Usage limit reached",
               startedAt: now,

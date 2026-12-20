@@ -361,6 +361,32 @@ it("shows managed projects in Thread Details and includes their repositories", a
   await expect.element(page.getByRole("group", { name: "Repository API Repo" })).toBeVisible();
 });
 
+it("keeps a scratch coordinator out of the Super Project while showing the managed repository", async () => {
+  const apiId = ProjectId.make("api");
+  using fixture = setup({
+    workspaceRoot: SCRATCH_ROOT,
+    folder: `${SCRATCH_ROOT}/thread`,
+    managedProjectIds: [apiId],
+    projects: [
+      {
+        id: apiId,
+        environmentId: EnvironmentId.make("environment"),
+        title: "API Repo",
+        workspaceRoot: "/work/api-repo",
+        scripts: [],
+      },
+    ],
+  });
+  await using _screen = await render(<Panel fixture={fixture} />);
+  const row = page.getByTestId("thread-details-managed-project-row");
+  await expect.element(row).toHaveAttribute("data-managed-project-id", apiId);
+  await expect.element(row.getByText("Primary")).toBeVisible();
+  await expect.element(page.getByRole("group", { name: "Repository API Repo" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Initialize Git" }))
+    .not.toBeInTheDocument();
+});
+
 it("hides managed projects, scripts, open-in, git, branch, repository, and PR sections on ephemeral threads", async () => {
   const apiId = ProjectId.make("api");
   using fixture = setup({

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@zerocode/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@zerocode/client-runtime/environment";
 import {
   buildCreateProjectActionAnswer,
   buildOrganizeSuperProjectAnswer,
@@ -13,6 +13,7 @@ import {
   projectActionRequestHeadline,
   switchOrganizeSuperProjectMode,
   toggleOrganizeSuperProject,
+  visibleOrganizeSuperProjectForm,
   type ProjectActionRequestItem,
 } from "@zerocode/client-runtime/project-action-request";
 import { isScratchProject } from "@zerocode/client-runtime/state/projects";
@@ -40,7 +41,12 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { useUiStyle } from "../../components/ui/uiStyleContext";
-import { useEnvironmentServerConfig, useProjects, useThreadShell } from "../../state/entities";
+import {
+  useEnvironmentServerConfig,
+  useProject,
+  useProjects,
+  useThreadShell,
+} from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cn } from "../../lib/cn";
@@ -64,9 +70,19 @@ export function ProjectActionRequestCard(props: {
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
+  const primaryId =
+    item.type === "project_action_request" && item.actionKind === "organize_super_project"
+      ? (item.resultPrimaryProjectId ?? item.proposedPrimaryProjectId)
+      : undefined;
+  const primary = useProject(primaryId ? scopeProjectRef(props.environmentId, primaryId) : null);
   if (item.type !== "project_action_request") return null;
 
-  const display = projectActionRequestDisplay(item, visibility, m);
+  const display = projectActionRequestDisplay(
+    item,
+    visibility,
+    m,
+    primary?.isScratch ? primary.id : null,
+  );
   const headline = projectActionRequestHeadline(item, m);
 
   if (display.kind === "pending") {
@@ -528,7 +544,13 @@ function OrganizeSuperProjectSheet(props: ActionSheetProps) {
   const serverConfig = useEnvironmentServerConfig(environmentId);
   const { uiStyleTokens } = useUiStyle();
   const submission = useSheetSubmission(environmentId, item, onClose);
-  const [form, setForm] = useState(() => initialOrganizeSuperProjectForm(item, isSubagentThread));
+  const [draft, setForm] = useState(() => initialOrganizeSuperProjectForm(item, isSubagentThread));
+  const scratchProjectId = projects.find(
+    (project) =>
+      project.environmentId === environmentId &&
+      isScratchProject(project, serverConfig?.scratchWorkspaceRoot),
+  )?.id;
+  const form = visibleOrganizeSuperProjectForm(draft, scratchProjectId);
 
   const envProjects = projects.filter(
     (candidate) =>
@@ -565,9 +587,9 @@ function OrganizeSuperProjectSheet(props: ActionSheetProps) {
             selected={form.mode === "current_thread"}
             disabled={submission.busy}
             onPress={() => {
-              setForm((prev) =>
+              setForm(
                 switchOrganizeSuperProjectMode(
-                  prev,
+                  form,
                   "current_thread",
                   threadPrimaryProjectId,
                   item.proposedPrimaryProjectId,
@@ -583,9 +605,9 @@ function OrganizeSuperProjectSheet(props: ActionSheetProps) {
           separated={!isSubagentThread}
           disabled={submission.busy}
           onPress={() => {
-            setForm((prev) =>
+            setForm(
               switchOrganizeSuperProjectMode(
-                prev,
+                form,
                 "new_thread",
                 threadPrimaryProjectId,
                 item.proposedPrimaryProjectId,
@@ -605,7 +627,7 @@ function OrganizeSuperProjectSheet(props: ActionSheetProps) {
           placeholder={gt("Super Project title")}
           value={form.title}
           onChangeText={(value) => {
-            setForm((prev) => ({ ...prev, title: value }));
+            setForm({ ...form, title: value });
             submission.clearError();
           }}
           editable={!submission.busy}
@@ -627,7 +649,7 @@ function OrganizeSuperProjectSheet(props: ActionSheetProps) {
                 disabled: submission.busy || isPrimary || atLimit,
               }}
               disabled={submission.busy || isPrimary || atLimit}
-              onPress={() => setForm((prev) => toggleOrganizeSuperProject(prev, project.id))}
+              onPress={() => setForm(toggleOrganizeSuperProject(form, project.id))}
               className={
                 index > 0
                   ? "flex-row items-center gap-3 border-t border-border-subtle bg-grouped-card px-4 py-3 active:opacity-70"
@@ -653,7 +675,7 @@ function OrganizeSuperProjectSheet(props: ActionSheetProps) {
                   hitSlop={8}
                   onPress={(event) => {
                     event.stopPropagation();
-                    setForm((prev) => makeOrganizeSuperProjectPrimary(prev, project.id));
+                    setForm(makeOrganizeSuperProjectPrimary(form, project.id));
                   }}
                   className={cn(
                     "bg-subtle px-2.5 py-1 active:opacity-70",

@@ -107,6 +107,7 @@ import {
   type ThreadListV2Status,
   type ThreadListV2SuperProjectSummary,
 } from "./threadListV2";
+import { leadingThreadProject, managedProjectCountMessage } from "./threadProjectDisplay";
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldRecedeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
@@ -1339,7 +1340,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const managedProjectIds =
     thread.ephemeral === true || thread.managedProjectIds.length === 0
       ? EMPTY_MANAGED_PROJECT_IDS
-      : normalizeManagedProjectIds(thread.managedProjectIds, thread.projectId);
+      : normalizeManagedProjectIds(thread.managedProjectIds, thread.projectId).filter(
+          (id) => !props.projectByKey?.get(scopedProjectKey(thread.environmentId, id))?.isScratch,
+        );
+  const leadingProject = leadingThreadProject(props.project, managedProjectIds, props.projectByKey);
   // List items keep marked text so they stay the same objects across a language switch.
   const timeLabel = pendingSync ? gt("Waiting to sync") : props.timeLabel && m(props.timeLabel);
   const snoozeWakeLabelText =
@@ -1362,6 +1366,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       hasQueuedMessages: props.hasQueuedMessages === true,
       regeneratingTitle: isRegeneratingTitle,
       managedProjectsCount: managedProjectIds.length,
+      primaryIsScratch: props.project?.isScratch,
     },
     m,
   );
@@ -1863,19 +1868,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? primaryAction.swipeHint
       : primaryAction.swipeSnoozeHint;
 
-  const titleTextInset = props.project ? projectIconSize + 8 : 0;
+  const titleTextInset = leadingProject ? projectIconSize + 8 : 0;
   const cardContent = (
     <>
       <View className="flex-row items-start gap-2">
-        {props.project ? (
+        {leadingProject ? (
           <View className="justify-center" style={{ height: titleLineHeight }}>
             <ProjectFavicon
               environmentId={thread.environmentId}
-              faviconPath={props.project.faviconPath}
-              projectIcon={props.project.projectIcon}
+              faviconPath={leadingProject.faviconPath}
+              projectIcon={leadingProject.projectIcon}
               size={projectIconSize}
-              projectTitle={props.project.title}
-              workspaceRoot={props.project.workspaceRoot}
+              projectTitle={leadingProject.title}
+              workspaceRoot={leadingProject.workspaceRoot}
             />
           </View>
         ) : null}
@@ -2212,15 +2217,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             sidebarPane && "px-3",
           )}
         >
-          {props.project ? (
+          {leadingProject ? (
             <View className="opacity-40">
               <ProjectFavicon
                 environmentId={thread.environmentId}
-                faviconPath={props.project.faviconPath}
-                projectIcon={props.project.projectIcon}
+                faviconPath={leadingProject.faviconPath}
+                projectIcon={leadingProject.projectIcon}
                 size={projectIconSize}
-                projectTitle={props.project.title}
-                workspaceRoot={props.project.workspaceRoot}
+                projectTitle={leadingProject.title}
+                workspaceRoot={leadingProject.workspaceRoot}
               />
             </View>
           ) : null}
@@ -2250,9 +2255,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               >
                 {[
                   managedProjectIds.length > 0
-                    ? gt("{count, plural, one {+{count} project} other {+{count} projects}}", {
-                        count: managedProjectIds.length,
-                      })
+                    ? m(
+                        managedProjectCountMessage(
+                          managedProjectIds.length,
+                          props.project?.isScratch,
+                        ),
+                      )
                     : null,
                   providerNameLabel,
                 ]

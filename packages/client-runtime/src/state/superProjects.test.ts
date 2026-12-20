@@ -10,6 +10,7 @@ import {
   resolveSuperProjectChildThreadStatus,
   resolveSuperProjectChildThreads,
   resolveSuperProjectMemberStatusDot,
+  superProjectMemberIds,
   type SuperProjectChildThreadInput,
   type SuperProjectStatusThreadInput,
 } from "./superProjects.ts";
@@ -70,6 +71,44 @@ function makeStatusThread(
 }
 
 describe("superProjects", () => {
+  it("keeps unrelated No project threads in the inbox across scratch coordinators", () => {
+    const scratch = makeThread({ id: ThreadId.make("unrelated") });
+    const coordinator = makeThread({ id: ThreadId.make("group"), managedProjectIds: [PROJ_BETA] });
+    const another = makeThread({
+      id: ThreadId.make("other-group"),
+      managedProjectIds: [PROJ_GAMMA],
+    });
+    const child = makeThread({ id: ThreadId.make("child"), projectId: PROJ_BETA });
+    const elsewhere = makeThread({
+      id: ThreadId.make("remote-group"),
+      environmentId: ENV_2,
+      managedProjectIds: [PROJ_BETA],
+    });
+    const threads = [scratch, coordinator, another, child, elsewhere];
+    const keys = collectActiveSuperProjectMemberKeys(
+      threads,
+      undefined,
+      new Set([`${ENV_1}:${PROJ_ALPHA}`]),
+    );
+    expect(keys).toEqual(
+      new Set([
+        `${ENV_1}:${PROJ_BETA}`,
+        `${ENV_1}:${PROJ_GAMMA}`,
+        `${ENV_2}:${PROJ_ALPHA}`,
+        `${ENV_2}:${PROJ_BETA}`,
+      ]),
+    );
+    expect(superProjectMemberIds(PROJ_ALPHA, [PROJ_BETA], true)).toEqual([PROJ_BETA]);
+    expect(superProjectMemberIds(PROJ_ALPHA, [PROJ_BETA], false)).toEqual([PROJ_ALPHA, PROJ_BETA]);
+    expect(
+      filterTopLevelInboxActiveThreads({
+        threads,
+        superProjectMemberKeys: keys,
+        isScopedToProjects: false,
+      }),
+    ).toEqual([scratch, coordinator, another, elsewhere]);
+  });
+
   it("identifies Super Projects, honors kept keys, and excludes subagents", () => {
     const superThread = makeThread({
       id: ThreadId.make("super-1"),

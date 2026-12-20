@@ -65,6 +65,7 @@ import * as Stream from "effect/Stream";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -487,10 +488,12 @@ export interface ThreadManagementServiceShape {
   readonly listAppOwnedChildThreadIds: Orchestrator.OrchestratorV2["Service"]["listAppOwnedChildThreadIds"];
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
+  readonly threadProjectScope: Effect.Success<typeof ManagedProjectFolders.makeThreadProjectScope>;
   /** Omit `projectId` and `projectIds` to list every project's threads. Side chats are never listed. */
   readonly listProjectThreads: (input: {
     readonly projectId?: ProjectId | undefined;
     readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+    readonly coordinator?: ActiveThreadListEntry | undefined;
     readonly includeSubagents: boolean;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
   readonly sendToThread: (
@@ -648,6 +651,7 @@ const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 const make = Effect.gen(function* () {
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const threadProjectScope = yield* ManagedProjectFolders.makeThreadProjectScope;
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const layerScope = yield* Effect.scope;
   const agentScope = yield* AgentScope;
@@ -917,7 +921,7 @@ const make = Effect.gen(function* () {
           }),
       ),
       Effect.map((threads) =>
-        threads
+        (input.coordinator ? [input.coordinator, ...threads] : threads)
           .filter((thread) =>
             input.includeSubagents
               ? thread.lineage.sideChat !== true
@@ -2094,6 +2098,7 @@ const make = Effect.gen(function* () {
     getThreadTitles: orchestrator.getThreadTitles,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
+    threadProjectScope,
     sendToThread,
     submitRunOutput,
     assertProviderInstanceEnabled,

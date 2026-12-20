@@ -364,6 +364,72 @@ it("lists and detaches managed projects in ThreadManagedProjectsSection and open
   await expect.element(page.getByRole("dialog")).toBeVisible();
 });
 
+it("updates the leading project and clears a scratch coordinator without a dissolution prompt", async () => {
+  const scratch = makeProject("proj-primary", "Scratch", { workspaceRoot: "/scratch" });
+  const api = makeProject("api", "API");
+  const web = makeProject("web", "Web");
+  await using _dialog = await openDialog({
+    projects: [scratch, api, web],
+    managedProjectIds: [web.id, api.id],
+  });
+  await expect.element(page.getByText("Primary: Web")).toBeVisible();
+  await expect.element(page.getByText(/No project|Scratch/)).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("managed-projects-count")).toHaveTextContent("2 / 16");
+  await page.getByRole("checkbox", { name: /Web/ }).click();
+  await expect.element(page.getByText("Primary: API")).toBeVisible();
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect.element(page.getByText(/Primary:/)).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Save" }).click();
+  expect(state.setManagedProjects).toHaveBeenCalledExactlyOnceWith({
+    environmentId: ENV_ID,
+    input: { threadId: THREAD_ID, managedProjectIds: [] },
+  });
+  expect(appAtomRegistry.get(superProjectDissolvePromptAtom)).toBeNull();
+});
+
+it("uses the only real member for editor actions and allows detaching it from a scratch thread", async () => {
+  const scratch = makeProject("proj-primary", "Scratch", { isScratch: true });
+  const api = makeProject("api", "API");
+  const key = scopedThreadKey(THREAD_REF);
+  setup({ projects: [scratch, api], managedProjectIds: [api.id] });
+  useUiStateStore.getState().markSuperProjectKept(key);
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      closeSuperProjectDissolveDialog();
+      appAtomRegistry.reset();
+      useUiStateStore.setState({ keptSuperProjectThreadKeys: [] });
+    },
+  };
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ThreadManagedProjectsSection
+        environmentId={ENV_ID}
+        threadId={THREAD_ID}
+        projectId={PRIMARY_PROJECT_ID}
+        availableEditors={["vscode", "cursor"]}
+        showOpenInPicker
+        primaryCwd="/scratch/thread"
+      />
+    </RegistryContext.Provider>,
+  );
+  const row = screen.getByTestId("thread-details-managed-project-row");
+  await expect.element(row).toHaveAttribute("data-managed-project-id", api.id);
+  await expect.element(row.getByText("Primary", { exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "Open API in editor" }).click();
+  await page.getByRole("menuitem", { name: "VS Code" }).click();
+  expect(state.openInEditor).toHaveBeenCalledExactlyOnceWith({
+    environmentId: ENV_ID,
+    input: { cwd: api.workspaceRoot, editor: "vscode" },
+  });
+  await row.getByRole("button", { name: "Remove API from thread" }).click();
+  expect(state.setManagedProjects).toHaveBeenCalledExactlyOnceWith({
+    environmentId: ENV_ID,
+    input: { threadId: THREAD_ID, managedProjectIds: [] },
+  });
+  expect(appAtomRegistry.get(superProjectDissolvePromptAtom)).toBeNull();
+  expect(useUiStateStore.getState().keptSuperProjectThreadKeys).not.toContain(key);
+});
+
 it("detaches directly with multiple managed projects and prompts dissolution for the last managed project", async () => {
   const primary = makeProject("proj-primary", "Primary");
   const api = makeProject("proj-api", "API Service", { workspaceRoot: "/work/team/api" });

@@ -1998,6 +1998,103 @@ describe("Super Project Inbox nesting and status rollups", () => {
     updatedAt: "2026-06-01T23:55:00.000Z",
   };
 
+  it("keeps unrelated scratch conversations out of the coordinator's members and status", () => {
+    const coordinator = makeThread({
+      id: ThreadId.make("coordinator"),
+      title: "Coordinator",
+      projectId: alpha,
+      managedProjectIds: [beta],
+    });
+    const unrelated = makeThread({
+      id: ThreadId.make("unrelated"),
+      title: "Unrelated conversation",
+      projectId: alpha,
+      hasPendingUserInput: true,
+    });
+    const member = makeThread({
+      id: ThreadId.make("member"),
+      title: "Member task",
+      projectId: beta,
+      runtime: runningRuntime,
+    });
+    const input = {
+      environmentId: null,
+      scratchProjectKeys: new Set([`${environmentId}:${alpha}`]),
+      searchQuery: "",
+      now: NOW,
+      threads: [coordinator, unrelated, member],
+    };
+    const inbox = buildThreadListV2Items(input);
+    expect(inbox.items.map((item) => item.thread.id).toSorted()).toEqual([
+      coordinator.id,
+      unrelated.id,
+    ]);
+    const summary = inbox.items.find(
+      (item) => item.thread.id === coordinator.id,
+    )?.superProjectSummary;
+    expect(summary?.childThreads.map((item) => item.thread.id)).toEqual([member.id]);
+    expect(summary?.memberStatusDots).toEqual({ [beta]: "working" });
+    expect(summary?.overallStatusDot).toBe("working");
+
+    const filtered = (projectId: ProjectId) =>
+      buildThreadListV2Items({
+        ...input,
+        projectRefs: [{ environmentId, projectId }],
+      })
+        .items.map((item) => item.thread.id)
+        .toSorted();
+    expect(filtered(alpha)).toEqual([unrelated.id]);
+    expect(filtered(beta)).toEqual([coordinator.id, member.id]);
+
+    const detached = buildThreadListV2Items({
+      ...input,
+      threads: [{ ...coordinator, managedProjectIds: [] }, unrelated, member],
+    });
+    expect(detached.items.map((item) => item.thread.id).toSorted()).toEqual([
+      coordinator.id,
+      member.id,
+      unrelated.id,
+    ]);
+    expect(detached.items.every((item) => !item.superProjectSummary)).toBe(true);
+    expect(detached.items.find((item) => item.thread.id === coordinator.id)?.thread.projectId).toBe(
+      alpha,
+    );
+  });
+
+  it("keeps real primary membership when another environment uses that ID for scratch", () => {
+    const coordinator = makeThread({
+      id: ThreadId.make("coordinator"),
+      title: "Coordinator",
+      projectId: alpha,
+      managedProjectIds: [beta],
+    });
+    const member = makeThread({
+      id: ThreadId.make("primary-member"),
+      title: "Primary task",
+      projectId: alpha,
+    });
+    const otherEnvironment = EnvironmentId.make("environment-2");
+    const unrelated = makeThread({
+      environmentId: otherEnvironment,
+      id: ThreadId.make("unrelated"),
+      title: "Unrelated conversation",
+      projectId: alpha,
+    });
+    const { items } = buildThreadListV2Items({
+      environmentId: null,
+      scratchProjectKeys: new Set([`${otherEnvironment}:${alpha}`]),
+      searchQuery: "",
+      now: NOW,
+      threads: [coordinator, unrelated, member],
+    });
+    expect(items.map((item) => item.thread.id).toSorted()).toEqual([coordinator.id, unrelated.id]);
+    expect(
+      items
+        .find((item) => item.thread.id === coordinator.id)
+        ?.superProjectSummary?.childThreads.map((item) => item.thread.id),
+    ).toEqual([member.id]);
+  });
+
   it("deduplicates non-pinned active member child threads in top-level Inbox while keeping pinned, search, snoozed, settled, and project filters unchanged", () => {
     const superThread = makeThread({
       id: ThreadId.make("super-1"),

@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopedThreadKey } from "@zerocode/client-runtime/environment";
+import { isScratchProject } from "@zerocode/client-runtime/state/projects";
+import { superProjectMemberIds } from "@zerocode/client-runtime/state/super-projects";
 import { resolveProviderInstanceDisplayName } from "@zerocode/client-runtime/state/provider-instance-display";
 import {
   resolveThreadWorkingStartedAt,
@@ -15,7 +17,7 @@ import { Atom } from "effect/reactivity";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
-import { useProject, useQuietThreadShell } from "../../state/entities";
+import { useProject, useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 
@@ -147,6 +149,26 @@ export function useActiveDiscordWorkspaceSnapshot(): ActiveDiscordWorkspaceSnaps
       ? scopeProjectRef(shownDraftSession.environmentId, shownDraftSession.projectId)
       : null;
   const activeProject = useProject(projectRef);
+  const serverConfigs = useServerConfigs();
+  const primaryIsScratch =
+    activeProject !== null &&
+    isScratchProject(
+      activeProject,
+      serverConfigs.get(activeProject.environmentId)?.scratchWorkspaceRoot,
+    );
+  const managedProjectIds = activeThreadShell
+    ? normalizeManagedProjectIds(activeThreadShell.managedProjectIds, activeThreadShell.projectId)
+    : [];
+  const isSuperProject = managedProjectIds.length > 0;
+  const members =
+    activeThreadShell && isSuperProject
+      ? superProjectMemberIds(activeThreadShell.projectId, managedProjectIds, primaryIsScratch)
+      : [];
+  const leadingProject = useProject(
+    primaryIsScratch && activeThreadShell && members[0]
+      ? scopeProjectRef(activeThreadShell.environmentId, members[0])
+      : null,
+  );
 
   const providerDisplayMap = useAtomValue(
     activeThreadShell
@@ -161,7 +183,7 @@ export function useActiveDiscordWorkspaceSnapshot(): ActiveDiscordWorkspaceSnaps
     ? (providerDisplayMap.get(providerInstanceId) ?? null)
     : null;
 
-  const projectName = activeProject?.title.trim() || null;
+  const projectName = (primaryIsScratch ? leadingProject : activeProject)?.title.trim() || null;
   const threadTitle = activeThreadShell?.title.trim() || null;
   const branch = activeThreadShell?.branch?.trim() || shownDraftSession?.branch?.trim() || null;
   const providerName =
@@ -184,11 +206,7 @@ export function useActiveDiscordWorkspaceSnapshot(): ActiveDiscordWorkspaceSnaps
           ? "working"
           : "idle";
 
-  const managedProjectIds = activeThreadShell
-    ? normalizeManagedProjectIds(activeThreadShell.managedProjectIds, activeThreadShell.projectId)
-    : [];
-  const isSuperProject = managedProjectIds.length > 0;
-  const superProjectCount = isSuperProject ? 1 + managedProjectIds.length : 0;
+  const superProjectCount = members.length;
   const isEphemeralThread =
     activeThreadShell?.ephemeral === true || shownDraftSession?.ephemeral === true;
 

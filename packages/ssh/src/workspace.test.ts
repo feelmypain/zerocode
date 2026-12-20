@@ -16,7 +16,12 @@ import type { PtyExitEvent, PtySpawnInput } from "@zerocode/shared/PtyAdapter";
 import * as Effect from "effect/Effect";
 import { createSshWorkspace } from "./workspace.ts";
 import { spawnConsole, windows } from "./workspace/native.ts";
-import { commandErrors, securityOptions, sshArgs } from "./workspace/policy.ts";
+import {
+  commandErrors,
+  firstUseFingerprint,
+  securityOptions,
+  sshArgs,
+} from "./workspace/policy.ts";
 import { trustPath } from "./workspace/session.ts";
 
 const host: SshHost = {
@@ -64,6 +69,25 @@ function askFromHelper(input: PtySpawnInput, question: string) {
 }
 
 describe("SSH workspace", () => {
+  it("recognizes first-use fingerprints from both OpenSSH prompt formats", () => {
+    const fingerprint = "SHA256:" + "x".repeat(43);
+    const prompt = (line: string) =>
+      "The authenticity of host 'build.example' can't be established.\n" +
+      line +
+      "\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ";
+    expect(firstUseFingerprint(prompt("ED25519 key fingerprint is " + fingerprint + "."))).toBe(
+      fingerprint,
+    );
+    expect(firstUseFingerprint(prompt("ED25519 key fingerprint is: " + fingerprint))).toBe(
+      fingerprint,
+    );
+    expect(
+      firstUseFingerprint(prompt("ED25519 key fingerprint is: " + fingerprint + "x")),
+    ).toBeUndefined();
+    expect(firstUseFingerprint("ED25519 key fingerprint is: " + fingerprint)).toBeUndefined();
+    expect(firstUseFingerprint(prompt("Enter password"))).toBeUndefined();
+  });
+
   it("enforces the selected algorithm restrictions in OpenSSH", () => {
     const postQuantum = { ...host, policy: "require-pq" as const };
     expect(securityOptions(postQuantum, caps, undefined)).toContain("KexAlgorithms=" + pq);

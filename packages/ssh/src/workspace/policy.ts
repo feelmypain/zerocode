@@ -162,6 +162,11 @@ export function sshArgs(host: SshHost, options: string[], trusted: boolean, comm
   ];
 }
 
+export function firstUseFingerprint(prompt: string) {
+  if (!/authenticity of host/i.test(prompt) || !/yes\/no/i.test(prompt)) return undefined;
+  return /key fingerprint is:? (SHA256:[A-Za-z0-9+/]{43})(?=\.?(?:\s|$))/iu.exec(prompt)?.[1];
+}
+
 export function inspectLog(log: string) {
   const kex = /^debug1: kex: algorithm: (\S+)/m.exec(log)?.[1];
   const hostKey = /^debug1: kex: host key algorithm: (\S+)/m.exec(log)?.[1];

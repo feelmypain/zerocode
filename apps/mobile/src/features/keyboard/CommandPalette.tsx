@@ -60,6 +60,7 @@ import {
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { canThreadManageProjects } from "../threads/ThreadManagedProjectsSheet";
+import { leadingThreadProject } from "../threads/threadProjectDisplay";
 import { useCollapsedSuperProjects } from "../threads/use-collapsed-super-projects";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useEnvironmentScope } from "../../state/session";
@@ -590,7 +591,11 @@ export function CommandPalette(props: {
           ),
       )
       .map((thread) => {
-        const project = projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId));
+        const project = leadingThreadProject(
+          projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)),
+          thread.managedProjectIds,
+          projectByKey,
+        );
         const environment =
           savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
         return {

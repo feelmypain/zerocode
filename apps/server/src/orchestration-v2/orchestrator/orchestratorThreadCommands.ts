@@ -131,6 +131,7 @@ function legacyPullRequestLink(
 }
 
 interface ThreadCommandCallbacks {
+  readonly scratchRoot: Effect.Effect<Option.Option<string>>;
   readonly dispatchMessage: (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -186,6 +187,7 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
     command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
     primaryProjectId: ProjectId,
     rawIds: ReadonlyArray<ProjectId>,
+    current: ReadonlyArray<ProjectId> = [],
   ) {
     const normalized = normalizeManagedProjectIds(rawIds, primaryProjectId);
     if (
@@ -198,6 +200,7 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
         cause: `Threads can manage at most ${THREAD_MANAGED_PROJECTS_MAX} additional projects.`,
       });
     }
+    const scratchRoot = normalized.length > 0 ? yield* callbacks.scratchRoot : Option.none();
     for (const managedProjectId of normalized) {
       const project = yield* projects.get(managedProjectId).pipe(mapDispatchError(command));
       if (Option.isNone(project) || project.value.deletedAt !== null) {
@@ -205,6 +208,17 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
           commandId: command.commandId,
           commandType: command.type,
           cause: `Managed project ${managedProjectId} was not found.`,
+        });
+      }
+      if (
+        Option.isSome(scratchRoot) &&
+        !current.includes(managedProjectId) &&
+        project.value.workspaceRoot === scratchRoot.value
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: 'The built-in "No project" workspace cannot be added as a managed project.',
         });
       }
     }
@@ -247,7 +261,7 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
       creationSource: command.creationSource,
       id: command.threadId,
       projectId: command.projectId,
-      ...(managedProjectIds.length > 0 ? { managedProjectIds } : {}),
+      managedProjectIds,
       title: command.title,
       ...(command.titleRenamed === true ? { titleRenamed: true } : {}),
       ...(command.ephemeral === true ? { ephemeral: true } : {}),
@@ -682,6 +696,7 @@ export function makeThreadCommands(shared: OrchestratorShared, callbacks: Thread
         command,
         thread.projectId,
         command.managedProjectIds,
+        thread.managedProjectIds,
       );
       const current = thread.managedProjectIds ?? [];
       if (

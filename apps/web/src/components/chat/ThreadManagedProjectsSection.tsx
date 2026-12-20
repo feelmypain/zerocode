@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@zerocode/client-runtime/errors";
 import { scopeThreadRef, scopedThreadKey } from "@zerocode/client-runtime/environment";
 import { isScratchProject } from "@zerocode/client-runtime/state/projects";
+import { superProjectMemberIds } from "@zerocode/client-runtime/state/super-projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -50,6 +51,7 @@ interface ThreadManagedProjectsSectionProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
+  readonly primaryIsScratch?: boolean;
   readonly availableEditors?: ReadonlyArray<EditorId> | undefined;
   readonly keybindings?: ResolvedKeybindingsConfig | undefined;
   readonly showOpenInPicker?: boolean | undefined;
@@ -80,11 +82,19 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
     return null;
   }
 
-  const managedIds = normalizeManagedProjectIds(thread.managedProjectIds, props.projectId);
   const environmentProjects = projects.filter(
     (project) => project.environmentId === props.environmentId,
   );
   const projectById = new Map(environmentProjects.map((project) => [project.id, project] as const));
+  const isScratch = (id: ProjectId) => {
+    const project = projectById.get(id);
+    return project !== undefined && isScratchProject(project, serverConfig?.scratchWorkspaceRoot);
+  };
+  const primaryIsScratch = props.primaryIsScratch ?? isScratch(props.projectId);
+  const managedIds = normalizeManagedProjectIds(thread.managedProjectIds, props.projectId).filter(
+    (id) => !isScratch(id),
+  );
+  const memberIds = superProjectMemberIds(props.projectId, managedIds, primaryIsScratch);
   const projectGroupByMemberKey = new Map(
     projectGroups.flatMap((group) =>
       group.memberProjectRefs.map(
@@ -101,7 +111,7 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
 
   const handleDetach = async (projectIdToRemove: ProjectId) => {
     if (detachingId !== null) return;
-    if (managedIds.length === 1) {
+    if (!primaryIsScratch && managedIds.length === 1) {
       openSuperProjectDissolveDialog({
         threadRef,
         removedProjectIds: [projectIdToRemove],
@@ -121,6 +131,9 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
       },
     });
     setDetachingId(null);
+    if (result._tag === "Success" && primaryIsScratch && nextIds.length === 0) {
+      useUiStateStore.getState().unmarkSuperProjectKept(threadKey);
+    }
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add(
@@ -133,24 +146,18 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
     }
   };
 
-  const renderProjectRow = (projectId: ProjectId, isPrimary: boolean) => {
+  const renderProjectRow = (projectId: ProjectId) => {
+    const isPrimary = projectId === memberIds[0];
+    const isRoot = projectId === props.projectId;
     const project = projectById.get(projectId) ?? null;
-    const displayName = project
-      ? project.isScratch || isScratchProject(project, serverConfig?.scratchWorkspaceRoot)
-        ? gt("No project")
-        : project.title
-      : projectId;
+    const displayName = project?.title ?? projectId;
     const workspaceRoot = project?.workspaceRoot ?? null;
-    const isScratch =
-      project !== null &&
-      (project.isScratch || isScratchProject(project, serverConfig?.scratchWorkspaceRoot));
-    const openInCwd = isPrimary ? (props.primaryCwd ?? workspaceRoot) : workspaceRoot;
+    const openInCwd = isRoot ? (props.primaryCwd ?? workspaceRoot) : workspaceRoot;
     const canShowOpenIn =
       props.showOpenInPicker === true &&
       props.availableEditors !== undefined &&
       openInCwd !== null &&
-      openInCwd.trim().length > 0 &&
-      !isScratch;
+      openInCwd.trim().length > 0;
     const projectGroup = projectGroupByMemberKey.get(`${props.environmentId}:${projectId}`) ?? null;
     const canFilter = projectGroup !== null && !projectGroup.archived;
     const isFiltered =
@@ -217,7 +224,7 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
             </span>
           ) : null}
         </SharedTooltipTrigger>
-        {canShowOpenIn || (!isPrimary && canOperate) ? (
+        {canShowOpenIn || (!isRoot && canOperate) ? (
           <div className="flex shrink-0 items-center gap-0.5">
             {canShowOpenIn && props.availableEditors ? (
               <OpenInPicker
@@ -232,7 +239,7 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
                 triggerTestId="thread-details-managed-project-open-in"
               />
             ) : null}
-            {!isPrimary && canOperate ? (
+            {!isRoot && canOperate ? (
               <SharedTooltipTrigger
                 render={
                   <ThreadDetailsControl
@@ -257,7 +264,7 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
   };
 
   if (managedIds.length === 0) {
-    if (isKeptSuperProject) {
+    if (isKeptSuperProject && !primaryIsScratch) {
       return (
         <ThreadDetailsSection
           headingId="thread-details-managed-projects-heading"
@@ -277,7 +284,7 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
           }
         >
           <div className="flex flex-col gap-0.5" data-testid="thread-details-managed-projects-list">
-            {renderProjectRow(props.projectId, true)}
+            {renderProjectRow(props.projectId)}
             {canOperate ? (
               <ThreadDetailsControl
                 size="sm"
@@ -333,9 +340,8 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
     );
   }
 
-  const maxVisibleManaged = Math.max(0, THREAD_MANAGED_PROJECTS_VISIBLE - 1);
-  const visibleManagedIds = managedIds.slice(0, maxVisibleManaged);
-  const overflowManagedIds = managedIds.slice(maxVisibleManaged);
+  const visibleManagedIds = memberIds.slice(0, THREAD_MANAGED_PROJECTS_VISIBLE);
+  const overflowManagedIds = memberIds.slice(THREAD_MANAGED_PROJECTS_VISIBLE);
   const showAllManaged = expandedThreadKey === threadKey;
 
   return (
@@ -357,10 +363,7 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
       }
     >
       <div className="flex flex-col" data-testid="thread-details-managed-projects-list">
-        <div className="flex flex-col gap-0.5">
-          {renderProjectRow(props.projectId, true)}
-          {visibleManagedIds.map((managedId) => renderProjectRow(managedId, false))}
-        </div>
+        <div className="flex flex-col gap-0.5">{visibleManagedIds.map(renderProjectRow)}</div>
         {overflowManagedIds.length > 0 ? (
           <>
             <Collapsible open={showAllManaged}>
@@ -369,7 +372,7 @@ export function ThreadManagedProjectsSection(props: ThreadManagedProjectsSection
                   data-thread-details-managed-projects-overflow
                   className="flex flex-col gap-0.5 pt-0.5 transition-transform duration-240 ease-drawer motion-reduce:transition-none [[data-starting-style]>&]:-translate-y-1.5 [[data-ending-style]>&]:-translate-y-1 [[data-open][data-ending-style]>&]:translate-y-0"
                 >
-                  {overflowManagedIds.map((managedId) => renderProjectRow(managedId, false))}
+                  {overflowManagedIds.map(renderProjectRow)}
                 </div>
               </CollapsiblePanel>
             </Collapsible>

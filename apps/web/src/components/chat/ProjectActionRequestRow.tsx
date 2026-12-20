@@ -3,6 +3,7 @@ import {
   projectActionRequestHeadline,
   type ProjectActionRequestItem,
 } from "@zerocode/client-runtime/project-action-request";
+import { scopeProjectRef } from "@zerocode/client-runtime/environment";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -10,6 +11,7 @@ import type {
 } from "@zerocode/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, FolderPlusIcon, LayersIcon, MinusIcon, Trash2Icon } from "lucide-react";
+import { useProject } from "~/state/entities";
 
 import { Button } from "../ui/button";
 import { WorkLogRow } from "./WorkLog";
@@ -23,7 +25,14 @@ export function ProjectActionRequestRow(props: {
   const { item, onOpenThread } = props;
   const gt = useGT();
   const messages = useMessages();
-  const display = projectActionRequestDisplay(item, props.visibility, messages);
+  const primaryId = item.resultPrimaryProjectId ?? item.proposedPrimaryProjectId;
+  const primary = useProject(primaryId ? scopeProjectRef(props.environmentId, primaryId) : null);
+  const display = projectActionRequestDisplay(
+    item,
+    props.visibility,
+    messages,
+    primary?.isScratch ? primaryId : undefined,
+  );
   const headline = projectActionRequestHeadline(item, messages);
 
   const PendingIcon =

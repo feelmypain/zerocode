@@ -751,7 +751,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         input.projectIds !== undefined
           ? [...new Set(input.projectIds)]
           : caller !== undefined
-            ? [...new Set([caller.projectId, ...(caller.managedProjectIds ?? [])])]
+            ? (yield* threads.threadProjectScope(caller).pipe(Effect.mapError(unavailable)))
+                .projectIds
             : [];
       if (targetIds.length === 0) {
         return yield* new OrchestratorMcpFailure({
@@ -875,7 +876,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     (input) => input.action === "read",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { caller } = yield* readCaller();
+        const { caller, threads } = yield* readCaller();
         const projects = yield* Project.ProjectService;
         const memoryService = yield* Effect.serviceOption(
           ProjectMemoryService.ProjectMemoryService,
@@ -891,7 +892,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           input.projectId !== undefined
             ? [input.projectId]
             : caller !== undefined
-              ? [...new Set([caller.projectId, ...(caller.managedProjectIds ?? [])])]
+              ? (yield* threads.threadProjectScope(caller).pipe(Effect.mapError(unavailable)))
+                  .projectIds
               : [];
         if (targetIds.length === 0) {
           return yield* new OrchestratorMcpFailure({

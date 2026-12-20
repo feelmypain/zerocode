@@ -113,6 +113,7 @@ import {
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
@@ -375,6 +376,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const commandReceipts = yield* CommandReceiptStoreV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const managedFolders = yield* ManagedProjectFolders.configuredScratch;
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const projectionStore = yield* ProjectionStoreV2;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -475,6 +477,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     stopRunForQueuedCommand: (...args) => runStopCommands.stopRunForQueuedCommand(...args),
   });
   const threadCommands = makeThreadCommands(shared, {
+    scratchRoot: managedFolders.scratchRoot,
     dispatchMessage: (...args) => runCommands.dispatchMessage(...args),
     disposeAllDelegatedCompletionCohorts: (...args) =>
       subagentCommands.disposeAllDelegatedCompletionCohorts(...args),

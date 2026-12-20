@@ -131,6 +131,7 @@ export function sortHomeProjectScopes(input: {
       ),
     ),
   );
+  const scratchScopeKey = input.scopes.find((scope) => scope.representative.isScratch)?.key;
   const latestActivityByScope = new Map<string, number>();
   const recordActivity = (scopeKey: string | undefined, timestamp: number) => {
     if (!scopeKey || !Number.isFinite(timestamp)) return;
@@ -142,10 +143,15 @@ export function sortHomeProjectScopes(input: {
 
   for (const thread of input.threads) {
     if (thread.archivedAt !== null) continue;
-    recordActivity(
-      scopeKeyByProjectRef.get(scopedProjectKey(thread.environmentId, thread.projectId)),
-      getThreadSortTimestamp(thread, input.projectSortOrder),
+    const rootKey = scopeKeyByProjectRef.get(
+      scopedProjectKey(thread.environmentId, thread.projectId),
     );
+    const leadingId = thread.managedProjectIds[0];
+    const scopeKey =
+      scratchScopeKey && rootKey === scratchScopeKey && leadingId
+        ? scopeKeyByProjectRef.get(scopedProjectKey(thread.environmentId, leadingId))
+        : rootKey;
+    recordActivity(scopeKey, getThreadSortTimestamp(thread, input.projectSortOrder));
   }
   for (const pendingTask of input.pendingTasks) {
     recordActivity(

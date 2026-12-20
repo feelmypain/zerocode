@@ -132,7 +132,11 @@ vi.mock("../../components/ui/Menu", () => ({
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
 }));
-vi.mock("../../components/ProjectFavicon", () => ({ ProjectFavicon: () => null }));
+vi.mock("../../components/ProjectFavicon", () => ({
+  ProjectFavicon: ({ projectTitle }: { readonly projectTitle: string }) => (
+    <span data-project-icon={projectTitle} />
+  ),
+}));
 vi.mock("../../components/ProviderIcon", () => ({
   ProviderIcon: () => null,
   ProviderInstanceIcon: () => null,
@@ -217,9 +221,12 @@ describe("ThreadListV2Row managed project chips", () => {
     vi.unstubAllGlobals();
   });
 
-  it("filters by the tapped child project without opening the parent Super Project row", () => {
+  it.each(["scratch", "real"])("filters by member from a %s root", (kind) => {
+    const scratch = kind === "scratch";
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const primary = makeProject(PRIMARY_ID, "Platform");
+    const primary = scratch
+      ? { ...makeProject(PRIMARY_ID, "No project"), isScratch: true as const }
+      : makeProject(PRIMARY_ID, "Platform");
     const childApi = makeProject(CHILD_API_ID, "API");
     const childWeb = makeProject(CHILD_WEB_ID, "Web");
     const projectByKey = new Map<string, EnvironmentProject>([
@@ -233,7 +240,7 @@ describe("ThreadListV2Row managed project chips", () => {
       id: THREAD_ID,
       title: "Coordinate release",
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-      managedProjectIds: [CHILD_API_ID, CHILD_WEB_ID],
+      managedProjectIds: scratch ? [CHILD_API_ID] : [CHILD_API_ID, CHILD_WEB_ID],
     });
     const onSelectThread = vi.fn();
     const onSelectManagedProject = vi.fn();
@@ -290,6 +297,10 @@ describe("ThreadListV2Row managed project chips", () => {
       'button[aria-label="Filter threads by API"]',
     );
     expect(apiChip).not.toBeNull();
+    expect(container.querySelector("[data-project-icon]")?.getAttribute("data-project-icon")).toBe(
+      scratch ? childApi.title : primary.title,
+    );
+    expect(container.querySelector('[data-project-icon="No project"]')).toBeNull();
 
     // Tapping a child project chip selects that child project and stops row propagation.
     act(() => {
@@ -302,6 +313,8 @@ describe("ThreadListV2Row managed project chips", () => {
     // Tapping the Super Project row itself still opens the Super Project thread.
     const row = container.querySelector<HTMLElement>('[role="button"]');
     expect(row).not.toBeNull();
+    expect(row?.getAttribute("aria-label")).toContain(scratch ? "1 project" : "+2 projects");
+    if (scratch) expect(row?.getAttribute("aria-label")).not.toContain("+1 project");
     act(() => {
       row!.click();
     });

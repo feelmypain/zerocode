@@ -440,6 +440,37 @@ describe("ThreadManagedProjectsSheet logic", () => {
 });
 
 describe("ThreadManagedProjectsSheet", () => {
+  it("hides the scratch backing folder and lets the user detach the only real project", async () => {
+    const scratch = makeProject(String(PRIMARY_ID), { title: "No project", isScratch: true });
+    const attached = makeProject("attached", { title: "Attached project" });
+    const thread = makeThreadShellFixture({
+      environmentId: ENV_ID,
+      id: THREAD_ID,
+      projectId: scratch.id,
+      managedProjectIds: [attached.id],
+    });
+    using screen = setupSheet({ thread, projects: [scratch, attached] });
+    expect(screen.container.textContent).not.toContain("Primary");
+    expect(screen.container.textContent).not.toContain(scratch.title);
+    expect(screen.container.textContent).not.toContain(scratch.workspaceRoot);
+    expect(screen.container.textContent).toContain("Attached (1)");
+    const row = screen.checkboxByTitle(attached.title);
+    expect(row.getAttribute("aria-checked")).toBe("true");
+    expect(row.disabled).toBe(false);
+    await act(async () => {
+      row.click();
+    });
+    expect(mockState.setManagedProjects).toHaveBeenCalledWith({
+      environmentId: ENV_ID,
+      input: { threadId: THREAD_ID, managedProjectIds: [] },
+    });
+    mockState.thread = { ...thread, managedProjectIds: [] };
+    screen.render();
+    expect(screen.checkboxByTitle(attached.title).getAttribute("aria-checked")).toBe("false");
+    expect(screen.container.textContent).not.toContain("Primary");
+    expect(screen.container.querySelector('[aria-label="Remove all managed projects"]')).toBeNull();
+  });
+
   it("adds, detaches archived projects, filters by search, and supports Remove all", async () => {
     const primary = makeProject(String(PRIMARY_ID), { title: "Primary App" });
     const api = makeProject("api", { title: "API Service", workspaceRoot: "/code/api" });

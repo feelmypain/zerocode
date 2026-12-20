@@ -18,6 +18,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProviderAdapter from "@zerocode/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectMemoryService from "../project/ProjectMemoryService.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -140,6 +141,7 @@ export const layerFromProjectStore: Layer.Layer<
   RuntimePolicyV2,
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const threadProjectScope = yield* ManagedProjectFolders.makeThreadProjectScope;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const projectMemoryService = yield* Effect.serviceOption(
@@ -181,14 +183,23 @@ export const layerFromProjectStore: Layer.Layer<
               }),
             ),
           ));
+        const { projectIds } = yield* threadProjectScope(input.thread).pipe(
+          Effect.mapError(
+            (cause) =>
+              new RuntimePolicyResolveError({
+                projectId: input.thread.projectId,
+                providerInstanceId: input.modelSelection.instanceId,
+                cause,
+              }),
+          ),
+        );
+        const managedProjectIds = projectIds.filter((id) => id !== input.thread.projectId);
         // The turn can still run in its own cwd, as a single-folder thread does.
         const workspace = yield* workspaceFolders
           .forThread({
             projectId: input.thread.projectId,
             worktreePath: input.thread.worktreePath,
-            ...(input.thread.managedProjectIds?.length
-              ? { managedProjectIds: input.thread.managedProjectIds }
-              : {}),
+            ...(managedProjectIds.length ? { managedProjectIds } : {}),
             includeConfigIndex: true,
           })
           .pipe(
@@ -200,14 +211,11 @@ export const layerFromProjectStore: Layer.Layer<
           );
         const projectMemory = Option.isSome(projectMemoryService)
           ? yield* Effect.gen(function* () {
-              const scopedIds = [
-                ...new Set([input.thread.projectId, ...(input.thread.managedProjectIds ?? [])]),
-              ];
               const memories = yield* projectMemoryService.value
-                .getMany(scopedIds)
+                .getMany(projectIds)
                 .pipe(Effect.orElseSucceed(() => new Map()));
               const snapshots: Array<ProviderAdapter.ProviderAdapterV2RuntimeProjectMemory> = [];
-              for (const id of scopedIds) {
+              for (const id of projectIds) {
                 const entry = memories.get(id);
                 if (entry === undefined || entry.content.trim().length === 0) continue;
                 const projectRow = yield* projects

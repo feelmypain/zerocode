@@ -1186,6 +1186,58 @@ describe("sidebar super project drag and drop", () => {
     });
   });
 
+  it("leaves other No project chats outside a scratch coordinator even with identical project names", async () => {
+    using stack = new DisposableStack();
+    const environmentId = EnvironmentId.make("local");
+    const scratch = { ...project("scratch"), title: "Alpha", isScratch: true as const };
+    const alpha = { ...project("alpha"), title: "Alpha" };
+    const coordinator = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("coordinator"),
+      projectId: scratch.id,
+      title: "Coordinate Alpha",
+      managedProjectIds: [alpha.id],
+    });
+    const other = makeThreadFixture({
+      environmentId,
+      id: ThreadId.make("unrelated"),
+      projectId: scratch.id,
+      title: "Unrelated conversation",
+    });
+    const { setManagedProjectsSpy } = await setupSuperProjectSidebarHarness(stack, {
+      projects: [scratch, alpha],
+      threads: [coordinator, other],
+    });
+    await using screen = await render(
+      <SidebarProvider style={{ height: 600, minHeight: 600 }}>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("Unrelated conversation", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByTestId("sidebar-super-project-badge"))
+      .toHaveTextContent("Super Project · 1 project");
+    const member = screen.getByTestId("sidebar-managed-project-row");
+    await expect.element(member).toHaveAttribute("data-managed-project-id", alpha.id);
+    await expect.element(member.getByText("Primary", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects" }));
+    await expect
+      .element(page.getByTestId("sidebar-scope-super-project-member"))
+      .toHaveAttribute("data-managed-project-id", alpha.id);
+    await userEvent.keyboard("{Escape}");
+    const row = member.element();
+    const rect = row.closest("li")!.getBoundingClientRect();
+    await dragElementToPoint(row, { x: rect.right + 120, y: rect.bottom + 120 });
+    await vi.waitFor(() => {
+      expect(setManagedProjectsSpy).toHaveBeenCalledExactlyOnceWith({
+        environmentId,
+        input: { threadId: coordinator.id, managedProjectIds: [] },
+      });
+    });
+    expect(openSuperProjectDissolveDialog).not.toHaveBeenCalled();
+  });
+
   it("dragging a managed project outside a 3-project Super Project detaches it immediately without opening the dissolve dialog", async () => {
     using stack = new DisposableStack();
     const environmentId = EnvironmentId.make("local");

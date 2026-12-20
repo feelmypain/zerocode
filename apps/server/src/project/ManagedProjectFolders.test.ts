@@ -1,4 +1,6 @@
 import { assert, it } from "@effect/vitest";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's symlink has no junction option for unprivileged Windows tests.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -104,7 +106,9 @@ const withScratch = <A, E>(
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-managed-folders-" });
+    const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "zerocode-managed-folders-",
+    });
     return yield* body({ baseDir }).pipe(Effect.provide(layer(baseDir, options)));
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
@@ -127,7 +131,9 @@ it.effect("offers nothing, and says why once, when the data dir sits inside a Gi
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const checkout = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-scratch-repo-" });
+    const checkout = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "zerocode-scratch-repo-",
+    });
     yield* git(checkout, ["init", "--quiet"]);
     const baseDir = path.join(checkout, ".zerocode");
     yield* fileSystem.makeDirectory(baseDir);
@@ -243,6 +249,32 @@ it.effect("creates one Scratch project, even for concurrent first requests", () 
         name: "message-square-dashed",
         color: "gray",
       });
+    }),
+  ),
+);
+
+it.effect("uses the scratch folder, even when the project title matches a managed project", () =>
+  withScratch(() =>
+    Effect.gen(function* () {
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const projects = yield* ProjectService.ProjectService;
+      const scopeFor = yield* ManagedProjectFolders.makeThreadProjectScope;
+      const { projectId: scratch } = yield* folders.ensureScratchProject;
+      const { projectId: managed } = yield* folders.createNamedProject({ name: "Example" });
+      yield* projects.update({
+        commandId: CommandId.make("rename-scratch"),
+        projectId: scratch,
+        title: "Example",
+      });
+      const id = ThreadId.make("coordinator");
+      assert.deepEqual(yield* scopeFor({ id, projectId: scratch, managedProjectIds: [managed] }), {
+        projectIds: [managed],
+        coordinatorThreadId: id,
+      });
+      assert.deepEqual(yield* scopeFor({ id, projectId: managed, managedProjectIds: [scratch] }), {
+        projectIds: [managed],
+      });
+      assert.deepEqual(yield* scopeFor({ id, projectId: scratch }), { projectIds: [scratch] });
     }),
   ),
 );
@@ -370,7 +402,7 @@ it.effect("still knows No project when its folder is the target of a symlinked S
       const root = yield* requireRoot;
       const target = path.join(baseDir, "visible-chats");
       yield* fileSystem.makeDirectory(target);
-      yield* fileSystem.symlink(target, root);
+      yield* Effect.promise(() => NodeFSP.symlink(target, root, "junction"));
       const { projectId } = yield* scratch.ensureScratchProject;
       yield* projects.update({
         commandId: CommandId.make("command:point-at-target"),
@@ -379,6 +411,7 @@ it.effect("still knows No project when its folder is the target of a symlinked S
       });
 
       assert.isTrue(yield* scratch.isScratchProject(projectId));
+      assert.equal(yield* scratch.scratchProjectId, projectId);
       assert.equal((yield* scratch.ensureScratchProject).projectId, projectId);
       assert.deepStrictEqual(yield* scratch.scratchRoot, Option.some(target));
     }),
