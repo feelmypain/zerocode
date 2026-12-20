@@ -5,6 +5,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import type { SshAgentClient } from "@zerocode/client-runtime/ssh";
+import { groupSshHosts, upsertSshSession } from "@zerocode/client-runtime/ssh-state";
 import type { EnvironmentId } from "@zerocode/contracts";
 import type {
   SshAction,
@@ -31,6 +32,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { uuidv4 } from "../../lib/uuid";
 import { useSshProposal } from "./SshAgentNotice";
 import { SshHostForm, type HostOperation } from "./SshHostForm";
+import { SshHostImport } from "./SshHostImport";
 import { SshKeyDetails, SshKeyForm, type KeyEditorMode } from "./SshKeys";
 import { reportConnection } from "./sshSharing";
 import {
@@ -47,6 +49,7 @@ import {
 type Params = ThreadContext & { importKey?: boolean; requestId?: string; threadTitle?: string };
 type Tab = "hosts" | "groups" | "keys";
 type Editor =
+  | { type: "importHosts" }
   | { type: "host"; host?: SshHost }
   | { type: "key"; key: SshKey }
   | { type: "createKey"; mode: KeyEditorMode }
@@ -177,17 +180,19 @@ function OriginView({
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const transport = origin?.transport;
+  const local = origin?.environmentId === null;
 
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- Observe sessions only while the host picker is visible.
   useEffect(() => {
     if (!transport || !focused) return;
     let active = true;
-    const updated = new Map<string, SshSession>();
+    let updated: readonly SshSession[] | undefined = [];
+    const limit = local ? 8 : 12;
     const stop = transport.subscribe((event) => {
       if (!active || event.type !== "session") return;
       const { session } = event;
-      updated.set(session.id, session);
-      setSessions((previous) => [session, ...previous.filter((s) => s.id !== session.id)]);
+      if (updated) updated = upsertSshSession(updated, session, limit);
+      else setSessions((previous) => upsertSshSession(previous, session, limit));
     });
     void Promise.all([
       transport.request({ type: "catalog" }),
@@ -196,13 +201,14 @@ function OriginView({
       .then(([catalogReply, sessionsReply]) => {
         if (!active) return;
         setCatalog(catalogReply.catalog);
-        setSessions([
-          ...updated.values(),
-          ...(sessionsReply.sessions ?? []).filter((s) => !updated.has(s.id)),
-        ]);
+        let current = sessionsReply.sessions ?? [];
+        for (const session of updated ?? []) current = upsertSshSession(current, session, limit);
+        updated = undefined;
+        setSessions(current);
         setError("");
       })
       .catch((cause) => {
+        updated = undefined;
         if (active) setError(sshProblem(cause));
       });
     return () => {
@@ -210,7 +216,7 @@ function OriginView({
       stop();
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A manual retry must fetch a fresh owner snapshot.
-  }, [transport, focused, refresh]);
+  }, [transport, focused, refresh, local]);
   const changed = (reply: SshReply) => {
     if (reply.catalog) setCatalog(reply.catalog);
     else setRefresh((n) => n + 1);
@@ -291,23 +297,10 @@ function OriginView({
     });
   }
 
-  const search = query.trim().toLowerCase();
-  const groups = catalog?.groups ?? [];
-  const hosts = (catalog?.hosts ?? [])
-    .filter((host) =>
-      [
-        host.label,
-        endpoint(host),
-        host.notes,
-        groups.find((g) => g.id === host.groupId)?.name,
-      ].some((s) => s?.toLowerCase().includes(search)),
-    )
-    .sort(
-      (a, b) =>
-        Number(!!b.favorite) - Number(!!a.favorite) ||
-        (b.lastUsedAt ?? "").localeCompare(a.lastUsedAt ?? "") ||
-        a.label.localeCompare(b.label),
-    );
+  const sections =
+    catalog && tab !== "keys" && !proposal
+      ? groupSshHosts(catalog, tab === "hosts" ? query : "")
+      : [];
   const status = (s: SshSession) =>
     s.status === "connected"
       ? gt("Connected")
@@ -432,6 +425,13 @@ function OriginView({
                   fullWidth
                   onPress={() => setEditor({ type: "host" })}
                 />
+                {catalog.capabilities.hostImport && (
+                  <Button
+                    fullWidth
+                    label={gt("Import hosts")}
+                    onPress={() => setEditor({ type: "importHosts" })}
+                  />
+                )}
                 {sessions.length ? (
                   <>
                     <AppText textRole="body">{gt("Sessions")}</AppText>
@@ -459,13 +459,12 @@ function OriginView({
                       autoCorrect={false}
                       autoCapitalize="none"
                     />
-                    {!hosts.length ? <Help>{gt("No matching hosts.")}</Help> : null}
-                    {[...groups, { id: "", name: gt("Ungrouped") }].map((group) => {
-                      const members = hosts.filter((h) => (h.groupId ?? "") === group.id);
+                    {!sections.length ? <Help>{gt("No matching hosts.")}</Help> : null}
+                    {sections.map(({ group, hosts: members }) => {
                       return members.length ? (
-                        <View key={group.id} className="gap-2">
+                        <View key={group?.id ?? ""} className="gap-2">
                           <AppText textRole="footnote" className="text-foreground-muted">
-                            {group.name}
+                            {group?.name ?? gt("Ungrouped")}
                           </AppText>
                           <View className="overflow-hidden rounded-2xl">
                             {members.map(hostRow)}
@@ -497,14 +496,17 @@ function OriginView({
                   )}
                 </Help>
                 <View className="overflow-hidden rounded-2xl">
-                  {groups.map((group) => (
-                    <ListRow
-                      key={group.id}
-                      label={group.name}
-                      detail={String(catalog.hosts.filter((h) => h.groupId === group.id).length)}
-                      onPress={() => setEditor({ type: "group", group })}
-                    />
-                  ))}
+                  {sections.map(
+                    ({ group, hosts }) =>
+                      group && (
+                        <ListRow
+                          key={group.id}
+                          label={group.name}
+                          detail={String(hosts.length)}
+                          onPress={() => setEditor({ type: "group", group })}
+                        />
+                      ),
+                  )}
                 </View>
               </>
             ) : (
@@ -550,21 +552,34 @@ function OriginView({
       {editor && catalog && origin ? (
         <Sheet
           title={
-            editor.type === "group"
-              ? editor.group.name
-              : editor.type === "host"
-                ? (editor.host?.label ?? gt("New connection"))
-                : editor.type === "key"
-                  ? editor.key.name
-                  : editor.mode === "import"
-                    ? gt("Import key")
-                    : gt("Generate key pair")
+            editor.type === "importHosts"
+              ? gt("Import hosts")
+              : editor.type === "group"
+                ? editor.group.name
+                : editor.type === "host"
+                  ? (editor.host?.label ?? gt("New connection"))
+                  : editor.type === "key"
+                    ? editor.key.name
+                    : editor.mode === "import"
+                      ? gt("Import key")
+                      : gt("Generate key pair")
           }
           onClose={() => setEditor(null)}
         >
           <SshForm>
             <Help>{label}</Help>
-            {editor.type === "group" ? (
+            {editor.type === "importHosts" ? (
+              <SshHostImport
+                origin={origin}
+                catalog={catalog}
+                onImported={(reply) => {
+                  changed(reply);
+                  setQuery("");
+                  setEditor(null);
+                }}
+                onCancel={() => setEditor(null)}
+              />
+            ) : editor.type === "group" ? (
               <>
                 <Button label={gt("Rename group")} onPress={() => editGroup(editor.group)} />
                 <Button

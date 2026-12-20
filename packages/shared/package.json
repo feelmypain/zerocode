@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./sshHostImport": {
+      "types": "./src/sshHostImport.ts",
+      "import": "./src/sshHostImport.ts"
+    },
+    "./sshHostFile": {
+      "types": "./src/sshHostFile.ts",
+      "import": "./src/sshHostFile.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

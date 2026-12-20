@@ -129,6 +129,39 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("device SSH", () => {
+  it("imports reviewed hosts locally without scanning, connecting or storing credentials", async () => {
+    const client = new DeviceSshClient();
+    const imported = {
+      source: "MobaXterm",
+      label: "Test",
+      hostname: "host.test",
+      port: 22,
+      username: "dev",
+      group: "Team",
+    } as const;
+    const action = { type: "importHosts", hosts: [imported] } as const;
+    const { catalog, imported: count } = await client.request(action);
+    expect(count).toBe(1);
+    expect(catalog?.capabilities.hostImport).toBe("file");
+    expect(catalog?.groups).toEqual([{ id: expect.any(String), name: "Team" }]);
+    expect(catalog?.hosts).toEqual([
+      expect.objectContaining({
+        groupId: catalog?.groups[0]?.id,
+        auth: "password",
+        policy: "auto",
+      }),
+    ]);
+    expect((await new DeviceSshClient().request(action)).imported).toBe(0);
+    await expect(client.request({ type: "scanHosts" })).rejects.toThrow();
+    await expect(
+      client.request({
+        type: "importHosts",
+        hosts: [{ ...imported, group: "-----BEGIN PRIVATE KEY-----" }],
+      }),
+    ).rejects.toThrow();
+    expect(mocks.connect).not.toHaveBeenCalled();
+    expect(mocks.secure.size).toBe(0);
+  });
   it("fails before creating a sign-in prompt if native SSH is missing, but still allows cleanup", async () => {
     const client = new DeviceSshClient();
     const established = await open(client);

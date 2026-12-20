@@ -19,6 +19,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SshAuthDialog } from "./SshAuthDialog";
 import { SshFailure, SshOriginPicker } from "./SshControls";
 import { SshHostEditor, type HostSubmit } from "./SshHostEditor";
+import { SshHostImport } from "./SshHostImport";
 import { SshKeys } from "./SshKeys";
 import { SshLibrary } from "./SshLibrary";
 import { SshTerminal } from "./SshTerminal";
@@ -303,11 +304,12 @@ function SshContent({
             />
           </aside>
           <main className={cn("min-w-0 flex-1 flex-col md:flex", library ? "hidden" : "flex")}>
-            <div className="shrink-0 p-1 md:hidden">
+            <div className="flex shrink-0 justify-between p-1 md:hidden">
               <Button variant="ghost-muted" size="sm" onClick={() => setLibrary(true)}>
                 <ChevronLeftIcon />
                 <T>All hosts</T>
               </Button>
+              <SshHostImport workspace={workspace} onImported={() => setLibrary(true)} />
             </div>
             {current && !active && (
               <div className="px-4 pt-3">

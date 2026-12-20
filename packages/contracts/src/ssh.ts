@@ -46,6 +46,27 @@ export const SshHost = Schema.Struct({
 export type SshHost = typeof SshHost.Type;
 export const SshGroup = Schema.Struct({ id, name });
 export type SshGroup = typeof SshGroup.Type;
+export const sshImportLimit = 500;
+const importName = name.check(
+  Schema.makeFilter((value) => value === value.trim() && !containsPrivateKey(value)),
+);
+export const SshHostCandidate = Schema.Struct({
+  source: Schema.Literals(["PuTTY", "MobaXterm", "Termius", "OpenSSH"]),
+  label: importName,
+  hostname,
+  port,
+  username: Schema.optional(username),
+  group: Schema.optional(importName),
+});
+export type SshHostCandidate = typeof SshHostCandidate.Type;
+export const SshImportPreview = Schema.Struct({
+  hosts: Schema.Array(SshHostCandidate).check(Schema.isMaxLength(sshImportLimit)),
+  skipped: Schema.Int,
+  truncated: Schema.Boolean,
+});
+export type SshImportPreview = typeof SshImportPreview.Type;
+const SshImportHost = Schema.Struct({ ...SshHostCandidate.fields, username });
+export type SshImportHost = typeof SshImportHost.Type;
 export const SshKey = Schema.Struct({
   id,
   name,
@@ -62,6 +83,7 @@ export const SshCapabilities = Schema.Struct({
   ciphers: strings,
   ppk: Schema.Boolean,
   agent: Schema.Boolean,
+  hostImport: Schema.optional(Schema.Literals(["scan", "file"])),
   version: Schema.String,
 });
 export type SshCapabilities = typeof SshCapabilities.Type;
@@ -108,6 +130,14 @@ export type SshEvent = typeof SshEvent.Type;
 export const SshAction = Schema.Union([
   Schema.Struct({ type: Schema.Literal("catalog") }),
   Schema.Struct({ type: Schema.Literal("discover") }),
+  Schema.Struct({ type: Schema.Literal("scanHosts") }),
+  Schema.Struct({
+    type: Schema.Literal("importHosts"),
+    hosts: Schema.Array(SshImportHost).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(sshImportLimit),
+    ),
+  }),
   Schema.Struct({ type: Schema.Literal("saveHost"), host: SshHost }),
   Schema.Struct({ type: Schema.Literal("deleteHost"), id }),
   Schema.Struct({ type: Schema.Literal("saveGroup"), group: SshGroup }),
@@ -167,6 +197,8 @@ export const SshReply = Schema.Struct({
   session: Schema.optional(SshSession),
   sessions: Schema.optional(Schema.Array(SshSession)),
   discovered: Schema.optional(strings),
+  preview: Schema.optional(SshImportPreview),
+  imported: Schema.optional(Schema.Int),
   encryptedKey: Schema.optional(Schema.String),
   history: Schema.optional(Schema.String),
   historyOffset: Schema.optional(Schema.Int),

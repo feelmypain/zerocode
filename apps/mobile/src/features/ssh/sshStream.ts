@@ -4,7 +4,8 @@ import {
   nextTerminalAttachSeedState,
   type TerminalBufferState,
 } from "@zerocode/client-runtime/state/terminal";
-import type { SshEvent, SshPrompt, SshSession } from "@zerocode/contracts/ssh";
+import { advanceSshSession, followSshTerminal } from "@zerocode/client-runtime/ssh-state";
+import type { SshPrompt, SshSession } from "@zerocode/contracts/ssh";
 
 export type SshView = {
   session: SshSession;
@@ -21,86 +22,41 @@ function append(buffer: TerminalBufferState, id: string, data: string) {
   );
 }
 
-// Listen before fetching the snapshot. A session can receive prompts or output while its route opens.
 export function observeSession(
   client: SshClient,
   id: string,
   render: (view: SshView) => void,
   onError: (error: unknown) => void,
+  loading: () => void,
 ) {
-  let closed = false;
   let view: SshView | undefined;
-  let offset = 0;
-  let loading = false;
-  let backlog: SshEvent[] = [];
-  let queued = 0;
-  const apply = (event: SshEvent) => {
-    if (!view || loading) {
-      if (event.type === "data") queued += event.data.length;
-      backlog.push(event);
-      while (queued > limit && backlog.length > 1) {
-        const first = backlog.shift();
-        if (first?.type === "data") queued -= first.data.length;
-      }
-      return;
-    }
-    if (event.type === "data") {
-      const end = event.offset ?? offset + event.data.length;
-      if (end <= offset) return;
-      if (end - event.data.length > offset) {
-        void refresh();
-        return;
-      }
-      const data = event.data.slice(offset - (end - event.data.length));
-      offset = end;
-      view = { ...view, buffer: append(view.buffer, id, data) };
-    } else if (event.type === "prompt") {
-      view = { ...view, prompt: event.prompt };
-    } else {
+  return followSshTerminal(client, id, {
+    loading,
+    resetAndWrite(history, reply) {
+      if (reply.session?.id !== id) throw new Error();
+      const session = advanceSshSession(view?.session, reply.session);
       view = {
-        ...view,
-        session: event.session,
-        prompt: event.session.status === "exited" ? undefined : view.prompt,
-      };
-    }
-    render(view);
-  };
-  async function refresh() {
-    if (loading || closed) return;
-    loading = true;
-    try {
-      const answer = await client.request({ type: "history", sessionId: id });
-      if (closed) return;
-      if (answer.session?.id !== id) throw new Error();
-      const history = answer.history ?? "";
-      offset = answer.historyOffset ?? history.length;
-      view = {
-        session: answer.session,
+        session,
         buffer: append(nextTerminalAttachSeedState(), id, history),
-        prompt: answer.prompts?.find((p) => p.sessionId === id),
+        prompt:
+          session.status === "exited" ? undefined : reply.prompts?.find((p) => p.sessionId === id),
       };
-      loading = false;
       render(view);
-      const events = backlog;
-      queued = 0;
-      backlog = [];
-      for (const event of events) apply(event);
-    } catch (error) {
-      if (!closed) onError(error);
-    }
-  }
-  const stop = client.subscribe((event) => {
-    const target =
-      event.type === "session"
-        ? event.session.id
-        : event.type === "prompt"
-          ? event.prompt.sessionId
-          : event.sessionId;
-    if (target === id && !closed) apply(event);
+    },
+    write(data) {
+      if (!view) return;
+      view = { ...view, buffer: append(view.buffer, id, data) };
+      render(view);
+    },
+    control(event) {
+      if (!view || view.session.status === "exited") return;
+      if (event.type === "prompt") view = { ...view, prompt: event.prompt };
+      else {
+        const session = advanceSshSession(view.session, event.session);
+        view = { ...view, session, prompt: session.status === "exited" ? undefined : view.prompt };
+      }
+      render(view);
+    },
+    fail: onError,
   });
-  void refresh();
-  return () => {
-    closed = true;
-    stop();
-  };
 }

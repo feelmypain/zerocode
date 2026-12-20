@@ -1,6 +1,6 @@
 import { createRemoteSshClient, type SshClient } from "@zerocode/client-runtime/ssh";
 import { AuthTerminalOperateScope, type EnvironmentId, type ThreadId } from "@zerocode/contracts";
-import { SshError, type SshHost } from "@zerocode/contracts/ssh";
+import { SshError } from "@zerocode/contracts/ssh";
 import * as Schema from "effect/Schema";
 import { msg, useGT } from "gt-react-native";
 import { useMemo, type ReactNode } from "react";
@@ -70,10 +70,7 @@ export function useSshOrigin(environmentId: EnvironmentId | null) {
   return { origin, label, machines };
 }
 
-export function endpoint(host: Pick<SshHost, "username" | "hostname" | "port">) {
-  const destination = host.hostname.includes(":") ? "[" + host.hostname + "]" : host.hostname;
-  return host.username + "@" + destination + ":" + host.port;
-}
+export { sshAddress as endpoint } from "@zerocode/client-runtime/ssh-state";
 
 const isDeviceError = Schema.is(DeviceSshError);
 const isServerError = Schema.is(SshError);

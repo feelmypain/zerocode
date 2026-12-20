@@ -59,6 +59,10 @@ import {
 
 type Params = ThreadContext & { environmentId: EnvironmentId | null; sessionId: string };
 type Panel = "details" | "search" | "install";
+type SessionDisplay =
+  | { phase: "loading"; view?: SshView | undefined }
+  | { phase: "ready"; view: SshView }
+  | { phase: "failed"; view: SshView | undefined; error: string };
 
 export function SshSessionRouteScreen({ route }: StaticScreenProps<Params>) {
   const params = route.params;
@@ -262,8 +266,9 @@ function SessionView({ params, origin }: { params: Params; origin: SshOrigin }) 
   const insets = useSafeAreaInsets();
   const visibleKeyboard = useKeyboardState((state) => state.isVisible);
   const { appearance } = useAppearancePreferences();
-  const [view, setView] = useState<SshView>();
-  const [failure, setFailure] = useState("");
+  const [display, setDisplay] = useState<SessionDisplay>({ phase: "loading" });
+  const { view } = display;
+  const live = useRef(false);
   const [retry, setRetry] = useState(0);
   const [answered, setAnswered] = useState("");
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -278,7 +283,7 @@ function SessionView({ params, origin }: { params: Params; origin: SshOrigin }) 
   const attached = useSshAttachment();
   const sharing = attached?.session.id === sessionId && attached.origin === origin.id;
   const session = view?.session;
-  const connected = session?.status === "connected";
+  const connected = display.phase === "ready" && session?.status === "connected";
   const interactive = connected && !session?.oneOff;
   const exited = session?.status === "exited";
   const prompt = view?.prompt?.id !== answered && !exited ? view?.prompt : undefined;
@@ -293,25 +298,38 @@ function SessionView({ params, origin }: { params: Params; origin: SshOrigin }) 
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- Reattach to the surviving transport, with at most one terminal update per frame.
   useEffect(() => {
     if (!focused || !active) return;
-    let pending: SshView | undefined;
+    let pending: SshView;
     let frame: number | undefined;
+    function pause() {
+      live.current = false;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+    }
     const stop = observeSession(
       transport,
       sessionId,
       (value) => {
         pending = value;
+        if (value.session.status !== "connected") live.current = false;
         if (frame !== undefined) return;
         frame = requestAnimationFrame(() => {
           frame = undefined;
-          setView(pending);
-          setFailure("");
+          live.current = pending.session.status === "connected";
+          setDisplay({ phase: "ready", view: pending });
         });
       },
-      (cause) => setFailure(sshProblem(cause)),
+      (cause) => {
+        pause();
+        setDisplay(({ view }) => ({ phase: "failed", view, error: sshProblem(cause) }));
+      },
+      () => {
+        pause();
+        setDisplay(({ view }) => ({ phase: "loading", view }));
+      },
     );
     return () => {
+      pause();
       stop();
-      if (frame !== undefined) cancelAnimationFrame(frame);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Checking the same session again restarts its stream.
   }, [transport, sessionId, focused, active, retry]);
@@ -341,7 +359,7 @@ function SessionView({ params, origin }: { params: Params; origin: SshOrigin }) 
       .catch(fail);
   };
   function send(data: string) {
-    if (!data || !interactive || prompt || !active || !focused || failure) return;
+    if (!data || !live.current || !interactive || prompt || !active || !focused) return;
     if (containsPrivateKey(data)) {
       Dialog.alert(
         gt("Private key blocked"),
@@ -554,13 +572,13 @@ function SessionView({ params, origin }: { params: Params; origin: SshOrigin }) 
             paddingBottom: visibleKeyboard ? 0 : insets.bottom,
           }}
         >
-          {!active || !focused ? null : failure ? (
+          {!active || !focused ? null : display.phase === "failed" ? (
             <SshForm>
-              <Help error>{failure}</Help>
+              <Help error>{display.error}</Help>
               <Button label={gt("Check session")} onPress={() => setRetry((n) => n + 1)} />
               {session ? <Button label={gt("Reconnect")} onPress={reconnect} /> : null}
             </SshForm>
-          ) : !view || !session ? (
+          ) : display.phase === "loading" || !view || !session ? (
             <SshForm>
               <Help>{gt("Opening SSH session…")}</Help>
             </SshForm>

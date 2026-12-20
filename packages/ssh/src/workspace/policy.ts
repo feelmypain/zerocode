@@ -41,6 +41,7 @@ export async function inspectOpenSsh(): Promise<SshCapabilities> {
   const supportedKex = new Set(exchanges.stdout.split(/\s+/));
   const supportedCiphers = new Set(cipherTypes.stdout.split(/\s+/));
   return {
+    hostImport: "scan",
     version: version.ok
       ? ((version.stderr || version.stdout).trim().split(",")[0] ?? "OpenSSH")
       : "OpenSSH unavailable",

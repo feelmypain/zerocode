@@ -8,6 +8,7 @@ import {
   type SshCatalog,
   type SshReply,
 } from "@zerocode/contracts/ssh";
+import { mergeSshHosts } from "@zerocode/shared/sshHostImport";
 import * as Schema from "effect/Schema";
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
@@ -190,6 +191,7 @@ export class DeviceSshStore {
       groups,
       keys,
       capabilities: {
+        hostImport: "file",
         keyTypes: [...keyTypes.keys()],
         kex: [],
         ciphers: [],
@@ -254,6 +256,9 @@ export class DeviceSshStore {
       switch (action.type) {
         case "catalog":
           break;
+        case "importHosts":
+          next = { ...c, ...mergeSshHosts(c, action.hosts, uuidv4) };
+          break;
         case "saveGroup":
           assertPublic(action.group);
           next = { ...c, groups: replaceById(c.groups, action.group) };
@@ -308,7 +313,11 @@ export class DeviceSshStore {
           throw error;
         }
       }
-      return { catalog: this.#public(next), key };
+      return {
+        catalog: this.#public(next),
+        key,
+        ...(action.type === "importHosts" ? { imported: next.hosts.length - c.hosts.length } : {}),
+      };
     });
   }
 }

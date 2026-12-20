@@ -38,6 +38,7 @@ export function run(
     input?: string;
     signal?: AbortSignal;
     timeout?: number;
+    maxBuffer?: number;
   } = {},
 ) {
   return new Promise<{ stdout: string; stderr: string; ok: boolean }>((resolve) => {
@@ -47,7 +48,7 @@ export function run(
       {
         windowsHide: true,
         timeout: options.timeout ?? 15_000,
-        maxBuffer: 128 * 1024,
+        maxBuffer: options.maxBuffer ?? 128 * 1024,
         encoding: "utf8",
         ...(options.cwd ? { cwd: options.cwd } : {}),
         ...(options.env ? { env: options.env } : {}),

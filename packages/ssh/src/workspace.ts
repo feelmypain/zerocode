@@ -10,9 +10,11 @@ import {
   type SshKey,
   type SshReply,
 } from "@zerocode/contracts/ssh";
+import { mergeSshHosts } from "@zerocode/shared/sshHostImport";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { createKey, exportKey, keyPath } from "./workspace/keys.ts";
+import { scanSshHosts } from "./workspace/importHosts.ts";
 import {
   fail,
   privateDirectory,
@@ -170,6 +172,8 @@ export function createSshWorkspace(options: WorkspaceOptions) {
         return {};
       case "discover":
         return { discovered: (await options.discover?.()) ?? [] };
+      case "scanHosts":
+        return { preview: await scanSshHosts(signal) };
       case "forgetTrust": {
         const target = trustPath(root, action);
         if (
@@ -262,6 +266,9 @@ export function createSshWorkspace(options: WorkspaceOptions) {
           let next: Catalog;
           let key: SshKey | undefined;
           switch (action.type) {
+            case "importHosts":
+              next = { ...current, ...mergeSshHosts(current, action.hosts, randomId) };
+              break;
             case "saveGroup": {
               if (!action.group.name.trim()) fail("Enter a group name.");
               next = { ...current, groups: upsert(current.groups, action.group) };
@@ -330,7 +337,13 @@ export function createSshWorkspace(options: WorkspaceOptions) {
           }
           if (action.type === "deleteKey")
             await NodeFSP.rm(keyPath(root, action.id), { force: true });
-          return { catalog: { ...next, capabilities: caps }, ...(key ? { key } : {}) };
+          return {
+            catalog: { ...next, capabilities: caps },
+            ...(key ? { key } : {}),
+            ...(action.type === "importHosts"
+              ? { imported: next.hosts.length - current.hosts.length }
+              : {}),
+          };
         });
     }
   };

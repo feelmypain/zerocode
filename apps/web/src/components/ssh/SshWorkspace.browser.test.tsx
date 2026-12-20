@@ -2,7 +2,7 @@ import "~/index.css";
 import { EnvironmentId } from "@zerocode/contracts";
 import type { SshAction, SshHost, SshKey, SshSession } from "@zerocode/contracts/ssh";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { render, stubGlobal } from "../../../test/render";
 import type { GhosttyTerminalSurfaceOptions } from "../../terminal/ghostty/surface";
 import { SshTerminal } from "./SshTerminal";
@@ -92,6 +92,128 @@ function SignInHarness() {
 }
 
 describe("SSH workspace", () => {
+  it("only scans the chosen machine on request and cancels without saving or connecting", async () => {
+    const workspace = fixture();
+    workspace.catalog = {
+      ...workspace.catalog,
+      hosts: [host],
+      capabilities: { ...workspace.catalog.capabilities, hostImport: "scan" },
+    };
+    vi.mocked(workspace.ssh.request).mockResolvedValue({
+      preview: {
+        hosts: [
+          {
+            source: "PuTTY",
+            label: "Copy",
+            hostname: host.hostname,
+            username: host.username,
+            port: host.port,
+          },
+          {
+            source: "MobaXterm",
+            label: "Backup",
+            hostname: "backup.test",
+            port: 2222,
+            group: "Team",
+          },
+        ],
+        skipped: 0,
+        truncated: false,
+      },
+    });
+    await using screen = await render(
+      <SshLibrary workspace={workspace} edit={vi.fn()} connect={vi.fn()} remove={vi.fn()} />,
+    );
+    await screen.getByRole("button", { name: "Import hosts" }).click();
+    const dialog = page.getByRole("dialog");
+    expect(workspace.ssh.request).not.toHaveBeenCalled();
+    await dialog.getByRole("button", { name: "Scan machine" }).click();
+    expect(workspace.ssh.request).toHaveBeenCalledWith({ type: "scanHosts" });
+    await expect.element(dialog.getByText("Duplicate host")).toBeVisible();
+    await expect.element(dialog.getByText("Needs username")).toBeVisible();
+    await expect
+      .element(dialog.getByRole("button", { name: "Import selected (0)" }))
+      .toBeDisabled();
+    await dialog.getByLabelText("Username for hosts without one").fill("dev");
+    await expect.element(dialog.getByText("dev@backup.test:2222")).toBeVisible();
+    await expect.element(dialog.getByRole("button", { name: "Import selected (1)" })).toBeEnabled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    expect(workspace.change).not.toHaveBeenCalled();
+    expect(workspace.connect).not.toHaveBeenCalled();
+  });
+
+  it("reviews files on this device and sends only selected host fields to a paired machine", async () => {
+    const workspace = fixture();
+    workspace.origin = {
+      id: "env",
+      environmentId: EnvironmentId.make("env"),
+      label: "Via remote",
+      unavailable: null,
+    };
+    workspace.catalog = {
+      ...workspace.catalog,
+      capabilities: { ...workspace.catalog.capabilities, hostImport: "scan" },
+    };
+    vi.mocked(workspace.change).mockResolvedValue({ imported: 1 });
+    await using screen = await render(
+      <SshLibrary workspace={workspace} edit={vi.fn()} connect={vi.fn()} remove={vi.fn()} />,
+    );
+    await screen.getByRole("button", { name: "Import hosts" }).click();
+    const dialog = page.getByRole("dialog");
+    await userEvent.upload(dialog.getByLabelText("SSH host files"), [
+      new File(["address,label,username,group,password\nqa.test,QA,jo,Team,secret"], "termius.csv"),
+      new File(["[Bookmarks]\nDB=#109#0%db.test%22%pat%%secret"], "hosts.mxtsessions"),
+    ]);
+    await expect.element(dialog.getByText("2 of 2 selected")).toBeVisible();
+    expect(dialog.element().textContent).not.toContain("secret");
+    expect(workspace.change).not.toHaveBeenCalled();
+    await dialog.getByRole("checkbox", { name: "DB" }).click();
+    await dialog.getByRole("button", { name: "Import selected (1)" }).click();
+    expect(workspace.ssh.request).not.toHaveBeenCalled();
+    expect(workspace.change).toHaveBeenCalledExactlyOnceWith({
+      type: "importHosts",
+      hosts: [
+        {
+          source: "Termius",
+          label: "QA",
+          hostname: "qa.test",
+          username: "jo",
+          group: "Team",
+          port: 22,
+        },
+      ],
+    });
+    expect(workspace.connect).not.toHaveBeenCalled();
+  });
+
+  it("blocks blind input while recovering history and retries a failed screen without opening a second session", async () => {
+    const workspace = fixture();
+    const history = Promise.withResolvers<{ history: string }>();
+    const send = vi
+      .mocked(workspace.ssh.request)
+      .mockReturnValueOnce(history.promise)
+      .mockResolvedValue({ history: "recovered" });
+    await using screen = await render(
+      <SshTerminal
+        workspace={workspace}
+        session={{ ...session, status: "connected" }}
+        edit={vi.fn()}
+        reconnect={vi.fn()}
+      />,
+    );
+    const oldInput = terminal.options!.onData;
+    oldInput("blind");
+    expect(send).toHaveBeenCalledTimes(1);
+    history.reject(new Error("stream unavailable"));
+    const retry = screen.getByRole("button", { name: "Try again" });
+    await expect.element(retry).toBeVisible();
+    await retry.click();
+    await vi.waitFor(() => expect(terminal.resetAndWrite).toHaveBeenCalledWith("recovered"));
+    oldInput("stale");
+    terminal.options!.onData("pwd\r");
+    expect(send.mock.calls.map(([action]) => action.type)).toEqual(["history", "history", "write"]);
+    expect(workspace.connect).not.toHaveBeenCalled();
+  });
   it("uses only the selected remote PTY and blocks keyboard input during sign-in, one-off commands and after exit", async () => {
     const workspace = fixture();
     const send = vi

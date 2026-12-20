@@ -16,6 +16,7 @@ import type {
 import type { PtyExitEvent, PtySpawnInput } from "@zerocode/shared/PtyAdapter";
 import * as Effect from "effect/Effect";
 import { createSshWorkspace } from "./workspace.ts";
+import { scanSshHosts } from "./workspace/importHosts.ts";
 import { openAskpass, run, spawnConsole, windows } from "./workspace/native.ts";
 import {
   commandErrors,
@@ -70,6 +71,104 @@ function askFromHelper(input: PtySpawnInput, question: string) {
 }
 
 describe("SSH workspace", () => {
+  it("scans only known session locations and reads PuTTY registry metadata on Windows", async () => {
+    await isolated(async (home) => {
+      const put = async (path: string, value: string) => {
+        const file = NodePath.join(home, path);
+        await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+        await NodeFSP.writeFile(file, value);
+      };
+      await put(
+        "Documents/MobaXterm/MobaXterm.ini",
+        "[Bookmarks_1]\nSubRep=Team\nDB=#109#0%db.test%22%pat%%secret\n",
+      );
+      await put(
+        "termius/sshconfig",
+        "Host QA\n  HostName qa.test\n  User jo\n IdentityFile secret",
+      );
+      await put(
+        "Downloads/termius-hosts.csv",
+        "address,label,username,password\nstore.test,Files,jo,secret",
+      );
+      await put("Downloads/unrelated.csv", "address,label,username\nunknown.test,Other,jo");
+      await put(
+        ".putty/sessions/Sam%20build",
+        "HostName=sam@build.test\nPortNumber=2222\nProtocol=ssh\nProxyPassword=secret",
+      );
+      const signal = new AbortController().signal;
+      const unix = await scanSshHosts(signal, { home, windowsSessions: undefined });
+      expect(unix.hosts.map((h) => h.hostname)).toEqual([
+        "build.test",
+        "db.test",
+        "qa.test",
+        "store.test",
+      ]);
+      expect(unix.hosts[0]).toMatchObject({ label: "Sam build", port: 2222, username: "sam" });
+      expect(JSON.stringify(unix)).not.toContain("secret");
+      const win = await scanSshHosts(signal, {
+        home,
+        windowsSessions: async () => ({
+          documents: "",
+          hosts: [{ label: "My%20site", hostname: "build.test", port: "2200", username: "alex" }],
+        }),
+      });
+      expect(win.hosts).toHaveLength(4);
+      expect(win.hosts[0]).toEqual({
+        source: "PuTTY",
+        label: "My site",
+        hostname: "build.test",
+        port: 2200,
+        username: "alex",
+      });
+    });
+  });
+  it("serializes simultaneous imports, persists one group and rejects invalid batches atomically", async () => {
+    await isolated(async (directory) => {
+      const workspace = createSshWorkspace({ directory, desktop: false });
+      const candidate = {
+        source: "Termius",
+        hostname: "host.test",
+        username: "jo",
+        label: "Host",
+        port: 2222,
+        group: "Lab",
+      } as const;
+      const action = { type: "importHosts", hosts: [candidate] } as const;
+      try {
+        const replies = await Promise.all([
+          workspace.request("a", action),
+          workspace.request("b", action),
+        ]);
+        expect(replies.map((r) => r.imported)).toEqual([1, 0]);
+        const other = { ...candidate, hostname: "other.test" };
+        await expect(
+          workspace.request("a", {
+            type: "importHosts",
+            hosts: [other, { ...candidate, port: 0 }],
+          }),
+        ).rejects.toThrow();
+        expect((await workspace.request("a", { type: "sessions" })).sessions).toEqual([]);
+      } finally {
+        workspace.dispose();
+      }
+      const next = createSshWorkspace({ directory, desktop: true });
+      try {
+        const { catalog } = await next.request("c", { type: "catalog" });
+        expect(catalog?.capabilities.hostImport).toBe("scan");
+        expect(catalog?.groups).toHaveLength(1);
+        expect(catalog?.hosts).toEqual([
+          expect.objectContaining({
+            label: "Host",
+            auth: "password",
+            groupId: catalog?.groups[0]?.id,
+          }),
+        ]);
+        expect(catalog?.keys).toEqual([]);
+      } finally {
+        next.dispose();
+      }
+    });
+  });
   it("uses a single executable path for portable OpenSSH, including Git for Windows", async () => {
     await isolated(async (directory) => {
       const relay = await openAskpass(directory, "OpenSSH_10.6p2", async () => null);

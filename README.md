@@ -43,6 +43,7 @@ For Android, download the **ZeroCode-Android** APK. For iOS, see the [mobile bui
 **New in v0.3.** Open **SSH hosts** from the sidebar, command palette or mobile home screen. Paste an address like `deploy@api.staging.example.com` and choose **Connect once** or **Save and connect**. The destination only needs an SSH server.
 
 - **Choose where to connect from.** Connect directly from desktop, iOS or a supported 64-bit Android device, or use a paired ZeroCode machine and its keys. Browsers use the selected machine.
+- **Bring your hosts over.** [Import hosts](./docs/user/ssh.md#import-saved-hosts) from PuTTY, MobaXterm or a Termius export. Review the list and choose which connections to save.
 - **Organize hosts.** Group servers by project or environment, favorite frequent destinations and mark production systems.
 - **Set up a key.** Choose **Keys → Generate key pair**, set a passphrase and copy the public key to your server. Verify the server fingerprint before signing in.
 

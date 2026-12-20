@@ -26,6 +26,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { SshGroupDialog } from "./SshControls";
+import { SshHostImport } from "./SshHostImport";
 import { groupSshHosts, sshAddress } from "./sshWorkspace.logic";
 import { reportSshError, type SshWorkspace } from "./useSshWorkspace";
 
@@ -85,7 +86,8 @@ export function SshLibrary({
           <T>New group</T>
         </Button>
       </div>
-      <div className="p-3">
+      <div className="grid gap-2 p-3">
+        <SshHostImport workspace={workspace} onImported={() => setQuery("")} />
         <Input
           type="search"
           size="sm"

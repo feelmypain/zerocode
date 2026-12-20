@@ -26,6 +26,39 @@ Use **New group** to organize hosts. Deleting a group moves its hosts to
 **Ungrouped**. Leaving a terminal view keeps a live session available.
 **Disconnect** ends it. **Reconnect** starts a fresh shell.
 
+## Import saved hosts
+
+Open **SSH hosts → Hosts → Import hosts**. The machine or device selected under
+**Connect from** is where the hosts will be saved.
+
+- **Scan machine** looks on the selected computer for PuTTY sessions, MobaXterm
+  bookmarks and existing Termius exports. In a browser or when using **Via**,
+  this scans the connected computer. It runs only when you ask.
+- **Choose files** reads exports on the device in your hands, including a phone.
+  You can select multiple files. Only the host details you confirm are sent to
+  the selected machine.
+
+| Source    | What to use                                                                                                                                                                                                                                                                               |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PuTTY     | Scan the Windows account that saved the sessions, or choose a registry export of the PuTTY Sessions key (a .reg file). On Linux and macOS, scan or choose individual PuTTY session files.                                                                                                 |
+| MobaXterm | Scan the installed edition or choose MobaXterm.ini or a .mxtsessions export. Folder paths become groups such as **Team / Staging**.                                                                                                                                                       |
+| Termius   | Choose an exported OpenSSH config or a CSV with an address column. Optional columns include label, username, port and group. The scan checks your home folder, Documents and Downloads for termius/sshconfig, termius.csv and termius-hosts.csv. ZeroCode never opens your Termius vault. |
+
+If you already use the [archived Termius CLI](https://github.com/termius/termius-cli#usage),
+its `termius export-ssh-config` command writes `termius/sshconfig` in the current
+folder. Use **Choose files** if you exported elsewhere. Keep the original export
+private, especially if it contains credentials.
+
+Review the addresses, enter a username for any hosts missing one, then choose
+**Import selected**. An existing host with the same address, port and username
+is skipped. You can run the import again without overwriting existing profiles.
+For large libraries, import up to 500 hosts and 4 MB at a time.
+
+Importing leaves the original sessions untouched and opens no connections.
+Passwords, keys, trusted fingerprints, commands and tunnels stay out of the
+import. Edit a host to choose a key or use the password prompt on first login.
+Check the fingerprint before trusting each server.
+
 ## Set up key-based sign-in
 
 Choose **Keys → Generate key pair**, name the key and set a passphrase. Keep

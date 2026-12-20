@@ -5,8 +5,6 @@ import {
   parseSshDestination,
   SshHost,
   type SshCatalog,
-  type SshGroup,
-  type SshSession,
 } from "@zerocode/contracts/ssh";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
@@ -15,10 +13,12 @@ import { m, type MessageResolver } from "../../i18n/messages";
 const isSshHost = Schema.is(SshHost);
 export const DEVICE_ORIGIN = ":device";
 
-export function sshAddress(host: Pick<SshHost, "hostname" | "port" | "username">) {
-  const name = host.hostname.includes(":") ? `[${host.hostname}]` : host.hostname;
-  return `${host.username}@${name}:${host.port}`;
-}
+export {
+  sshAddress,
+  groupSshHosts,
+  upsertSshSession,
+  freshSshOutput,
+} from "@zerocode/client-runtime/ssh-state";
 
 export type HostDraft = Pick<
   SshHost,
@@ -108,57 +108,6 @@ export function checkSshHost(draft: HostDraft, catalog: SshCatalog, resolve: Mes
     return resolve(msg("Choose a supported exchange or cipher for this machine."));
   }
   return host;
-}
-
-export function groupSshHosts(catalog: Pick<SshCatalog, "hosts" | "groups">, search: string) {
-  const query = search.trim().toLocaleLowerCase();
-  const grouped = new Map<string | undefined, { group?: SshGroup | undefined; hosts: SshHost[] }>();
-  for (const group of catalog.groups) grouped.set(group.id, { group, hosts: [] });
-  const ungrouped = { group: undefined, hosts: [] as SshHost[] };
-  grouped.set(undefined, ungrouped);
-  for (const host of catalog.hosts) {
-    const section = grouped.get(host.groupId) ?? ungrouped;
-    if (
-      query &&
-      ![host.label, sshAddress(host), host.notes, section.group?.name].some((value) =>
-        value?.toLocaleLowerCase().includes(query),
-      )
-    )
-      continue;
-    section.hosts.push(host);
-  }
-  for (const section of grouped.values()) {
-    section.hosts.sort(
-      (a, b) =>
-        Number(Boolean(b.favorite)) - Number(Boolean(a.favorite)) ||
-        (b.lastUsedAt ?? "").localeCompare(a.lastUsedAt ?? "") ||
-        a.label.localeCompare(b.label),
-    );
-  }
-  return [...grouped.values()].filter((section) => !query || section.hosts.length > 0);
-}
-
-export function upsertSshSession(sessions: readonly SshSession[], session: SshSession) {
-  const previous = sessions.find((item) => item.id === session.id);
-  // A connect reply can arrive behind the same process's live event, even after it exited.
-  if (
-    previous?.status === "exited" ||
-    (previous?.status === "connected" && session.status === "connecting")
-  )
-    return sessions;
-  const updated = previous
-    ? sessions.map((item) => (item.id === session.id ? session : item))
-    : [...sessions, session];
-  if (session.status !== "exited") return updated;
-  const oldest = updated.filter((item) => item.status === "exited").slice(0, -12);
-  return oldest.length ? updated.filter((item) => !oldest.includes(item)) : updated;
-}
-
-export function freshSshOutput(end: number, data: string, offset?: number) {
-  if (offset === undefined) return { data, end: end + data.length };
-  if (offset <= end) return { data: "", end };
-  if (offset - data.length > end) return null;
-  return { data: data.slice(end - offset), end: offset };
 }
 
 export function plainSshOutput(data: string) {

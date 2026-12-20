@@ -52,13 +52,14 @@ import {
 } from "./sshAttachment";
 import { streamSshTerminal } from "./sshTerminalOutput";
 import { plainSshOutput, sshAddress } from "./sshWorkspace.logic";
-import { reportSshError, type SshWorkspace } from "./useSshWorkspace";
+import { reportSshError, sshError, type SshWorkspace } from "./useSshWorkspace";
 
 function useSshTerminal(workspace: SshWorkspace, session: SshSession, enabled: boolean) {
   const gt = useGT();
   const container = useRef<HTMLDivElement>(null);
   const surface = useRef<GhosttyTerminalSurface | null>(null);
   const [selected, setSelected] = useState(false);
+  const [failure, setFailure] = useState<string>();
   const { ssh: client, outputs, origin } = workspace;
   const sessionId = session.id;
   const isReady = useStableCallback(() => enabled);
@@ -71,19 +72,20 @@ function useSshTerminal(workspace: SshWorkspace, session: SshSession, enabled: b
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- Ghostty owns the canvas, focus, resize and terminal byte stream for one SSH session
   useEffect(() => {
     const mount = container.current;
-    if (!mount) return;
+    if (!mount || failure) return;
     let disposed = false;
+    let live = false;
     let stop: (() => void) | undefined;
     const input = createTerminalInputWriter();
     const send = (data: string, manual = true) => {
-      if (disposed || !isReady()) return;
+      if (disposed || !live || !isReady()) return;
       if (manual) takeSshControl(origin.id, sessionId);
       if (containsPrivateKey(data)) {
         blocked();
         return;
       }
       void input(data, async (chunk) => {
-        if (disposed || !isReady()) return false;
+        if (disposed || !live || !isReady()) return false;
         try {
           await client.request({ type: "write", sessionId, data: chunk });
           return true;
@@ -121,9 +123,15 @@ function useSshTerminal(workspace: SshWorkspace, session: SshSession, enabled: b
         }
         surface.current = terminal;
         stop = streamSshTerminal(client, sessionId, outputs, {
-          resetAndWrite: (data) => terminal.resetAndWrite(data),
+          loading: () => {
+            live = false;
+          },
+          resetAndWrite: (data) => {
+            terminal.resetAndWrite(data);
+            live = true;
+          },
           write: (data) => terminal.write(data),
-          fail: reportSshError,
+          fail: (cause) => setFailure(sshError(cause)),
         });
         observer.observe(document.documentElement, {
           attributes: true,
@@ -133,7 +141,7 @@ function useSshTerminal(workspace: SshWorkspace, session: SshSession, enabled: b
         if (isReady()) terminal.focus();
       })
       .catch((cause) => {
-        if (!disposed) reportSshError(cause);
+        if (!disposed) setFailure(sshError(cause));
       });
     return () => {
       disposed = true;
@@ -142,7 +150,7 @@ function useSshTerminal(workspace: SshWorkspace, session: SshSession, enabled: b
       surface.current?.dispose();
       surface.current = null;
     };
-  }, [client, outputs, sessionId, origin.id, isReady, blocked]);
+  }, [client, outputs, sessionId, origin.id, isReady, blocked, failure]);
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- resend the visible grid after authentication completes
   useEffect(() => {
     if (enabled) {
@@ -150,7 +158,7 @@ function useSshTerminal(workspace: SshWorkspace, session: SshSession, enabled: b
       surface.current?.focus();
     }
   }, [enabled]);
-  return { container, surface, selected };
+  return { container, surface, selected, failure, retry: () => setFailure(undefined) };
 }
 
 export function SshTerminal({
@@ -192,7 +200,11 @@ export function SshTerminal({
     status === "connected" &&
     !session.oneOff &&
     !workspace.prompts.some((prompt) => prompt.sessionId === id);
-  const { container, surface, selected } = useSshTerminal(workspace, session, active);
+  const { container, surface, selected, failure, retry } = useSshTerminal(
+    workspace,
+    session,
+    active,
+  );
   const saved = catalog.hosts.find((item) => item.id === host.id);
   const search = async () => {
     const { history } = await client.request({ type: "history", sessionId: id });
@@ -388,14 +400,23 @@ export function SshTerminal({
           </Button>
         </div>
       )}
-      {status === "connecting" && (
-        <div
-          role="status"
-          className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"
-        >
-          <Spinner />
-          <T>Connecting…</T>
+      {failure ? (
+        <div role="alert" className="flex items-center justify-between gap-2 p-3 text-sm">
+          <span className="wrap-anywhere">{failure}</span>
+          <Button size="sm" onClick={retry}>
+            <T>Try again</T>
+          </Button>
         </div>
+      ) : (
+        status === "connecting" && (
+          <div
+            role="status"
+            className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"
+          >
+            <Spinner />
+            <T>Connecting…</T>
+          </div>
+        )
       )}
       {status === "connected" && session.kex && !isSshHybridExchange(session.kex) && (
         <div className="flex items-center gap-2 border-b bg-warning-surface px-3 py-2 text-xs text-warning-foreground">
