@@ -21,10 +21,10 @@ ZeroCode server, so it gives you any restart steps and does not do them itself.
 
 ## In a terminal
 
-If the app does not start, or triage does not work in the app, run:
+If the app does not start, use the [ZeroCode CLI](./install.md#command-line).
 
 ```sh
-npx zerocode triage
+zerocode triage
 ```
 
 It starts Claude Code, Codex, or Antigravity in your terminal with the same
@@ -32,8 +32,8 @@ instructions. If more than one is installed, it asks which to use. You can also
 choose explicitly:
 
 ```sh
-npx zerocode triage --agent antigravity
-npx zerocode triage --agent codex
+zerocode triage --agent antigravity
+zerocode triage --agent codex
 ```
 
 Antigravity needs Google's standalone `agy` CLI on your `PATH` and its own sign-in.

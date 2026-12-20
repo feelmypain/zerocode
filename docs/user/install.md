@@ -5,8 +5,8 @@ desktop, web, or mobile app. Set up the machine where the agents will work first
 
 ## Requirements
 
-You need an installed, authenticated provider before starting a thread. You can
-launch ZeroCode and configure providers afterwards.
+To start an agent thread, [connect a provider](#providers) on the machine where
+the agent will work. You can open an [SSH terminal](./ssh.md) without a provider.
 
 ## Command line
 
@@ -47,12 +47,11 @@ command it names and open the pairing URL to connect to that server. Stop it
 before starting a replacement, or use a different `--base-dir` for an
 independent server.
 
-To try ZeroCode once without installing it, run `npx zerocode@latest` instead (needs
-Node.js for `npx`). It offers to install the `zerocode` command first. If you say no,
-it asks again at the next minor release, and `npx zerocode install` installs it later.
-`npx zerocode` always runs the version npm picked, even when a `zerocode` is installed. On
-the nightly train, run your installed `zerocode` (for example `zerocode connect`), not
-`npx zerocode`, which runs the latest stable release.
+To try ZeroCode without installing it, download the `zerocode-cli` archive for your
+platform from [GitHub Releases](https://github.com/feelmypain/zerocode/releases/latest).
+Extract the entire archive and keep the folders beside the executable. In the
+extracted folder, run `./zerocode` on macOS or Linux, or `.\zerocode.exe` in
+Windows PowerShell. Add `cli` to open the interactive terminal interface.
 
 ### Intel Macs
 
@@ -73,11 +72,11 @@ update it with `git pull` and a rebuild.
 
 Download a release from [Releases](https://github.com/feelmypain/zerocode/releases), or build from source using the [development runbook](../operations/00_development.md#first-checkout):
 
-| Platform           | Install                            |
-| ------------------ | ---------------------------------- |
+| Platform           | Install                             |
+| ------------------ | ----------------------------------- |
 | Debian, Ubuntu     | `sudo apt install ./ZeroCode-*.deb` |
-| Arch Linux         | `yay -S zerocode-bin`              |
-| Arch Linux nightly | `yay -S zerocode-nightly-bin`      |
+| Arch Linux         | `yay -S zerocode-bin`               |
+| Arch Linux nightly | `yay -S zerocode-nightly-bin`       |
 
 ### Linux
 
@@ -142,11 +141,13 @@ folder paths, so in the web app use **Add project** instead.
 
 ## Mobile app
 
-Install a ZeroCode mobile release for iOS or Android from [Releases](https://github.com/feelmypain/zerocode/releases), or build from source following the [mobile development guide](../internals/13_mobile-development.md).
-The phone connects to a server on another machine. Follow
-[remote access](./remote-access.md) to link it through ZeroCode Connect or a pairing URL.
+Download the Android APK from [GitHub Releases](https://github.com/feelmypain/zerocode/releases/latest).
+For iOS or a local Android build, follow the [mobile build guide](../../apps/mobile/README.md).
 
-Mobile release builds work with both stable and Nightly servers. For Android beta builds, download an APK from [Releases](https://github.com/feelmypain/zerocode/releases).
+To use agents on another machine, [pair your phone](./remote-access.md) through
+ZeroCode Connect or a pairing URL. For a direct [SSH session](./ssh.md) on iOS
+or a supported 64-bit Android device, choose **This device**. You can do this
+without pairing a machine.
 
 If the app crashes during launch, open Settings → Diagnostics on the next launch
 that succeeds. It lists startup crashes from the last 7 days with the error and

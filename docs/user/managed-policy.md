@@ -214,11 +214,11 @@ The limit decides which modes ZeroCode asks the provider for. It is not a sandbo
 
 ### Clients and ZeroCode Connect
 
-`clients` lists how the server may run:
+`clients` controls how ZeroCode can run on a machine.
 
-- `desktop`: as the desktop app's own server.
-- `local-browser`: as a server only browsers on this machine reach, such as `npx zerocode`.
-- `remote`: reachable from phones, other computers, and remote web clients over the network.
+- `desktop` lets the desktop app start its own server.
+- `local-browser` lets you run `zerocode` for browsers on this machine only.
+- `remote` lets phones, other computers and remote web clients connect over the network.
 
 `remote` is the line that matters. A server reachable from the network also accepts browsers on
 this machine, and the two local kinds differ only in how ZeroCode was started. On machines with the

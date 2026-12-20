@@ -124,9 +124,10 @@ If you decline the restart for a background service installed by an older
 release, the service can stay down after a crash or reboot until you run
 `zerocode service restart`.
 
-If you run the server with `npx` rather than an installed `zerocode`, there is
-nothing to update on the host: stop the server and relaunch it as
-`npx zerocode@<client-version>` with the same subcommand and options.
+If you run the server from an extracted CLI archive, download the matching
+version from [GitHub Releases](https://github.com/feelmypain/zerocode/releases).
+Extract it to a new folder. Stop the old server and start the new executable
+with the same subcommand and options.
 
 ## If an update fails
 
