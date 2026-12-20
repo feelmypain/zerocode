@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
 import { describe, expect, it } from "@effect/vitest";
 import type {
   SshCapabilities,
@@ -15,7 +16,7 @@ import type {
 import type { PtyExitEvent, PtySpawnInput } from "@zerocode/shared/PtyAdapter";
 import * as Effect from "effect/Effect";
 import { createSshWorkspace } from "./workspace.ts";
-import { spawnConsole, windows } from "./workspace/native.ts";
+import { openAskpass, run, spawnConsole, windows } from "./workspace/native.ts";
 import {
   commandErrors,
   firstUseFingerprint,
@@ -69,6 +70,35 @@ function askFromHelper(input: PtySpawnInput, question: string) {
 }
 
 describe("SSH workspace", () => {
+  it("preserves OpenSSH prompts when the standalone CLI preloads the helper", async () => {
+    await isolated(async (directory) => {
+      const fixture = NodePath.join(directory, "standalone.cjs");
+      await NodeFSP.writeFile(fixture, "require('node:sea').isSea = () => true;");
+      const helper = NodePath.join(directory, "askpass.cjs");
+      const prompts: string[] = [];
+      const relay = await openAskpass(directory, async (prompt) => {
+        prompts.push(prompt);
+        return "example";
+      });
+      try {
+        const question = "Enter passphrase (empty for no passphrase): ";
+        const preload = [fixture, helper].map(
+          (path) => '--require "' + path.replaceAll("\\", "/") + '"',
+        );
+        const result = await run(NodeProcess.execPath, [helper, helper, question], {
+          cwd: directory,
+          env: { ...relay.env, NODE_OPTIONS: preload.join(" ") },
+          timeout: 5000,
+        });
+        expect(prompts).toEqual([question]);
+        expect(result.ok).toBe(true);
+        expect(result.stdout).toBe("example\n");
+      } finally {
+        relay.close();
+      }
+    });
+  });
+
   it("recognizes first-use fingerprints from both OpenSSH prompt formats", () => {
     const fingerprint = "SHA256:" + "x".repeat(43);
     const prompt = (line: string) =>

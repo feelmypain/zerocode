@@ -101,11 +101,12 @@ const fs = require("node:fs");
 const worker = require("node:worker_threads");
 const args = process.argv.slice(2);
 if (args[0] === __filename) args.shift();
+const prompt = worker.isMainThread ? args.join(" ") : worker.workerData.prompt;
 function ask() {
   const socket = net.createConnection(process.env.ZC_ASK_CHANNEL);
   socket.on("error", () => process.exit(1));
   socket.setTimeout(155000, () => process.exit(1));
-  socket.write(JSON.stringify([process.env.ZC_ASK_TOKEN, args.join(" ")]) + "\n");
+  socket.write(JSON.stringify([process.env.ZC_ASK_TOKEN, prompt]) + "\n");
   let reply = "";
   socket.setEncoding("utf8");
   socket.on("data", data => { reply += data; });
@@ -116,15 +117,15 @@ function ask() {
   });
 }
 if (worker.isMainThread && require("node:sea").isSea()) {
-  // A preloaded helper must finish before the single-executable CLI starts.
+  // The single-executable CLI preloads this helper before worker argv is set.
   const gate = new Int32Array(new SharedArrayBuffer(4));
-  new worker.Worker(__filename, { argv: args, workerData: gate });
+  new worker.Worker(__filename, { workerData: { gate, prompt } });
   Atomics.wait(gate, 0, 0, 155000);
   process.exit(gate[0] === 1 ? 0 : 1);
 }
 if (!worker.isMainThread) process.on("exit", code => {
-  Atomics.store(worker.workerData, 0, code === 0 ? 1 : 2);
-  Atomics.notify(worker.workerData, 0);
+  Atomics.store(worker.workerData.gate, 0, code === 0 ? 1 : 2);
+  Atomics.notify(worker.workerData.gate, 0);
 });
 ask();
 `;
