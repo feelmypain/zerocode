@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { createKey, exportKey, keyPath } from "./workspace/keys.ts";
 import { scanSshHosts } from "./workspace/importHosts.ts";
+import { scanTermius } from "./workspace/termius.ts";
 import {
   fail,
   privateDirectory,
@@ -174,6 +175,9 @@ export function createSshWorkspace(options: WorkspaceOptions) {
         return { discovered: (await options.discover?.()) ?? [] };
       case "scanHosts":
         return { preview: await scanSshHosts(signal) };
+      case "scanTermius":
+        if (!(await capabilities()).termiusImport) fail("Termius is unavailable on this machine.");
+        return { preview: await scanTermius(signal) };
       case "forgetTrust": {
         const target = trustPath(root, action);
         if (

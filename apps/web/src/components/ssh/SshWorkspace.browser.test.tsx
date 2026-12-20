@@ -92,6 +92,44 @@ function SignInHarness() {
 }
 
 describe("SSH workspace", () => {
+  it("scans the open Termius window only on request and saves just the reviewed hosts", async () => {
+    const workspace = fixture();
+    workspace.catalog = {
+      ...workspace.catalog,
+      capabilities: { ...workspace.catalog.capabilities, hostImport: "scan", termiusImport: true },
+    };
+    const build = {
+      source: "Termius",
+      label: "Build",
+      hostname: "build.test",
+      username: "sam",
+      port: 2222,
+      group: "Lab",
+    } as const;
+    vi.mocked(workspace.ssh.request).mockResolvedValue({
+      preview: {
+        hosts: [build, { ...build, label: "Reports", hostname: "reports.test" }],
+        truncated: false,
+        skipped: 0,
+      },
+    });
+    vi.mocked(workspace.change).mockResolvedValue({ imported: 1 });
+    await using screen = await render(
+      <SshLibrary workspace={workspace} edit={vi.fn()} connect={vi.fn()} remove={vi.fn()} />,
+    );
+    await screen.getByRole("button", { name: "Import hosts" }).click();
+    const dialog = page.getByRole("dialog");
+    expect(workspace.ssh.request).not.toHaveBeenCalled();
+    await dialog.getByRole("button", { name: "Scan Termius" }).click();
+    expect(workspace.ssh.request).toHaveBeenCalledWith({ type: "scanTermius" });
+    await expect.element(dialog.getByText("sam@build.test:2222")).toBeVisible();
+    expect(workspace.change).not.toHaveBeenCalled();
+    await dialog.getByRole("checkbox", { name: "Reports" }).click();
+    await dialog.getByRole("button", { name: "Import selected (1)" }).click();
+    expect(workspace.change).toHaveBeenCalledWith({ type: "importHosts", hosts: [build] });
+    expect(workspace.connect).not.toHaveBeenCalled();
+  });
+
   it("only scans the chosen machine on request and cancels without saving or connecting", async () => {
     const workspace = fixture();
     workspace.catalog = {
@@ -126,6 +164,7 @@ describe("SSH workspace", () => {
     );
     await screen.getByRole("button", { name: "Import hosts" }).click();
     const dialog = page.getByRole("dialog");
+    expect(dialog.getByRole("button", { name: "Scan Termius" }).query()).toBeNull();
     expect(workspace.ssh.request).not.toHaveBeenCalled();
     await dialog.getByRole("button", { name: "Scan machine" }).click();
     expect(workspace.ssh.request).toHaveBeenCalledWith({ type: "scanHosts" });

@@ -9,6 +9,7 @@ import {
 } from "@zerocode/contracts/ssh";
 import { wireAlgorithms } from "./keys.ts";
 import { fail, run, windows } from "./native.ts";
+import { hasTermiusProfile } from "./termius.ts";
 
 const exchangePreference = [
   ...sshHybridExchanges,
@@ -29,19 +30,21 @@ const ciphers = [
 ];
 
 export async function inspectOpenSsh(): Promise<SshCapabilities> {
-  const [version, exchanges, types, cipherTypes, putty, agent] = await Promise.all([
+  const [version, exchanges, types, cipherTypes, putty, agent, termius] = await Promise.all([
     run("ssh", ["-V"]),
     run("ssh", ["-Q", "kex"]),
     run("ssh", ["-Q", "key"]),
     run("ssh", ["-Q", "cipher"]),
     windows ? undefined : run("puttygen", ["--help"]),
     run("ssh-add", ["-l"], { timeout: 3_000 }),
+    windows && hasTermiusProfile(),
   ]);
   const supportedKeys = new Set(types.stdout.split(/\s+/));
   const supportedKex = new Set(exchanges.stdout.split(/\s+/));
   const supportedCiphers = new Set(cipherTypes.stdout.split(/\s+/));
   return {
     hostImport: "scan",
+    ...(termius ? { termiusImport: true } : {}),
     version: version.ok
       ? ((version.stderr || version.stdout).trim().split(",")[0] ?? "OpenSSH")
       : "OpenSSH unavailable",

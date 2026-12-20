@@ -25,6 +25,7 @@ import {
   sshArgs,
 } from "./workspace/policy.ts";
 import { trustPath } from "./workspace/session.ts";
+import { hasTermiusProfile, readTermiusPreview } from "./workspace/termius.ts";
 
 const host: SshHost = {
   id: "test",
@@ -71,6 +72,46 @@ function askFromHelper(input: PtySpawnInput, question: string) {
 }
 
 describe("SSH workspace", () => {
+  it("detects the Termius profile without reading its contents and validates only SSH fields", async () => {
+    await isolated(async (home) => {
+      expect(await hasTermiusProfile(home)).toBe(false);
+      await NodeFSP.mkdir(NodePath.join(home, "Termius", "IndexedDB"), { recursive: true });
+      expect(await hasTermiusProfile(home)).toBe(true);
+    });
+    const host = {
+      source: "Termius",
+      hostname: "build.test",
+      label: "Build",
+      group: "Team",
+      port: 2202,
+    };
+    const preview = readTermiusPreview(
+      JSON.stringify({
+        hosts: [
+          { ...host, password: "secret", notes: "private" },
+          { ...host, port: 0 },
+          { ...host, hostname: "-oProxyCommand=bad" },
+          { ...host, source: "PuTTY" },
+        ],
+        skipped: 1,
+        truncated: true,
+      }),
+    );
+    expect(preview).toEqual({ hosts: [host], skipped: 4, truncated: true });
+    expect(() => readTermiusPreview("invalid output")).toThrow(
+      "Could not read the open Termius host list",
+    );
+    expect(() =>
+      readTermiusPreview(
+        JSON.stringify({
+          hosts: Array.from({ length: 501 }, () => host),
+          skipped: 0,
+          truncated: false,
+        }),
+      ),
+    ).toThrow();
+  });
+
   it("scans only known session locations and reads PuTTY registry metadata on Windows", async () => {
     await isolated(async (home) => {
       const put = async (path: string, value: string) => {

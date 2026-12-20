@@ -84,6 +84,7 @@ export const SshCapabilities = Schema.Struct({
   ppk: Schema.Boolean,
   agent: Schema.Boolean,
   hostImport: Schema.optional(Schema.Literals(["scan", "file"])),
+  termiusImport: Schema.optional(Schema.Boolean),
   version: Schema.String,
 });
 export type SshCapabilities = typeof SshCapabilities.Type;
@@ -131,6 +132,7 @@ export const SshAction = Schema.Union([
   Schema.Struct({ type: Schema.Literal("catalog") }),
   Schema.Struct({ type: Schema.Literal("discover") }),
   Schema.Struct({ type: Schema.Literal("scanHosts") }),
+  Schema.Struct({ type: Schema.Literal("scanTermius") }),
   Schema.Struct({
     type: Schema.Literal("importHosts"),
     hosts: Schema.Array(SshImportHost).check(

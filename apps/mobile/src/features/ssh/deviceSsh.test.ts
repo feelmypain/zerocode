@@ -153,6 +153,7 @@ describe("device SSH", () => {
     ]);
     expect((await new DeviceSshClient().request(action)).imported).toBe(0);
     await expect(client.request({ type: "scanHosts" })).rejects.toThrow();
+    await expect(client.request({ type: "scanTermius" })).rejects.toThrow();
     await expect(
       client.request({
         type: "importHosts",

@@ -60,13 +60,14 @@ export function SshHostImport({
     excluded,
     query,
   );
-  const load = async (scan: boolean) => {
+  const load = async (source: "scanHosts" | "scanTermius" | "files") => {
     setBusy(true);
     setError("");
+    if (source !== "files") setPreview(undefined);
     try {
       let result: SshImportPreview | undefined;
-      if (scan) result = (await origin.transport.request({ type: "scanHosts" })).preview;
-      else result = await chooseExports();
+      if (source === "files") result = await chooseExports();
+      else result = (await origin.transport.request({ type: source })).preview;
       if (result) {
         setPreview(result);
         setExcluded(new Set());
@@ -75,7 +76,7 @@ export function SshHostImport({
         setLimit(20);
       }
     } catch (cause) {
-      if (scan) setError(sshProblem(cause));
+      if (source !== "files") setError(sshProblem(cause));
       else setError(gt("Could not read the file. Choose a different export."));
     }
     setBusy(false);
@@ -103,26 +104,45 @@ export function SshHostImport({
           label={gt("Scan machine")}
           fullWidth
           disabled={busy}
-          onPress={() => void load(true)}
+          onPress={() => void load("scanHosts")}
         />
       )}
       <Button
         fullWidth
         label={gt("Choose files")}
         disabled={busy}
-        onPress={() => void load(false)}
+        onPress={() => void load("files")}
       />
       {!hosts.length && (
         <Help>
           {gt(
-            "Choose a Termius SSH config or CSV, a PuTTY .reg file, or a MobaXterm .ini or .mxtsessions file.",
+            "Choose an SSH config, CSV, PuTTY .reg file, or MobaXterm .ini or .mxtsessions file.",
           )}
         </Help>
       )}
-      {preview && !hosts.length && <Help>{gt("No SSH hosts found. Try another export.")}</Help>}
+      {catalog.capabilities.termiusImport && (
+        <>
+          <Button
+            label={gt("Scan Termius")}
+            fullWidth
+            disabled={busy}
+            onPress={() => void load("scanTermius")}
+          />
+          <Help>
+            {gt(
+              "On the Windows PC, open Hosts in Termius and select one SSH host. ZeroCode selects each visible SSH host to read its details, then restores your selection.",
+            )}
+          </Help>
+        </>
+      )}
+      {preview && !hosts.length && (
+        <Help>{gt("No SSH hosts found. Check the source and try again.")}</Help>
+      )}
       {preview?.truncated && (
         <Help error>
-          {gt("Import limit reached. Split the export into files under 4 MB and 500 hosts.")}
+          {gt(
+            "Only part of the list was read. Try fewer hosts or split files into batches under 4 MB and 500 hosts.",
+          )}
         </Help>
       )}
       {!!preview?.skipped && (

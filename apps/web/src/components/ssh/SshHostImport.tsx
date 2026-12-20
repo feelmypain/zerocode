@@ -2,7 +2,7 @@ import type { SshImportPreview } from "@zerocode/contracts/ssh";
 import { createSshHostReader } from "@zerocode/shared/sshHostFile";
 import { reviewSshHosts } from "@zerocode/shared/sshHostImport";
 import { useGT } from "gt-react";
-import { FileUpIcon, ImportIcon, SearchIcon } from "lucide-react";
+import { AppWindowIcon, FileUpIcon, ImportIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -66,19 +66,20 @@ function ImportDialog({ workspace, onImported, close }: Props & { close: () => v
     excluded,
     query,
   );
-  const load = async (files?: File[]) => {
+  const load = async (source: File[] | "scanHosts" | "scanTermius") => {
     setBusy(true);
     setError(null);
     setPreview(undefined);
     try {
-      if (files) setPreview(await readFiles(files));
-      else setPreview((await workspace.ssh.request({ type: "scanHosts" })).preview);
+      if (Array.isArray(source)) setPreview(await readFiles(source));
+      else setPreview((await workspace.ssh.request({ type: source })).preview);
       setExcluded(new Set());
       setQuery("");
       setLimit(30);
       setUsername("");
     } catch (cause) {
-      if (files) setError(gt("Could not read the file. Choose a different export."));
+      if (Array.isArray(source))
+        setError(gt("Could not read the file. Choose a different export."));
       else setError(sshError(cause));
     }
     setBusy(false);
@@ -123,7 +124,7 @@ function ImportDialog({ workspace, onImported, close }: Props & { close: () => v
         <DialogPanel>
           <div className="grid gap-2 sm:grid-cols-2">
             {workspace.catalog.capabilities.hostImport === "scan" && (
-              <Button variant="outline" disabled={busy} onClick={() => void load()}>
+              <Button variant="outline" disabled={busy} onClick={() => void load("scanHosts")}>
                 <SearchIcon />
                 {gt("Scan machine")}
               </Button>
@@ -148,19 +149,32 @@ function ImportDialog({ workspace, onImported, close }: Props & { close: () => v
           {!hosts.length && (
             <p className="text-sm text-muted-foreground">
               {gt(
-                "Scan for PuTTY sessions, MobaXterm bookmarks and Termius exports. Or choose an SSH config, CSV, .reg, .ini or .mxtsessions file.",
+                "Scan for PuTTY sessions and MobaXterm bookmarks, or choose an SSH config, CSV, .reg, .ini or .mxtsessions file.",
               )}
             </p>
           )}
+          {workspace.catalog.capabilities.termiusImport && (
+            <div className="grid gap-2">
+              <Button variant="outline" disabled={busy} onClick={() => void load("scanTermius")}>
+                <AppWindowIcon />
+                {gt("Scan Termius")}
+              </Button>
+              <p className="text-sm text-muted-foreground">
+                {gt(
+                  "On the Windows PC, open Hosts in Termius and select one SSH host. ZeroCode selects each visible SSH host to read its details, then restores your selection.",
+                )}
+              </p>
+            </div>
+          )}
           {preview && !hosts.length && (
             <p role="status" className="text-sm">
-              {gt("No SSH hosts found. Try another export.")}
+              {gt("No SSH hosts found. Check the source and try again.")}
             </p>
           )}
           {preview?.truncated && (
             <SshFailure
               message={gt(
-                "Import limit reached. Split the export into files under 4 MB and 500 hosts.",
+                "Only part of the list was read. Try fewer hosts or split files into batches under 4 MB and 500 hosts.",
               )}
             />
           )}
