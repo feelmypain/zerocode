@@ -169,6 +169,19 @@ describe("Claude model catalog", () => {
       ),
       "claude-fable-5-2",
     );
+    const before = resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, "2.1.353");
+    const after = resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, "2.1.354");
+    for (const family of ["opus", "sonnet"]) {
+      const previous = `claude-${family}-5-5`;
+      const next = `claude-${family}-5-6`;
+      assert.isTrue(before.some((model) => model.slug === previous));
+      assert.isFalse(before.some((model) => model.slug === next));
+      assert.isTrue(after.some((model) => model.slug === next));
+      assert.strictEqual(
+        resolveClaudeModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, `${family}-5.5`),
+        previous,
+      );
+    }
   });
 
   it("resolves aliases and declarative adapter mappings", () => {

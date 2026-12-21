@@ -494,37 +494,45 @@ describe("instance-scoped model selection", () => {
     });
   });
 
-  it("falls back from an explicit non-OpenCode draft with a missing model", () => {
-    const instanceId = ProviderInstanceId.make("codex");
-    const driver = ProviderDriverKind.make("codex");
-    const providers = [provider({ provider: driver, instanceId, models: ["gpt-5.6-sol"] })];
-    const state = deriveEffectiveComposerModelState({
-      threadStarted: false,
-      draft: {
-        activeProvider: instanceId,
-        modelSelectionByProvider: {
-          [instanceId]: createModelSelection(instanceId, "gpt-missing", [
-            { id: "effort", value: "max" },
-          ]),
+  it.each([
+    {
+      driverName: "claudeAgent",
+      available: "claude-opus-5-5",
+      missing: "claude-opus-5-6",
+      preserve: false,
+    },
+    { driverName: "codex", available: "gpt-5.6-sol", missing: "gpt-missing", preserve: true },
+  ])(
+    "preserves a missing draft model only for a runtime catalog ($driverName)",
+    ({ driverName, available, missing, preserve }) => {
+      const instanceId = ProviderInstanceId.make(driverName);
+      const driver = ProviderDriverKind.make(driverName);
+      const providers = [provider({ provider: driver, instanceId, models: [available] })];
+      const pick = createModelSelection(instanceId, missing, [{ id: "effort", value: "max" }]);
+      const state = deriveEffectiveComposerModelState({
+        threadStarted: false,
+        draft: {
+          activeProvider: instanceId,
+          modelSelectionByProvider: { [instanceId]: pick },
         },
-      },
-      providers,
-      selectedProvider: driver,
-      selectedInstanceId: instanceId,
-      threadModelSelection: null,
-      projectModelSelection: null,
-      settings: settingsWithProviderInstances(),
-    });
-    const dispatch = getComposerProviderState({
-      provider: driver,
-      model: state.selectedModel,
-      models: providers[0]!.models,
-      modelOptions: state.modelOptions?.[instanceId],
-    });
+        providers,
+        selectedProvider: driver,
+        selectedInstanceId: instanceId,
+        threadModelSelection: null,
+        projectModelSelection: null,
+        settings: settingsWithProviderInstances(),
+      });
+      const dispatch = getComposerProviderState({
+        provider: driver,
+        model: state.selectedModel,
+        models: providers[0]!.models,
+        modelOptions: state.modelOptions?.[instanceId],
+      });
 
-    expect(state.selectedModel).toBe("gpt-5.6-sol");
-    expect(dispatch.modelOptionsForDispatch).toBeUndefined();
-  });
+      expect(state.selectedModel).toBe(preserve ? missing : available);
+      expect(dispatch.modelOptionsForDispatch).toEqual(preserve ? pick.options : undefined);
+    },
+  );
 
   it("sends a Cursor thread's stored model and options when the catalog lacks them", () => {
     const instanceId = ProviderInstanceId.make("cursor");
