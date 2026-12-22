@@ -76,15 +76,16 @@ Download a release from [Releases](https://github.com/feelmypain/zerocode/releas
 | Platform           | Install                             |
 | ------------------ | ----------------------------------- |
 | Debian, Ubuntu     | `sudo apt install ./ZeroCode-*.deb` |
+| Fedora             | `sudo dnf install ./ZeroCode-*.rpm` |
 | Arch Linux         | `yay -S zerocode-bin`               |
 | Arch Linux nightly | `yay -S zerocode-nightly-bin`       |
 
 ### Linux
 
-AppImage and `.deb` downloads are available for x86_64 and ARM64. Check your
-architecture with `uname -m`: for `x86_64`, choose a file ending in
-`x86_64.AppImage` or `amd64.deb`; for `aarch64`, choose `arm64.AppImage` or
-`arm64.deb`.
+AppImage, `.deb`, and `.rpm` downloads are available for x86_64 and ARM64. Check
+your architecture with `uname -m`: for `x86_64`, choose a file ending in
+`x86_64.AppImage`, `amd64.deb`, or `x86_64.rpm`; for `aarch64`, choose
+`arm64.AppImage`, `arm64.deb`, or `aarch64.rpm`.
 
 To launch an AppImage, open a terminal in its download folder. Replace
 `ZeroCode.AppImage` below with the exact filename you downloaded:
@@ -94,9 +95,16 @@ chmod +x ./ZeroCode.AppImage
 ./ZeroCode.AppImage
 ```
 
-The `.deb` updates itself like the other desktop builds. It asks for your
-password to install each update. If your desktop has no password prompt, the
-update fails. Download the new `.deb` and install it the same way.
+The `.deb` and `.rpm` update themselves like the other desktop builds. They ask
+for your password to install each update. If your desktop has no password prompt,
+the update fails. Download the new package and install it the same way.
+
+The `.rpm` in version 0.3.8 and earlier can't update itself. Install the next
+version by hand once.
+
+Image-based systems such as Fedora Silverblue and Bazzite install packages with
+`rpm-ostree`, so the `.rpm` can't update itself there. Use the AppImage, or
+install each new `.rpm` with `rpm-ostree`.
 
 The AUR packages support x86_64 and ARM64.
 Update AUR installs with your AUR helper, such as `yay -Syu`, instead of the

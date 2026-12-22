@@ -355,7 +355,7 @@ function getAutoUpdateDisabledReason(args: {
   isPackaged: boolean;
   platform: NodeJS.Platform;
   appImage?: string | undefined;
-  isDebPackage: boolean;
+  linuxPackage: "updatable" | "image-based-system" | "none";
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
 }): string | null {
@@ -371,8 +371,10 @@ function getAutoUpdateDisabledReason(args: {
   if (args.disabledByEnv) {
     return "Automatic updates are disabled by the ZEROCODE_DISABLE_AUTO_UPDATE setting.";
   }
-  if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
-    return "Automatic updates on Linux require the AppImage or the .deb package.";
+  if (args.platform === "linux" && !args.appImage && args.linuxPackage !== "updatable") {
+    return args.linuxPackage === "image-based-system"
+      ? "This system installs packages with rpm-ostree, so ZeroCode can't update itself here. Install the new .rpm with rpm-ostree, or use the AppImage."
+      : "Automatic updates on Linux require the AppImage, .deb, or .rpm package.";
   }
   return null;
 }
@@ -470,16 +472,25 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  // electron-updater uses this marker to install .deb updates with dpkg.
-  const isDebPackage =
+  // electron-updater uses this marker to install .deb and .rpm updates with the package manager.
+  const linuxPackage =
     environment.platform === "linux" && environment.isPackaged
       ? yield* fileSystem
           .readFileString(environment.path.join(environment.resourcesPath, "package-type"))
           .pipe(
-            Effect.map((packageType) => packageType.trim() === "deb"),
-            Effect.orElseSucceed(() => false),
+            Effect.flatMap((packageType) => {
+              const type = packageType.trim();
+              if (type !== "rpm") {
+                return Effect.succeed(type === "deb" ? ("updatable" as const) : ("none" as const));
+              }
+              // Silverblue, Kinoite, Bazzite and the like mount /usr read-only, so dnf always fails.
+              return Effect.map(fileSystem.exists("/run/ostree-booted"), (imageBased) =>
+                imageBased ? ("image-based-system" as const) : ("updatable" as const),
+              );
+            }),
+            Effect.orElseSucceed(() => "none" as const),
           )
-      : false;
+      : "none";
 
   const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
     Effect.map(
@@ -497,7 +508,7 @@ export const make = Effect.gen(function* () {
         isPackaged: environment.isPackaged,
         platform: environment.platform,
         appImage: Option.getOrUndefined(config.appImagePath),
-        isDebPackage,
+        linuxPackage,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig: hasFeedConfig,
       }),

@@ -3237,6 +3237,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       fpm: [
         "--rpm-rpmbuild-define",
         "_build_id_links none",
+        "--rpm-posttrans",
+        path.join(repoRoot, "apps/desktop/resources/linux/rpm-posttrans.sh"),
         `${path.join(repoRoot, "apps/desktop/resources/linux/com.zerocode.app.metainfo.xml")}=/usr/share/metainfo/com.zerocode.app.metainfo.xml`,
         `${path.join(repoRoot, "LICENSE")}=/usr/share/licenses/zerocode/LICENSE`,
       ],

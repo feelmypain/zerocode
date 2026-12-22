@@ -37,6 +37,7 @@ export interface UpdatesHarnessOptions {
   readonly env?: Record<string, string | undefined>;
   readonly platform?: NodeJS.Platform;
   readonly packageType?: string | undefined;
+  readonly imageBasedSystem?: boolean;
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
@@ -257,7 +258,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         ? (installRecords.get(path) ?? previousInstallRecord)
         : undefined;
       if (installRecord !== undefined) return Effect.succeed(installRecord);
-      return path === "/missing/resources/package-type" && options.packageType !== undefined
+      return path.replaceAll("\\", "/") === "/missing/resources/package-type" &&
+        options.packageType !== undefined
         ? Effect.succeed(options.packageType)
         : Effect.fail(
             PlatformError.systemError({
@@ -268,13 +270,16 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
             }),
           );
     },
-    exists: (path) => Effect.succeed(!deletedFiles.has(path)),
+    exists: (path) =>
+      Effect.succeed(
+        path === "/run/ostree-booted" ? options.imageBasedSystem === true : !deletedFiles.has(path),
+      ),
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
       Effect.sync(() => {
         if (isInstallRecord(path)) installRecords.set(path, data);
         else {
-          if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
+          if (/[\\/]desktop-update-restart$/.test(path)) updateRestartMarkers.add(path);
           updateMarkerContents.set(path, data);
         }
       }),
@@ -321,7 +326,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     installSteps,
     updateRestartMarkers,
     updateInProgressMarker: () =>
-      [...updateMarkerContents].find(([path]) => path.endsWith("/desktop-update-in-progress"))?.[1],
+      [...updateMarkerContents].find(([path]) =>
+        /[\\/]desktop-update-in-progress$/.test(path),
+      )?.[1],
     installRecords,
     /** Paths removed behind the app's back, as by a cache cleaner. */
     deletedFiles,

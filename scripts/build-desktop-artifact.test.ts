@@ -601,6 +601,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const rpm = config.rpm as { fpm: ReadonlyArray<string>; depends: ReadonlyArray<string> };
         assert.include(rpm.fpm, "--rpm-rpmbuild-define");
         assert.include(rpm.fpm, "_build_id_links none");
+        assert.match(
+          rpm.fpm[rpm.fpm.indexOf("--rpm-posttrans") + 1] ?? "",
+          /resources[\\/]linux[\\/]rpm-posttrans\.sh$/,
+        );
         assert.isTrue(
           rpm.fpm.some((entry) =>
             entry.endsWith("=/usr/share/metainfo/com.zerocode.app.metainfo.xml"),

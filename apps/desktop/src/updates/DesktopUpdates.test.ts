@@ -94,9 +94,9 @@ const nextPublishedState = (emit: () => void) =>
   });
 
 describe("DesktopUpdates", () => {
-  it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
+  it.effect("updates Linux .deb and .rpm installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {
-      const linuxState = (packageType: string | undefined) =>
+      const linuxState = (packageType: string | undefined, imageBasedSystem = false) =>
         Effect.scoped(
           Effect.gen(function* () {
             const updates = yield* DesktopUpdates.DesktopUpdates;
@@ -107,11 +107,20 @@ describe("DesktopUpdates", () => {
               canInstallUpdates: yield* Ref.get(desktopState.canInstallUpdates),
             };
           }),
-        ).pipe(Effect.provide(makeHarness({ platform: "linux", packageType }).layer));
+        ).pipe(
+          Effect.provide(makeHarness({ platform: "linux", packageType, imageBasedSystem }).layer),
+        );
 
-      const deb = yield* linuxState("deb\n");
-      assert.equal(deb.state.status, "idle");
-      assert.isTrue(deb.canInstallUpdates);
+      for (const packageType of ["deb\n", "rpm"]) {
+        const installed = yield* linuxState(packageType);
+        assert.equal(installed.state.status, "idle", packageType);
+        assert.isTrue(installed.canInstallUpdates, packageType);
+      }
+
+      const silverblue = yield* linuxState("rpm", true);
+      assert.equal(silverblue.state.status, "disabled");
+      assert.include(silverblue.state.message ?? "", "rpm-ostree");
+      assert.isFalse(silverblue.canInstallUpdates);
 
       const unmarked = yield* linuxState(undefined);
       assert.equal(unmarked.state.status, "disabled");
