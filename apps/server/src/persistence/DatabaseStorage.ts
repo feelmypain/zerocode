@@ -18,6 +18,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerRestart from "../serverRestart.ts";
 
 // Bound each reclaim pass to one minute of churn.
 const RECLAIM_PAGES_PER_PASS = 1024;
@@ -35,14 +36,6 @@ export class DatabaseStorage extends Context.Service<
   }
 >()("zerocode/persistence/DatabaseStorage") {}
 
-/** Stops this server so its desktop app or background service starts it again; null when run by hand. */
-export const ServerRestart = Context.Reference<Effect.Effect<void> | null>(
-  "zerocode/persistence/DatabaseStorage/ServerRestart",
-  { defaultValue: () => null },
-);
-
-const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
-
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
@@ -50,7 +43,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<DatabaseStorageStatus | null>(null);
-  const restart = yield* ServerRestart;
+  const restart = yield* ServerRestart.ServerRestart;
   const reclaimFiles = DatabaseMaintenance.reclaimFiles(path, config.dbPath);
   let reclaimFailure = Option.getOrUndefined(
     yield* fs.readFileString(reclaimFiles.failure).pipe(Effect.option),
@@ -218,7 +211,7 @@ const make = Effect.gen(function* () {
     );
     if (shortfall !== null) {
       return yield* new DatabaseReclaimError({
-        reason: `Reclaiming needs ${formatGiB(shortfall.neededBytes)} of free disk space on this machine. ${formatGiB(shortfall.freeBytes)} is free.`,
+        reason: `Reclaiming needs ${DatabaseMaintenance.formatGiB(shortfall.neededBytes)} of free disk space on this machine. ${DatabaseMaintenance.formatGiB(shortfall.freeBytes)} is free.`,
       });
     }
     yield* fs.remove(reclaimFiles.failure, { force: true });

@@ -2,7 +2,6 @@ import { runAtomCommand } from "@zerocode/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
 import { File } from "expo-file-system";
-import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { Effect } from "effect";
@@ -15,6 +14,7 @@ import {
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "../../lib/microphonePriority";
+import { keepScreenAwake } from "../../lib/keepScreenAwake";
 import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -46,13 +46,6 @@ const VOICE_RECORDING_OPTIONS = {
   isMeteringEnabled: true,
   ...(Platform.OS === "ios" ? IOS_RECORDING_OPTIONS : ANDROID_RECORDING_OPTIONS),
 };
-
-function keepScreenAwake(tag: string): () => void {
-  const activation = activateKeepAwakeAsync(tag);
-  void activation.catch(() => {});
-  // Release after activation settles, even if the recording ends immediately.
-  return () => void activation.then(() => deactivateKeepAwake(tag)).catch(() => {});
-}
 
 export const deviceMicrophoneOrder = (saved?: ReadonlyArray<MicrophoneEntry>) =>
   microphoneOrder(saved, Platform.OS === "android" ? "android" : "ios");

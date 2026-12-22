@@ -67,6 +67,7 @@ import * as EventLoopMonitor from "../observability/EventLoopMonitor.ts";
 import * as OtlpEndpointCheck from "../observability/OtlpEndpointCheck.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as DataTransfer from "../dataTransfer/DataTransfer.ts";
 import * as DatabaseStorage from "../persistence/DatabaseStorage.ts";
 import * as ManagedProviders from "../policy/managedProviders.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
@@ -266,6 +267,7 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
     const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
     const storageCleanup = yield* StorageCleanup.StorageCleanup;
     const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
+    const dataTransfer = yield* DataTransfer.DataTransfer;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const secretResolver = yield* SecretResolver.SecretResolver;
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
@@ -964,6 +966,9 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
       [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
       [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
       [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
+      [WS_METHODS.serverGetDataTransfer]: () => dataTransfer.status,
+      [WS_METHODS.serverStartDataImport]: dataTransfer.startImport,
+      [WS_METHODS.serverRunDataTransferAction]: dataTransfer.runAction,
       [WS_METHODS.serverGetSettings]: (_input) =>
         Effect.map(serverSettings.getSettings, (settings) =>
           ServerSettings.redactServerSettingsForClient(settings, settingsClient),

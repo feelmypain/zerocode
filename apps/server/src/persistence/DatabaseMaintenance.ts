@@ -154,7 +154,7 @@ const readStorage = Effect.gen(function* () {
  * refused while any other connection has the file open, even an idle one,
  * which is how a running server or desktop app is detected.
  */
-const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(function* (
+export const lockExclusively = Effect.fn("DatabaseMaintenance.lockExclusively")(function* (
   databasePath: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -387,7 +387,9 @@ const sqliteTempDirectory = Effect.gen(function* () {
   return ".";
 });
 
-const freeBytes = (directory: string) =>
+export const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+
+export const freeBytes = (directory: string) =>
   Effect.tryPromise({
     try: () => NodeFSP.statfs(directory),
     catch: (cause) => new DiskSpaceCheckError({ path: directory, cause }),

@@ -341,6 +341,50 @@ it.effect.each([
     }),
 );
 
+it.effect("ends the work of moved data without continuing it", () =>
+  Effect.gen(function* () {
+    let committed: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | undefined;
+    const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getRecoveryThreadIds: () => Effect.succeed([threadId]),
+            getRuntimeRecoveryProjection: () => Effect.succeed(makeProjection()),
+          }),
+          Layer.mock(EventSink.EventSinkV2)({
+            commitCommand: (input) => {
+              committed = input;
+              return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+            },
+          }),
+          IdAllocator.layer,
+          Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
+          Layer.mock(EffectOutbox.EffectOutboxV2)({
+            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+          }),
+        ),
+      ),
+    );
+    yield* recovery.reconcile("import");
+    assert.lengthOf(committed?.effects ?? [], 0);
+    assert.deepEqual(
+      committed?.events.flatMap((event) =>
+        event.type === "run.updated"
+          ? [event.payload.status]
+          : event.type === "turn-item.updated" && event.payload.type === "system_notice"
+            ? [event.payload.title, event.payload.message]
+            : [],
+      ),
+      [
+        "cancelled",
+        "Data moved",
+        "Cancelled because the data was moved before the provider work completed.",
+      ],
+    );
+  }),
+);
+
 it.effect("lets a cut blocking delegate_task wake its parent like an async task", () =>
   Effect.gen(function* () {
     const base = makeProjection();

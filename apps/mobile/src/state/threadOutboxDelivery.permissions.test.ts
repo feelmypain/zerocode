@@ -11,6 +11,7 @@ import { attachmentUploadError } from "@zerocode/client-runtime/state/attachment
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import { AsyncResult, type Atom } from "effect/reactivity";
+import { Alert } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { threadOutboxRetryDelayMs, type QueuedThreadMessage } from "./thread-outbox-model";
 
@@ -63,6 +64,7 @@ const state = vi.hoisted(() => ({
   },
 }));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./session", async () => {
   const { Atom } = await import("effect/reactivity");
   const { appAtomRegistry } = await import("./atom-registry");
@@ -409,6 +411,25 @@ describe("queued task operation access", () => {
     expect(state.prepare).toHaveBeenCalledOnce();
     expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
+  });
+
+  it("shows the text of every message whose thread is gone, until the dialog is closed", async () => {
+    setOperateGrant("secondary", true);
+    appAtomRegistry.set(state.threadShells, []);
+    const alert = vi.mocked(Alert.alert);
+    for (const text of ["First", "Second"]) {
+      await state.manager.enqueue(message({ messageId: MessageId.make(text), text }));
+      await runDrain();
+    }
+    expect(remaining()).toEqual([]);
+    expect(state.start).not.toHaveBeenCalled();
+    const [, shown, buttons] = alert.mock.lastCall!;
+    expect(shown).toMatch(/First\n\nSecond$/);
+
+    buttons!.find((button) => button.style === "cancel")!.onPress!();
+    await state.manager.enqueue(message({ text: "Third" }));
+    await runDrain();
+    expect(alert.mock.lastCall![1]).not.toContain("Second");
   });
 
   it("stops the remaining settings and turn commands when an earlier update loses access", async () => {

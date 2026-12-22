@@ -55,6 +55,36 @@ function removeDownloadDirectory(directory: Directory): void {
   }
 }
 
+async function downloadDirectories(): Promise<Directory[]> {
+  const { Directory, Paths } = await import("expo-file-system");
+  try {
+    const cache = new Directory(Paths.cache, ATTACHMENT_DOWNLOAD_DIRECTORY);
+    return cache.exists ? cache.list().filter((entry) => entry instanceof Directory) : [];
+  } catch (error) {
+    console.warn("[attachment-downloads] could not inspect cached files", error);
+    return [];
+  }
+}
+
+/** Files shared less than a day ago stay, since their receivers can still be reading them. */
+export async function deleteOldDownloads(): Promise<void> {
+  const oldest = Date.now() - DOWNLOAD_RETENTION_MS;
+  for (const directory of await downloadDirectories()) {
+    const match = DOWNLOAD_DIRECTORY_NAME.exec(directory.name);
+    if (match && Number(match[1]) < oldest && !activeDirectories.has(directory.uri)) {
+      removeDownloadDirectory(directory);
+    }
+  }
+}
+
+/** Deletes the copies of a file that sharing it left on this device. */
+export async function deleteSharedCopies(fileName: string): Promise<void> {
+  const { File } = await import("expo-file-system");
+  for (const directory of await downloadDirectories()) {
+    if (new File(directory, downloadFileName(fileName)).exists) removeDownloadDirectory(directory);
+  }
+}
+
 type AttachmentFileMetadata = Pick<ChatFileAttachment, "name" | "mimeType">;
 
 export interface AttachmentPreviewFile {
@@ -78,24 +108,9 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
   const { Directory, File, Paths } = await import("expo-file-system");
   const cache = new Directory(Paths.cache, ATTACHMENT_DOWNLOAD_DIRECTORY);
   cache.create({ idempotent: true, intermediates: true });
-  const now = Date.now();
-  try {
-    for (const entry of cache.list()) {
-      const match = DOWNLOAD_DIRECTORY_NAME.exec(entry.name);
-      if (
-        entry instanceof Directory &&
-        match &&
-        Number(match[1]) < now - DOWNLOAD_RETENTION_MS &&
-        !activeDirectories.has(entry.uri)
-      ) {
-        removeDownloadDirectory(entry);
-      }
-    }
-  } catch (error) {
-    console.warn("[attachment-downloads] could not inspect cached files", error);
-  }
+  await deleteOldDownloads();
 
-  const directory = new Directory(cache, `${now}-${uuidv4()}`);
+  const directory = new Directory(cache, `${Date.now()}-${uuidv4()}`);
   directory.create();
   let file: InstanceType<typeof File>;
   try {
@@ -207,6 +222,8 @@ export async function downloadAttachmentForPreview(input: {
   readonly url: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
+  /** For a file that is not an attachment. */
+  readonly failureMessage?: string;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
   const { File } = await import("expo-file-system");
@@ -227,7 +244,8 @@ export async function downloadAttachmentForPreview(input: {
     cached.preview.dispose();
     if (input.signal.aborted) return null;
     throw new Error(
-      m(msg("Could not download the attachment. Check the connection and try again.")),
+      input.failureMessage ??
+        m(msg("Could not download the attachment. Check the connection and try again.")),
       {
         cause,
       },
@@ -240,6 +258,7 @@ export async function downloadAndShareAttachment(input: {
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly sourceIdentifier?: string;
+  readonly failureMessage?: string;
 }): Promise<void> {
   if ((await availableSharing(input.signal)) === null) return;
   const file = await downloadAttachmentForPreview(input);

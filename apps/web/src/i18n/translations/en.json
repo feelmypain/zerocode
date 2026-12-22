@@ -684,6 +684,12 @@
   "133aaa0f98c2ea49": "''{name}'' exceeds the {size} attachment limit.",
   "e5fd422e445391fc": "Upload failed. Tap to retry.",
   "80ce0bfac0c4d7c7": "Could not reach that environment through ZeroCode Connect with this account.",
+  "9e526f1db7680b16": "The file could not be read. Check that it is still there and choose it again.",
+  "264f0c79a9297883": "The upload was refused with HTTP status {status}. If you connect through a proxy, check its upload limit.",
+  "6b73db9b5fb6699a": "The connection was lost. Choose the file again to start over.",
+  "0bed322f6071f4da": "An error occurred.",
+  "a6df6fff2a3bd58c": "The upload was interrupted, for example by a restart. Choose the file again.",
+  "c81e5ad68c03984d": "The file is empty.",
   "7e19512f1ce2b686": "Device tool versions have not been checked.",
   "7bdc8e41c92e24b7": "Device hub",
   "7c2dbfeeb5981501": "Agent tools",
@@ -856,7 +862,6 @@
   "bd3f2077564736f8": "Could not send feedback to OpenAI",
   "9aba95a61cc1b6e3": "Feedback sent to OpenAI.\n\nThread ID: `{feedbackId}`",
   "de62133b5898fab1": "Could not send feedback to OpenAI.\n\n{errorMessage}",
-  "0bed322f6071f4da": "An error occurred.",
   "78f82fef9e0c8661": "Repositories",
   "2360ad0503c2a0a8": "Choose repositories",
   "05b16c85cb1e18bd": "No repositories",
@@ -3046,6 +3051,7 @@
   "1b9a35889303e727": "Failed to copy pull request link to the clipboard.",
   "a98f8624b7ef8b3c": "Clipboard API is unavailable while copying thread.",
   "b4a1dc80aef2f488": "Failed to copy thread to the clipboard.",
+  "fb22d17e3bfcc9c4": "Could not send the file to {environment}",
   "3058fa825cf735a1": "This file changed since the diff was loaded. Refresh the diff to expand it.",
   "c3424a8710ddfcd0": "Unsupported diff format. Showing raw patch.",
   "e4567373dd1514b8": "Failed to parse patch. Showing raw patch.",
@@ -8609,6 +8615,117 @@
     " min. Running agents stop when it restarts."
   ],
   "c56b618d212bf018": "Restart and reclaim",
+  "ca34ec05bea0f02f": "From {computer}, exported {date}. {threads, plural, one {{threads} thread} other {{threads} threads}} in {projects, plural, one {{projects} project} other {{projects} projects}}.",
+  "fac575988a7629e5": "Change the folder of {project}",
+  "d95bb1cd5cdf67d8": "Not found",
+  "f1776081cbc0844b": "Change",
+  "3bf0707215110c34": "Review the import",
+  "8019f4d99b51cd5b": [
+    "What happens on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "8fbbf94ba9af735c": "The threads, projects, and settings there are replaced. You can switch back afterwards.",
+  "1daaa2d68fb57d4a": [
+    "The data replaced on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " is deleted. To keep it, cancel the import and switch back first."
+  ],
+  "a20684199dce14fb": "ZeroCode restarts and running agents stop.",
+  "ad6d96453c1533b8": "Scheduled tasks and workflows stay off until you turn them on again.",
+  "94508f1039c5f5ae": "Sign-ins and API keys must be set up again.",
+  "44fce95cfe89a0ca": "Folders to check",
+  "9ec45c76c821dc55": [
+    "These folders were not found on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Choose where each project is, or leave it: its threads are still imported, but agents cannot work in them until the folder is there."
+  ],
+  "97459d24eb852056": "Folders found",
+  "7a3455f130772964": "Import and restart",
+  "8a4a9386a9f733b3": [
+    "Folder for ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "6982e6b494c56386": [
+    "Choose where this project is on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "121a95b8ac4d0e6f": "Use folder",
+  "6d3be4e432b50b85": "Move to another computer",
+  "74a5356783207226": "Export or import your data",
+  "854d6b7ce1f0a07b": "Choose one environment at the top of this page to export its data or import into it.",
+  "92795e71780500da": "The file could not be saved. Try again.",
+  "6eda5d59802dc36f": "Export progress",
+  "9db5443bdb5a23ac": "Exporting, {percent}%",
+  "04418573880ad55d": "Saves threads, projects, settings, and attachments on {environment} to one file. Project code, sign-ins, and API keys are not in it. Anyone with the file can read your threads, so keep it private.",
+  "e99c28a65490abd2": "Cancel the export",
+  "28e31d35cd6bd231": "Could not cancel the export",
+  "33d2239108489e5f": "Could not download the export",
+  "b88fefbea1eed57f": "Delete the export",
+  "af83f99a19445a4f": "Could not delete the export",
+  "97b6b9588b021b29": "Could not start the export",
+  "4d69adf39ef7909e": "Could not cancel",
+  "0dec6bac1693d33c": "Import progress",
+  "9b9e2ac03956680f": "Uploading, {percent}%. Keep this window open.",
+  "d3312a1413f64959": "Uploading, {percent}%, but not from this window. If the upload has stopped, cancel it and choose the file again.",
+  "c77309b92fb9072f": "Preparing, {percent}%",
+  "145bae9e05da97d4": "Importing the data into {environment}.",
+  "ef304c265146b59a": "ZeroCode is restarting on {environment}. This can take a minute.",
+  "a7a4314791ce7198": "To finish, stop ZeroCode on {environment} and start it again.",
+  "cf861a5fe9692c5b": "Cancel the import",
+  "0412807491afb219": "Cancel the change",
+  "fd8f86a12a230c23": "Export file",
+  "17a51e6051c1006e": "Could not dismiss the message",
+  "1203fd2b1fd5313c": "Replaces the threads, projects, and settings on {environment} with those in an export file. Nothing changes until you confirm. Only import files you trust.",
+  "251cc4debd4d64c3": "Replaced data",
+  "80cc4b919c245c5b": "Replaced on {date}. You can switch {environment} back to it, or delete it to free disk space.",
+  "919125d3678c2c61": "Could not switch back",
+  "cff355744043272f": "Delete the replaced data",
+  "57028cc44a15db9c": "Could not delete the replaced data",
+  "bff944189ba9c100": "Download",
+  "aba29e77e52bca46": "Delete",
+  "a28568b6b4f589e9": "Export",
+  "33d71d438cef9b32": "Switch back",
+  "d989283be8246618": "Switch back to the replaced data?",
+  "7f71762079880ad2": [
+    "ZeroCode restarts on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " and running agents stop. The data there now is kept, so you can switch again."
+  ],
+  "049d02a7eacb904f": "Delete the replaced data?",
+  "b7d8029f4edad129": [
+    "This frees disk space on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ", but you cannot switch back afterwards. This cannot be undone."
+  ],
   "6b6ac43d7def4a04": "Checking environments…",
   "ec617524d49f21be": "{failed} of {total} failed",
   "c3a1c907ccb50ecf": "Connection checks passed",
@@ -8931,6 +9048,18 @@
   "7ee376c7db73ab57": "Linked",
   "e9f7a62ecd609a46": "Last reached",
   "70bae47e93a2f207": "Show full error",
+  "477d4252dc7c3df4": "Folder path",
+  "781563f94d50aa7a": "This folder does not exist.",
+  "d00aa47a947923ee": "Loading folders…",
+  "f165a1019bf6a1eb": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " more. Keep typing to narrow the list."
+  ],
+  "f08b0edca3adb547": "This connection cannot browse folders. Enter an absolute path.",
   "e4099af6d85770ff": "\"{font}\" isn't monospace",
   "a8448493d83279e2": "Code and terminal need a fixed-width font, so the current font was kept.",
   "e8622c39abe68f9d": "default",
@@ -9529,17 +9658,6 @@
   "daafb41c2b3c066f": "In workspace file",
   "2c5c798252f91fdc": "Add",
   "7e4d1ce9725c2327": "Track a repository or folder anywhere on this project's machine.",
-  "477d4252dc7c3df4": "Folder path",
-  "d00aa47a947923ee": "Loading folders…",
-  "f165a1019bf6a1eb": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " more. Keep typing to narrow the list."
-  ],
-  "f08b0edca3adb547": "This connection cannot browse folders. Enter an absolute path.",
   "d79d3cfdd7864be5": "Could not save grouping rule",
   "b76e857a764ea02a": "Grouping rule for {path} on {environment}",
   "e6e55f343639ae71": "Default ({mode})",
@@ -10941,6 +11059,10 @@
   "c875f7fa9a48560a": "worktree location folder directory path drive external disk",
   "f9544ac51c5f1e53": "Artifacts and logs",
   "c7254dc82b23d291": "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
+  "ffd568e7440c8e6b": "Export your data",
+  "81bf81109a1978a8": "backup back up copy save download move transfer migrate threads new computer PC machine",
+  "02eae25eb92629e2": "Import your data",
+  "a27dde0c2ec20604": "restore backup upload move transfer migrate threads new computer PC machine switch back",
   "3af3a34e376082c7": "Project defaults and overrides",
   "d740ad2790bbe164": "model workspace environments projects inheritance checkout",
   "67cd0f5e8f1978a9": "Project overview",
@@ -12416,7 +12538,6 @@
       "v": "v"
     }
   ],
-  "bff944189ba9c100": "Download",
   "b3976c9787134fd1": "Selected",
   "f4c5cba0cd5dbb68": "Use model",
   "38b344bfa7d50343": "Alias",

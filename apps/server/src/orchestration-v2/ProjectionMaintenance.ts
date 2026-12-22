@@ -80,6 +80,19 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "projection_thread_messages",
 ] as const;
 
+/** Events pruning never removes, whatever their age. */
+export const alwaysKeptEvent = (sql: SqlClient.SqlClient) =>
+  sql.literal(`(
+    event.application_event_version = 1
+    -- The legacy importer treats a thread without thread.created as not yet imported.
+    OR event.event_type = 'thread.created'
+    -- Codex usage history reads the selection a run attempt started with.
+    OR (
+      event.event_type = 'run.updated'
+      AND json_extract(event.payload_json, '$.status') = 'running'
+    )
+  )`);
+
 type MetadataRow = {
   readonly projection_name: string;
   readonly last_sequence: number;
@@ -158,12 +171,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT
             event.sequence,
             CASE
-              WHEN event.application_event_version = 1 THEN 0
-              -- The legacy importer treats a thread without thread.created as not yet imported.
-              WHEN event.event_type = 'thread.created' THEN 0
-              -- Codex usage history reads the selection a run attempt started with.
-              WHEN event.event_type = 'run.updated'
-                AND json_extract(event.payload_json, '$.status') = 'running' THEN 0
+              WHEN ${alwaysKeptEvent(sql)} THEN 0
               -- The newest row keeps each stream's high water, stream_version, and snapshot sequence.
               WHEN event.sequence = (
                 SELECT MAX(newer.sequence) FROM orchestration_events AS newer

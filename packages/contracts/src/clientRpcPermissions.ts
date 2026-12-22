@@ -31,6 +31,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
+  // An export holds every thread, and an import replaces the server's data.
+  [WS_METHODS.serverGetDataTransfer]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.serverStartDataImport]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.serverRunDataTransferAction]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,
   [WS_METHODS.serverSyncDiscordRpc]: AuthSettingsWriteScope,
   [WS_METHODS.serverReconnectDiscordRpc]: AuthSettingsWriteScope,

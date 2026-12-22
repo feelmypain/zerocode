@@ -382,9 +382,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const cwd = yield* makeTempDir;
         yield* writeTextFile(config.secretsDir, "example.bin", "example\n");
         yield* writeTextFile(config.stateDir, "statev2.sqlite", "example\n");
+        yield* writeTextFile(config.stateDir, "transfer/previous/settings.json", "example\n");
 
         for (const input of [
           { cwd, relativePath: path.join(config.secretsDir, "example.bin") },
+          { cwd: config.stateDir, relativePath: "transfer/previous/settings.json" },
           { cwd: config.stateDir, relativePath: "statev2.sqlite" },
         ]) {
           const error = yield* workspaceFileSystem.readFile(input).pipe(Effect.flip);

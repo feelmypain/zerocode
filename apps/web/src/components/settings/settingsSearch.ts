@@ -75,6 +75,7 @@ export interface SettingsSearchItem {
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
+  readonly dataTransferOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
 }
@@ -95,6 +96,8 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
+  /** An environment that exports and imports its data, and lets this connection do so. */
+  readonly hasDataTransferEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -303,6 +306,32 @@ export const SETTINGS_SEARCH_ITEMS = [
         "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
       ),
     ],
+  },
+  {
+    id: "data-export",
+    targetId: "data-transfer",
+    title: msg("Export your data"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "backup back up copy save download move transfer migrate threads new computer PC machine",
+      ),
+    ],
+    dataTransferOnly: true,
+  },
+  {
+    id: "data-import",
+    targetId: "data-transfer",
+    title: msg("Import your data"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "restore backup upload move transfer migrate threads new computer PC machine switch back",
+      ),
+    ],
+    dataTransferOnly: true,
   },
   {
     id: "project-defaults",
@@ -1897,6 +1926,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
+      (!item.dataTransferOnly || availability.hasDataTransferEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
   );
 }

@@ -95,7 +95,11 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   }),
 }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
-vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
+vi.mock("./components/SettingsSection", () => ({
+  SettingsSection: ({ title, children }: { title?: string; children?: ReactNode }) => (
+    <section aria-label={title}>{children}</section>
+  ),
+}));
 vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
 vi.mock("./components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
@@ -119,7 +123,9 @@ vi.mock("./components/SettingsSwitchRow", () => ({
     </button>
   ),
 }));
-vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
+vi.mock("./components/SettingsRow", () => ({
+  SettingsRow: ({ label }: { label: string }) => <p>{label}</p>,
+}));
 vi.mock("./components/BranchNamingSettings", () => ({
   BranchNamingSettings: (props: { onChange: (patch: ServerSettingsPatch) => void }) => {
     mocks.branchNaming.onChange = props.onChange;
@@ -143,6 +149,7 @@ vi.mock("./settings-environment-filter", () => ({
 }));
 
 import {
+  SettingsEnvironmentMaintenanceRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
@@ -159,7 +166,11 @@ function environment(environmentId: string, label: string) {
         sidebarAutoSettleOnMerge: false,
       },
       environment: {
-        capabilities: { projectSettingsOverrides: true, threadAutoSettlement: true },
+        capabilities: {
+          projectSettingsOverrides: true,
+          threadAutoSettlement: true,
+          dataTransfer: true,
+        },
       },
     },
   };
@@ -235,5 +246,25 @@ describe("SettingsServerControlsRouteScreen", () => {
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
+  });
+
+  it("lists the environments whose data this connection can move", () => {
+    const older = environment("older", "Older");
+    older.serverConfig.environment.capabilities.dataTransfer = false;
+    mocks.readOnly = new Set(["guest"]);
+    const listed = (...targets: typeof mocks.targets) => {
+      mocks.targets = targets;
+      act(() => root.render(null));
+      act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen />));
+      const section = container.querySelector('[aria-label="Move to another computer"]');
+      return section && [...section.children].map((row) => row.textContent);
+    };
+    const local = environment("local", "Local");
+    const guest = environment("guest", "Guest");
+
+    expect(listed(local, older, guest)).toEqual(["Local"]);
+    expect(listed(older, guest)).toBeNull();
+    mocks.projectSelected = true;
+    expect(listed(local)).toBeNull();
   });
 });

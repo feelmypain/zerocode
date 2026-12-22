@@ -172,6 +172,11 @@ const SETTINGS_SEARCH_TERMS = {
     msg("provider updates", { $context: "settings search keyword" }),
     msg("restart", { $context: "settings search keyword" }),
     msg("manage environments", { $context: "settings search keyword" }),
+    msg("move to another computer", { $context: "settings search keyword" }),
+    msg("export", { $context: "settings search keyword" }),
+    msg("import", { $context: "settings search keyword" }),
+    msg("backup", { $context: "settings search keyword" }),
+    msg("transfer", { $context: "settings search keyword" }),
   ],
   SettingsAbout: [
     msg("version", { $context: "settings search keyword" }),

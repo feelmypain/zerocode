@@ -1,4 +1,5 @@
 export * from "../background.ts";
+export * from "../dataTransfer.ts";
 export * from "../editor.ts";
 export * from "../keybindings.ts";
 export * from "../managedPolicy.ts";

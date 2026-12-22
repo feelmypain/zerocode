@@ -14,6 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as ServerRestart from "../serverRestart.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import * as DatabaseStorage from "./DatabaseStorage.ts";
 import * as Sqlite from "./Sqlite.ts";
@@ -145,7 +146,7 @@ const reclaimLayer = (
 ) =>
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
-    Layer.provide(Layer.succeed(DatabaseStorage.ServerRestart, restart)),
+    Layer.provide(Layer.succeed(ServerRestart.ServerRestart, restart)),
     Layer.provide(
       Layer.effectDiscard(
         Effect.gen(function* () {

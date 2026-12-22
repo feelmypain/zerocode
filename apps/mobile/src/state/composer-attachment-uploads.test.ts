@@ -23,6 +23,7 @@ const native = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+vi.mock("../lib/copyTextWithHaptic", () => ({}));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: Parameters<typeof appAtomRegistry.get>[0]) => appAtomRegistry.get(atom),
 }));
@@ -85,6 +86,7 @@ vi.mock("expo-file-system", () => {
   return {
     Directory,
     File,
+    FileMode: { ReadOnly: "r" },
     Paths: { document: new Directory("file:///documents"), cache: new Directory("file:///cache") },
     UploadType: { BINARY_CONTENT: 0 },
   };

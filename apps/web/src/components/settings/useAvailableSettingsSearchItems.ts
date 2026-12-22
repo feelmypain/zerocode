@@ -60,6 +60,12 @@ export function useAvailableSettingsSearchItems() {
     environments,
     AuthEnvironmentMaintainScope,
   );
+  const hasDataTransferEnvironment =
+    environments.some(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.dataTransfer === true &&
+        maintainableEnvironmentIds.has(environment.environmentId),
+    ) === true;
   const hasPeerLinkHost = usePeerLinkHosts().length > 0;
   const cloudLinkState = usePrimaryCloudLinkState().data;
   // Same fallback as the Connections row: older servers imply a tunnel from `linked`.
@@ -98,5 +104,6 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
+    hasDataTransferEnvironment,
   });
 }

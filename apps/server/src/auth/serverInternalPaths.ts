@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
+import { transferPaths } from "../dataTransfer/exportFormat.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 
 /** Builds a check for the server's own state files, which client file reads do not serve. */
@@ -21,6 +22,8 @@ export const makeIsServerInternalPath = Effect.gen(function* () {
     );
     return (
       isWithinRoot(path, file, secretsDir) ||
+      // Exports, imports and replaced data: whole copies of the database.
+      isWithinRoot(path, file, transferPaths(path, stateDir).root) ||
       (path.dirname(file) === stateDir && path.basename(file).includes(".sqlite")) ||
       // macOS does not resolve `/dev/fd/N` to the open file's path.
       isWithinRoot(path, file, "/dev/fd")

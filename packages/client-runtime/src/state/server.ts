@@ -1573,6 +1573,21 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverReclaimDatabaseSpace,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    dataTransfer: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:data-transfer",
+      tag: WS_METHODS.serverGetDataTransfer,
+      idleTtlMs: 0,
+    }),
+    startDataImport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:start-data-import",
+      tag: WS_METHODS.serverStartDataImport,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    runDataTransferAction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:run-data-transfer-action",
+      tag: WS_METHODS.serverRunDataTransferAction,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
     storageCleanupReport: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:storage-cleanup-report",
       tag: WS_METHODS.serverGetStorageCleanupReport,

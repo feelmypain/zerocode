@@ -16,7 +16,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { Command, Flag } from "effect/cli";
 
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
-import { rebuildMessageSearch } from "../src/orchestration-v2/messageSearchIndex.ts";
+import {
+  finishDatabaseCopy,
+  readSourceSchema,
+  unwatchPullRequests,
+} from "../src/persistence/databaseCopy.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import * as NodeSqliteClient from "@zerocode/shared/nodeSqliteClient";
@@ -222,7 +226,6 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
 ];
 
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
-const FTS5_SHADOW_SUFFIXES = ["_data", "_idx", "_content", "_docsize", "_config"];
 
 // Settled threads stay: they are most of real history, and the UI shows them.
 const rootIsVisible = (sql: SqlClient.SqlClient) => sql`
@@ -239,24 +242,11 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
 
   yield* sql.withTransaction(
     Effect.gen(function* () {
-      const schema = yield* sql<{ type: string; name: string; sql: string }>`
-        SELECT type, name, sql FROM src.sqlite_master
-        WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'`;
+      const { tables, indexesAndTriggers } = yield* readSourceSchema();
       const threadColumns = yield* sql<{ name: string; notnull: number }>`
         SELECT m.name, c."notnull" FROM src.sqlite_master m, pragma_table_info(m.name, 'src') c
         WHERE m.type = 'table' AND c.name = 'thread_id'`;
       const threadIdNullable = new Map(threadColumns.map((row) => [row.name, row.notnull === 0]));
-      // FTS5 makes its own shadow tables and contentless rows cannot be copied:
-      // create the virtual table, skip its shadow tables and rows, and rebuild the
-      // index once the messages and triggers are in.
-      const virtualTables = schema
-        .filter((entry) => entry.type === "table" && /^CREATE VIRTUAL TABLE/i.test(entry.sql))
-        .map((entry) => entry.name);
-      const isShadowTable = (name: string) =>
-        virtualTables.some((virtual) =>
-          FTS5_SHADOW_SUFFIXES.some((suffix) => name === `${virtual}${suffix}`),
-        );
-      const tables = schema.filter((entry) => entry.type === "table" && !isShadowTable(entry.name));
       const filtered = tables.some((table) => table.name === "orchestration_v2_projection_threads");
       // A row that points into a cleared table cannot be copied, so whatever references one is
       // cleared with it, however far down the chain a newer migration added it.
@@ -304,8 +294,8 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
             COALESCE(json_extract(family.payload_json, '$.lineage.rootThreadId'), family.thread_id)
           WHERE ${rootIsVisible(sql)}`;
       }
-      for (const { name } of tables) {
-        if (cleared.has(name) || virtualTables.includes(name)) continue;
+      for (const { name, virtual } of tables) {
+        if (cleared.has(name) || virtual) continue;
         const nullable = threadIdNullable.get(name);
         const filter = !filtered
           ? ""
@@ -319,12 +309,7 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
         yield* sql.unsafe(`INSERT INTO main."${name}" SELECT * FROM src."${name}" ${filter}`)
           .unprepared;
       }
-      yield* sql`DELETE FROM main.sqlite_sequence`;
-      yield* sql`INSERT INTO main.sqlite_sequence SELECT name, seq FROM src.sqlite_sequence`;
-      for (const entry of schema) {
-        if (entry.type !== "table") yield* sql.unsafe(entry.sql).unprepared;
-      }
-      yield* rebuildMessageSearch(sql);
+      yield* finishDatabaseCopy(indexesAndTriggers);
     }),
   );
   yield* sql`DETACH DATABASE src`;
@@ -538,13 +523,7 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
             AND stream_id NOT IN (SELECT thread_id FROM kept_threads))
            OR (aggregate_kind = 'project'
             AND stream_id NOT IN (SELECT project_id FROM kept_projects))`;
-      yield* sql`UPDATE orchestration_v2_projection_threads
-        SET payload_json = json_set(payload_json, '$.pullRequests', json((
-          SELECT json_group_array(json_remove(link.value, '$.watch') ORDER BY link.key)
-          FROM json_each(payload_json, '$.pullRequests') AS link)))
-        WHERE EXISTS (
-          SELECT 1 FROM json_each(payload_json, '$.pullRequests') AS link
-          WHERE json_extract(link.value, '$.watch') IS NOT NULL)`;
+      yield* unwatchPullRequests(sql);
       // Copied threads keep their real worktree paths, where a settle script would run.
       yield* sql`UPDATE projection_projects
         SET scripts_json = (
@@ -756,7 +735,9 @@ export const migrateDevDbCommand = Command.make(
     ),
     baseDir: Flag.String("base-dir").pipe(
       Flag.optional,
-      Flag.withDescription("Isolated .zerocode directory. Defaults to the current worktree's .zerocode."),
+      Flag.withDescription(
+        "Isolated .zerocode directory. Defaults to the current worktree's .zerocode.",
+      ),
     ),
     source: Flag.String("source").pipe(
       Flag.optional,

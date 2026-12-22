@@ -2,6 +2,7 @@ import {
   ContextMenuItemSchema,
   ContextMenuSource,
   DesktopAppBrandingSchema,
+  DesktopDownloadResultSchema,
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
   DesktopThemeSchema,
@@ -9,6 +10,7 @@ import {
   PickFolderOptionsSchema,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   SystemSettingsPaneSchema,
+  type DesktopDownloadResult,
   type DesktopEnvironmentBootstrap,
   type PickedThemeFile,
 } from "@zerocode/contracts/ipc";
@@ -386,6 +388,37 @@ export const readMedia = DesktopIpc.makeIpcMethod({
       },
       catch: (cause) => new MediaReadError({ message: "Could not read media.", cause }),
     }).pipe(Effect.orElseSucceed(() => null));
+  }),
+});
+
+export const downloadFile = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.DOWNLOAD_FILE_CHANNEL,
+  payload: Schema.String,
+  result: DesktopDownloadResultSchema,
+  handler: Effect.fn("desktop.ipc.window.downloadFile")(function* (rawUrl) {
+    const window = yield* (yield* ElectronWindow.ElectronWindow).main;
+    const url = ElectronShell.parseWebExternalUrl(rawUrl);
+    if (Option.isNone(window) || Option.isNone(url)) return "failed";
+    const { webContents } = window.value;
+    return yield* Effect.callback<DesktopDownloadResult>((resume) => {
+      const onDownload = (_event: Electron.Event, item: Electron.DownloadItem) => {
+        if (item.getURLChain()[0] !== url.value) return;
+        webContents.session.off("will-download", onDownload);
+        let interrupted = false;
+        // Chromium reports this after its own retries, and then waits for someone to resume.
+        item.on("updated", (_updated, state) => {
+          if (state !== "interrupted") return;
+          interrupted = true;
+          item.cancel();
+        });
+        item.once("done", (_done, state) => {
+          if (state === "completed") resume(Effect.succeed("saved"));
+          else resume(Effect.succeed(state === "cancelled" && !interrupted ? state : "failed"));
+        });
+      };
+      webContents.session.on("will-download", onDownload);
+      webContents.downloadURL(url.value);
+    });
   }),
 });
 

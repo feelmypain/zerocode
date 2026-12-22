@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const mocks = vi.hoisted(() => ({
   directories: new Set<string>(),
+  files: new Set<string>(),
   deleted: vi.fn(),
   download: vi.fn(),
   copy: vi.fn(),
@@ -53,6 +54,10 @@ vi.mock("expo-file-system", () => {
       this.uri = typeof source === "string" ? source : `${source.uri}/${encodeURIComponent(name!)}`;
     }
 
+    get exists(): boolean {
+      return mocks.files.has(this.uri);
+    }
+
     async copy(destination: File): Promise<void> {
       await mocks.copy(this.uri, destination.uri);
     }
@@ -72,6 +77,8 @@ vi.mock("./uuid", () => ({ uuidv4: mocks.uuid }));
 vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSource }));
 
 import {
+  deleteOldDownloads,
+  deleteSharedCopies,
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
   shareLocalAttachment,
@@ -89,6 +96,7 @@ beforeEach(() => {
   mocks.open.mockReset();
   mocks.open.mockResolvedValue(undefined);
   mocks.directories.clear();
+  mocks.files.clear();
   mocks.deleted.mockReset();
   mocks.download.mockReset();
   mocks.copy.mockReset();
@@ -96,7 +104,10 @@ beforeEach(() => {
   mocks.shareFromSource.mockReset();
   mocks.available.mockReset();
   mocks.uuid.mockReset();
-  mocks.download.mockImplementation(async (_url: string, file: { uri: string }) => file);
+  mocks.download.mockImplementation(async (_url: string, file: { uri: string }) => {
+    mocks.files.add(file.uri);
+    return file;
+  });
   mocks.copy.mockResolvedValue(undefined);
   mocks.share.mockResolvedValue(undefined);
   mocks.shareFromSource.mockResolvedValue(undefined);
@@ -227,6 +238,38 @@ describe("downloadAndShareAttachment", () => {
     expect(mocks.deleted).not.toHaveBeenCalled();
     share.resolve();
     await first;
+  });
+});
+
+describe("shared copies", () => {
+  const share = async (name: string) => {
+    await downloadAndShareAttachment({
+      ...input,
+      attachment: { ...input.attachment, name },
+      signal: new AbortController().signal,
+    });
+    const file = mocks.download.mock.lastCall![1] as { uri: string };
+    return file.uri.slice(0, file.uri.lastIndexOf("/"));
+  };
+
+  it("are deleted a day later without another download", async () => {
+    const copies = [await share("report.pdf"), await share("export.zst")];
+    vi.mocked(Date.now).mockReturnValue(NOW + DAY_MS);
+    await deleteOldDownloads();
+    expect(mocks.deleted).not.toHaveBeenCalled();
+    vi.mocked(Date.now).mockReturnValue(NOW + DAY_MS + 1);
+    await deleteOldDownloads();
+    expect(mocks.deleted.mock.calls.flat()).toEqual(copies);
+  });
+
+  it("are deleted at once for a file that is no longer wanted", async () => {
+    const [first, , second] = [
+      await share("export.zst"),
+      await share("report.pdf"),
+      await share("export.zst"),
+    ];
+    await deleteSharedCopies("export.zst");
+    expect(mocks.deleted.mock.calls.flat()).toEqual([first, second]);
   });
 });
 

@@ -684,6 +684,12 @@
   "133aaa0f98c2ea49": "« {name} » dépasse la limite de {size} par pièce jointe.",
   "e5fd422e445391fc": "Échec de l’envoi. Touchez pour réessayer.",
   "80ce0bfac0c4d7c7": "Impossible de joindre cet environnement via ZeroCode Connect avec ce compte.",
+  "9e526f1db7680b16": "Impossible de lire le fichier. Vérifiez qu’il est toujours là et choisissez-le à nouveau.",
+  "264f0c79a9297883": "L’envoi a été refusé avec le statut HTTP {status}. Si vous passez par un proxy, vérifiez sa limite d’envoi.",
+  "6b73db9b5fb6699a": "La connexion a été perdue. Choisissez à nouveau le fichier pour recommencer.",
+  "0bed322f6071f4da": "Une erreur s’est produite.",
+  "a6df6fff2a3bd58c": "L’envoi a été interrompu, par exemple par un redémarrage. Choisissez à nouveau le fichier.",
+  "c81e5ad68c03984d": "Le fichier est vide.",
   "7e19512f1ce2b686": "Les versions des outils d’appareil n’ont pas été vérifiées.",
   "7bdc8e41c92e24b7": "Hub d’appareils",
   "7c2dbfeeb5981501": "Outils de l’agent",
@@ -856,7 +862,6 @@
   "bd3f2077564736f8": "Impossible d’envoyer les commentaires à OpenAI",
   "9aba95a61cc1b6e3": "Commentaires envoyés à OpenAI.\n\nID du fil : `{feedbackId}`",
   "de62133b5898fab1": "Impossible d’envoyer les commentaires à OpenAI.\n\n{errorMessage}",
-  "0bed322f6071f4da": "Une erreur s’est produite.",
   "78f82fef9e0c8661": "Dépôts",
   "2360ad0503c2a0a8": "Choisir les dépôts",
   "05b16c85cb1e18bd": "Aucun dépôt",
@@ -3046,6 +3051,7 @@
   "1b9a35889303e727": "Impossible de copier le lien de la pull request dans le presse-papiers.",
   "a98f8624b7ef8b3c": "L’API Presse-papiers n’est pas disponible pour copier le fil.",
   "b4a1dc80aef2f488": "Impossible de copier le fil dans le presse-papiers.",
+  "fb22d17e3bfcc9c4": "Impossible d’envoyer le fichier vers {environment}",
   "3058fa825cf735a1": "Ce fichier a changé depuis le chargement du diff. Actualisez le diff pour le développer.",
   "c3424a8710ddfcd0": "Format de diff non pris en charge. Affichage du patch brut.",
   "e4567373dd1514b8": "Échec de l’analyse du patch. Affichage du patch brut.",
@@ -8602,6 +8608,117 @@
     " min. Les agents en cours s’arrêtent au redémarrage."
   ],
   "c56b618d212bf018": "Redémarrer et récupérer",
+  "ca34ec05bea0f02f": "Export de {computer} du {date}. {threads, plural, one {{threads} fil} other {{threads} fils}} dans {projects, plural, one {{projects} projet} other {{projects} projets}}.",
+  "fac575988a7629e5": "Modifier le dossier du projet {project}",
+  "d95bb1cd5cdf67d8": "Introuvable",
+  "f1776081cbc0844b": "Modifier",
+  "3bf0707215110c34": "Vérifier l’import",
+  "8019f4d99b51cd5b": [
+    "Ce qui va se passer sur ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "8fbbf94ba9af735c": "Les fils, les projets et les paramètres de cet ordinateur sont remplacés. Vous pourrez y revenir ensuite.",
+  "1daaa2d68fb57d4a": [
+    "Les données remplacées le ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " sont supprimées. Pour les garder, annulez l’import et revenez-y d’abord."
+  ],
+  "a20684199dce14fb": "ZeroCode redémarre et les agents en cours s’arrêtent.",
+  "ad6d96453c1533b8": "Les tâches planifiées et les workflows restent désactivés jusqu’à ce que vous les réactiviez.",
+  "94508f1039c5f5ae": "Les connexions et les clés API doivent être configurées à nouveau.",
+  "44fce95cfe89a0ca": "Dossiers à vérifier",
+  "9ec45c76c821dc55": [
+    "Ces dossiers sont introuvables sur ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Indiquez où se trouve chaque projet, ou n’y touchez pas : ses fils sont importés quand même, mais les agents ne pourront pas y travailler tant que le dossier n’existe pas."
+  ],
+  "97459d24eb852056": "Dossiers trouvés",
+  "7a3455f130772964": "Importer et redémarrer",
+  "8a4a9386a9f733b3": [
+    "Dossier pour ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "6982e6b494c56386": [
+    "Indiquez où se trouve ce projet sur ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "."
+  ],
+  "121a95b8ac4d0e6f": "Utiliser ce dossier",
+  "6d3be4e432b50b85": "Transférer vers un autre ordinateur",
+  "74a5356783207226": "Exporter ou importer vos données",
+  "854d6b7ce1f0a07b": "Choisissez un environnement en haut de cette page pour exporter ses données ou y importer celles d’un autre ordinateur.",
+  "92795e71780500da": "Impossible d’enregistrer le fichier. Réessayez.",
+  "6eda5d59802dc36f": "Progression de l’export",
+  "9db5443bdb5a23ac": "Export en cours, {percent} %",
+  "04418573880ad55d": "Enregistre dans un seul fichier les fils, projets, paramètres et pièces jointes de l’environnement {environment}. Le code des projets, les connexions et les clés API n’y figurent pas. Toute personne disposant de ce fichier peut lire vos fils, gardez-le donc privé.",
+  "e99c28a65490abd2": "Annuler l’export",
+  "28e31d35cd6bd231": "Impossible d’annuler l’export",
+  "33d2239108489e5f": "Impossible de télécharger l’export",
+  "b88fefbea1eed57f": "Supprimer l’export",
+  "af83f99a19445a4f": "Impossible de supprimer l’export",
+  "97b6b9588b021b29": "Impossible de lancer l’export",
+  "4d69adf39ef7909e": "Impossible d’annuler",
+  "0dec6bac1693d33c": "Progression de l’import",
+  "9b9e2ac03956680f": "Envoi en cours, {percent} %. Gardez cette fenêtre ouverte.",
+  "d3312a1413f64959": "Envoi en cours, {percent} %, mais pas depuis cette fenêtre. Si l’envoi s’est arrêté, annulez-le et choisissez à nouveau le fichier.",
+  "c77309b92fb9072f": "Préparation, {percent} %",
+  "145bae9e05da97d4": "Import des données en cours sur {environment}.",
+  "ef304c265146b59a": "ZeroCode redémarre sur {environment}. Cela peut prendre une minute.",
+  "a7a4314791ce7198": "Pour terminer, arrêtez ZeroCode sur {environment}, puis relancez-le.",
+  "cf861a5fe9692c5b": "Annuler l’import",
+  "0412807491afb219": "Annuler le changement",
+  "fd8f86a12a230c23": "Fichier d’export",
+  "17a51e6051c1006e": "Impossible d’ignorer le message",
+  "1203fd2b1fd5313c": "Remplace les fils, projets et paramètres de l’environnement {environment} par ceux d’un fichier d’export. Rien ne change avant votre confirmation. N’importez que des fichiers de confiance.",
+  "251cc4debd4d64c3": "Données remplacées",
+  "80cc4b919c245c5b": "Remplacées le {date}. Vous pouvez y revenir sur {environment}, ou les supprimer pour libérer de l’espace disque.",
+  "919125d3678c2c61": "Impossible de revenir en arrière",
+  "cff355744043272f": "Supprimer les données remplacées",
+  "57028cc44a15db9c": "Impossible de supprimer les données remplacées",
+  "bff944189ba9c100": "Télécharger",
+  "aba29e77e52bca46": "Supprimer",
+  "a28568b6b4f589e9": "Exporter",
+  "33d71d438cef9b32": "Revenir en arrière",
+  "d989283be8246618": "Revenir aux données remplacées ?",
+  "7f71762079880ad2": [
+    "ZeroCode redémarre sur ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " et les agents en cours s’arrêtent. Les données actuelles sont conservées : vous pourrez y revenir ensuite."
+  ],
+  "049d02a7eacb904f": "Supprimer les données remplacées ?",
+  "b7d8029f4edad129": [
+    "Cela libère de l’espace disque sur ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ", mais vous ne pourrez plus revenir en arrière. Cette action est irréversible."
+  ],
   "6b6ac43d7def4a04": "Vérification des environnements…",
   "ec617524d49f21be": "{failed} sur {total} en échec",
   "c3a1c907ccb50ecf": "Vérifications de connexion réussies",
@@ -8922,6 +9039,18 @@
   "7ee376c7db73ab57": "Associé",
   "e9f7a62ecd609a46": "Dernier contact",
   "70bae47e93a2f207": "Afficher l’erreur complète",
+  "477d4252dc7c3df4": "Chemin du dossier",
+  "781563f94d50aa7a": "Ce dossier n’existe pas.",
+  "d00aa47a947923ee": "Chargement des dossiers…",
+  "f165a1019bf6a1eb": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " de plus. Continuez à taper pour affiner la liste."
+  ],
+  "f08b0edca3adb547": "Cette connexion ne peut pas parcourir les dossiers. Saisissez un chemin absolu.",
   "e4099af6d85770ff": "« {font} » n’est pas à chasse fixe",
   "a8448493d83279e2": "Le code et le terminal nécessitent une police à chasse fixe, la police actuelle a donc été conservée.",
   "e8622c39abe68f9d": "par défaut",
@@ -9521,17 +9650,6 @@
   "daafb41c2b3c066f": "Dans le fichier d’espace de travail",
   "2c5c798252f91fdc": "Ajouter",
   "7e4d1ce9725c2327": "Suivez un dépôt ou un dossier situé n’importe où sur la machine de ce projet.",
-  "477d4252dc7c3df4": "Chemin du dossier",
-  "d00aa47a947923ee": "Chargement des dossiers…",
-  "f165a1019bf6a1eb": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " de plus. Continuez à taper pour affiner la liste."
-  ],
-  "f08b0edca3adb547": "Cette connexion ne peut pas parcourir les dossiers. Saisissez un chemin absolu.",
   "d79d3cfdd7864be5": "Impossible d’enregistrer la règle de regroupement",
   "b76e857a764ea02a": "Règle de regroupement de {path} sur {environment}",
   "e6e55f343639ae71": "Par défaut ({mode})",
@@ -10931,6 +11049,10 @@
   "c875f7fa9a48560a": "emplacement worktree dossier répertoire chemin lecteur disque externe",
   "f9544ac51c5f1e53": "Artefacts et journaux",
   "c7254dc82b23d291": "disque stockage supprimer anciens artefacts navigateur captures d’écran captures journaux archivés nettoyage conservation",
+  "ffd568e7440c8e6b": "Exporter vos données",
+  "81bf81109a1978a8": "sauvegarde sauvegarder copie enregistrer télécharger déplacer transférer migrer fils nouvel ordinateur PC machine",
+  "02eae25eb92629e2": "Importer vos données",
+  "a27dde0c2ec20604": "restaurer sauvegarde envoyer déplacer transférer migrer fils nouvel ordinateur PC machine revenir en arrière",
   "3af3a34e376082c7": "Valeurs par défaut et remplacements du projet",
   "d740ad2790bbe164": "modèle espace de travail environnements projets héritage extraction",
   "67cd0f5e8f1978a9": "Vue d’ensemble du projet",
@@ -12406,7 +12528,6 @@
       "v": "v"
     }
   ],
-  "bff944189ba9c100": "Télécharger",
   "b3976c9787134fd1": "Sélectionné",
   "f4c5cba0cd5dbb68": "Utiliser le modèle",
   "38b344bfa7d50343": "Alias",

@@ -36,6 +36,7 @@ one alone and stops. Set `ZEROCODE_CHANNEL=nightly` to install the nightly train
 | Keep it running in the background     | `zerocode service install` ([details](./background-service.md))               |
 | Move to the newest release            | `zerocode update`                                                             |
 | Reclaim database space                | `zerocode doctor` ([details](./background-service.md#reclaim-database-space)) |
+| Move to another computer              | `zerocode export` ([details](./move-to-another-computer.md))                  |
 | Remove it again                       | `zerocode uninstall`                                                          |
 
 Run `zerocode help` or `zerocode --help` for the full reference. To start in a new working

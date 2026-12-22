@@ -843,6 +843,47 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("asks HTTP about a loaded thread that the server cannot load, once per refusal", () =>
+    Effect.gen(function* () {
+      const present: ThreadSnapshotLoadResult = {
+        _tag: "present",
+        snapshot: { snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 1, projection: BASE_PROJECTION },
+      };
+      const harness = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        httpSnapshots: [{ _tag: "unavailable" }, present, { _tag: "missing" }],
+        completionMarker: true,
+      });
+      const awaitAttempt = (attempt: number) =>
+        SubscriptionRef.changes(harness.subscriptionCount).pipe(
+          Stream.filter((count) => count === attempt),
+          Stream.runHead,
+        );
+      const refuse = Effect.fnUntraced(function* (attempt: number) {
+        yield* awaitAttempt(attempt);
+        yield* Queue.offer(harness.inputs, new Error("Could not load the thread"));
+        yield* awaitThreadState(harness.observed, (value) => Option.isSome(value.error));
+        yield* TestClock.adjust("5 minutes");
+      });
+      yield* refuse(1);
+      yield* refuse(2);
+      // The server has the thread, so its next refusal is no reason to download it again.
+      yield* refuse(3);
+      yield* awaitAttempt(4);
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(2);
+
+      yield* Queue.offer(harness.inputs, synchronized());
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      yield* refuse(4);
+      const state = yield* awaitThreadState(
+        harness.observed,
+        (value) => value.status === "deleted",
+      );
+      expect(Option.isNone(state.data)).toBe(true);
+      expect(yield* Ref.get(harness.removedThreads)).toEqual([THREAD_ID]);
+    }),
+  );
+
   it.effect.each([
     // The HTTP retry decides, so a missing thread never flashes an error.
     {

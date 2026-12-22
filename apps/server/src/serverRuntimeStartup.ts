@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
+import { dataJustArrived, settleArrivedData } from "./dataTransfer/swapData.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { flushCompileCache } from "./compileCache.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -526,6 +527,8 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         },
       });
     }
+    const dataArrived = yield* dataJustArrived;
+    const stopArrivedWork = providerRuntimeRecovery.reconcile("import");
     const { recovery, bootstrap: bootstrapTargets } = yield* runOrderedV2StartupPhases({
       importLegacyShells: runStartupPhase(
         "orchestration-v2.legacy-v1.import-shells",
@@ -537,10 +540,19 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           ),
         ),
       ),
-      recover: runStartupPhase("orchestration-v2.recovery", providerRuntimeRecovery.recover),
+      recover: runStartupPhase(
+        "orchestration-v2.recovery",
+        dataArrived ? stopArrivedWork : providerRuntimeRecovery.recover,
+      ),
       recoverDelegatedTasks: runStartupPhase(
         "orchestration-v2.delegated-tasks.recover",
-        orchestrator.recoverDelegatedTasks,
+        dataArrived
+          ? orchestrator.recoverDelegatedTasks.pipe(
+              // It can put a message back in the queue that an agent had not read.
+              Effect.andThen(stopArrivedWork),
+              Effect.andThen(settleArrivedData),
+            )
+          : orchestrator.recoverDelegatedTasks,
       ),
       startEffectWorker: runStartupPhase(
         "orchestration-v2.effect-worker.start",

@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
+import * as NodeEvents from "node:events";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
@@ -35,6 +36,7 @@ import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import {
+  downloadFile,
   getLocalEnvironmentBootstraps,
   getRendererBootstrap,
   pickProjectFavicon,
@@ -307,6 +309,54 @@ describe("toLocalBackendPath", () => {
         ),
       ),
     ),
+  );
+});
+
+describe("downloadFile", () => {
+  const url = "http://127.0.0.1:3773/api/export/token";
+  class Item extends NodeEvents.EventEmitter {
+    readonly from: string;
+    constructor(from = url) {
+      super();
+      this.from = from;
+    }
+    readonly getURLChain = () => [this.from];
+    readonly cancel = () => void this.emit("done", {}, "cancelled");
+  }
+
+  const download = (address: string, run: (item: Item) => void) => {
+    const session = new NodeEvents.EventEmitter();
+    const downloadURL = vi.fn(() => {
+      const other = new Item("http://127.0.0.1:3773/other");
+      session.emit("will-download", {}, other);
+      other.emit("done", {}, "completed");
+      const item = new Item();
+      session.emit("will-download", {}, item);
+      run(item);
+    });
+    const main = { webContents: { session, downloadURL } } as unknown as Electron.BrowserWindow;
+    return downloadFile.handler(address).pipe(
+      Effect.provide(Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(main) })),
+      Effect.map((result) => ({ result, asked: downloadURL.mock.calls.length })),
+    );
+  };
+
+  it.effect("tells whether the file was saved, and refuses anything but a web address", () =>
+    Effect.gen(function* () {
+      const finish = (state: string) => (item: Item) => void item.emit("done", {}, state);
+      const lose = (item: Item) => void item.emit("updated", {}, "interrupted");
+      assert.deepEqual(yield* download(url, finish("completed")), { result: "saved", asked: 1 });
+      assert.deepEqual(yield* download(url, finish("cancelled")), {
+        result: "cancelled",
+        asked: 1,
+      });
+      assert.deepEqual(yield* download(url, finish("interrupted")), { result: "failed", asked: 1 });
+      assert.deepEqual(yield* download(url, lose), { result: "failed", asked: 1 });
+      assert.deepEqual(yield* download("file:///etc/passwd", finish("completed")), {
+        result: "failed",
+        asked: 0,
+      });
+    }),
   );
 });
 

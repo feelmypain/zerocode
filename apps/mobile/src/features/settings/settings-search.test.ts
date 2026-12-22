@@ -24,6 +24,7 @@ const SECTIONS = [
     rows: [
       { id: "SettingsProviderAccounts", label: "Provider accounts" },
       { id: "SettingsEnvironmentSourceControl", label: "Source control & issues" },
+      { id: "SettingsEnvironmentMaintenance", label: "Maintenance" },
     ],
   },
 ];
@@ -53,8 +54,11 @@ describe("filterSettingsSections", () => {
     { query: "agent credits", expected: [["Server settings", ["Source control & issues"]]] },
     {
       query: "server settings",
-      expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
+      expected: [
+        ["Server settings", ["Provider accounts", "Source control & issues", "Maintenance"]],
+      ],
     },
+    { query: "another computer", expected: [["Server settings", ["Maintenance"]]] },
     {
       query: "accounts",
       expected: [["Server settings", ["Provider accounts"]]],

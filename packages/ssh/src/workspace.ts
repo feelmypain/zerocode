@@ -79,10 +79,20 @@ export function createSshWorkspace(options: WorkspaceOptions) {
   const sessions = new Map<string, SshTerminal>();
   const pendingTrust = new Set<string>();
   let disposed = false;
-  let loaded: Promise<Catalog> | undefined;
+  let loaded: { readonly savedAt: number; readonly catalog: Promise<Catalog> } | undefined;
   let detected: ReturnType<typeof inspectOpenSsh> | undefined;
   const capabilities = () => (detected ??= inspectOpenSsh());
-  const catalog = () => (loaded ??= loadCatalog(root, file));
+  const readSavedAt = () =>
+    NodeFSP.stat(file).then(
+      (info) => info.mtimeMs,
+      () => 0,
+    );
+  const catalog = async () => {
+    // A data import replaces the file while the desktop app keeps running.
+    const savedAt = await readSavedAt();
+    if (loaded?.savedAt !== savedAt) loaded = { savedAt, catalog: loadCatalog(root, file) };
+    return loaded.catalog;
+  };
   let serialized = Promise.resolve();
   const edit = <T>(fn: (catalog: Catalog) => Promise<T>) => {
     const result = serialized.then(async () => fn(await catalog()));
@@ -97,7 +107,7 @@ export function createSshWorkspace(options: WorkspaceOptions) {
     try {
       await NodeFSP.writeFile(temp, JSON.stringify(next), { flag: "wx", mode: 0o600 });
       await NodeFSP.rename(temp, file);
-      loaded = Promise.resolve(next);
+      loaded = { savedAt: await readSavedAt(), catalog: Promise.resolve(next) };
     } finally {
       await NodeFSP.rm(temp, { force: true }).catch(() => undefined);
     }

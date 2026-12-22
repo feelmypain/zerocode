@@ -75,6 +75,8 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
+  SettingsDataTransfer: msg("Move to another computer"),
+  SettingsDataImportFolder: msg("Folder"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
   SettingsAbout: msg("About"),
@@ -239,6 +241,22 @@ const SETTINGS_SCREENS = {
       ).SettingsEnvironmentMaintenanceRouteScreen;
     },
     linking: "settings/maintenance",
+    options: settingsPage(),
+  }),
+  SettingsDataTransfer: createNativeStackScreen({
+    get screen(): typeof import("./features/settings/SettingsDataTransferRouteScreen").SettingsDataTransferRouteScreen {
+      return (
+        require("./features/settings/SettingsDataTransferRouteScreen") as typeof import("./features/settings/SettingsDataTransferRouteScreen")
+      ).SettingsDataTransferRouteScreen;
+    },
+    options: settingsPage(),
+  }),
+  SettingsDataImportFolder: createNativeStackScreen({
+    get screen(): typeof import("./features/settings/SettingsDataImportFolderRouteScreen").SettingsDataImportFolderRouteScreen {
+      return (
+        require("./features/settings/SettingsDataImportFolderRouteScreen") as typeof import("./features/settings/SettingsDataImportFolderRouteScreen")
+      ).SettingsDataImportFolderRouteScreen;
+    },
     options: settingsPage(),
   }),
   SettingsNotifications: createNativeStackScreen({

@@ -45,6 +45,10 @@ Your agents run wherever the ZeroCode server runs: your desktop, a home server, 
 
 Install or build the ZeroCode mobile app for iOS or Android, then connect it to your computer with ZeroCode Connect or a pairing link. Your phone acts as a remote control—your host computer runs the agents and needs to stay online. [Mobile setup](./install.md#mobile-app) · [Remote access](./remote-access.md)
 
+## Can I move my threads to another computer?
+
+Yes. Export your data to one file in **Settings → Maintenance** and import it on the other computer. The import shows where each project will go and lets you change it. [Move to another computer](./move-to-another-computer.md)
+
 ## Why does ZeroCode Connect keep disconnecting?
 
 ZeroCode Connect provides tunnel-based remote access without manual port forwarding. If a connection keeps dropping, open **Settings > Environments**, find the machine, and select **Details**—the first part marked as failed shows the cause. Tailscale or a direct LAN route can also be configured alongside ZeroCode Connect as a fallback. [ZeroCode Connect troubleshooting](./zerocode-connect-troubleshooting.md)

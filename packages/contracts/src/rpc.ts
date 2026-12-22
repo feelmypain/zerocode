@@ -54,6 +54,13 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
+import {
+  DataImportStartInput,
+  DataImportStartResult,
+  DataTransferAction,
+  DataTransferError,
+  DataTransferStatus,
+} from "./dataTransfer.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   ProviderAuthCancelInput,
@@ -622,6 +629,9 @@ export const WS_METHODS = {
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
+  serverGetDataTransfer: "server.getDataTransfer",
+  serverStartDataImport: "server.startDataImport",
+  serverRunDataTransferAction: "server.runDataTransferAction",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
   peerLinksLink: "peerLinks.link",
@@ -984,6 +994,24 @@ const WsServerGetDatabaseStorageRpc = Rpc.make(WS_METHODS.serverGetDatabaseStora
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
   payload: Schema.Struct({}),
   error: Schema.Union([DatabaseReclaimError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetDataTransferRpc = Rpc.make(WS_METHODS.serverGetDataTransfer, {
+  payload: Schema.Struct({}),
+  success: DataTransferStatus,
+  stream: true,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerStartDataImportRpc = Rpc.make(WS_METHODS.serverStartDataImport, {
+  payload: DataImportStartInput,
+  success: DataImportStartResult,
+  error: Schema.Union([DataTransferError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRunDataTransferActionRpc = Rpc.make(WS_METHODS.serverRunDataTransferAction, {
+  payload: DataTransferAction,
+  error: Schema.Union([DataTransferError, EnvironmentAuthorizationError]),
 });
 
 const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
@@ -2627,6 +2655,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetDatabaseStorageRpc,
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
+  WsServerGetDataTransferRpc,
+  WsServerStartDataImportRpc,
+  WsServerRunDataTransferActionRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,

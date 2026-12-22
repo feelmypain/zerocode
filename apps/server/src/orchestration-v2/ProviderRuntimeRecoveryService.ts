@@ -61,6 +61,14 @@ const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
 
 const MAX_RESENDS = 3;
 
+const RECOVERY_TRIGGERS = {
+  startup: { title: "Server restarted", what: "server restarted" },
+  shutdown: { title: "Server shut down", what: "server shut down" },
+  /** The first start on imported or switched-back data: it only stops work, and sends nothing. */
+  import: { title: "Data moved", what: "data was moved" },
+} as const;
+type RecoveryTrigger = keyof typeof RECOVERY_TRIGGERS;
+
 export interface ProviderRuntimeRecoverySummary {
   readonly terminalizedRuns: number;
   readonly stoppedSessions: number;
@@ -81,7 +89,7 @@ export class ProviderRuntimeRecoveryService extends Context.Service<
   ProviderRuntimeRecoveryService,
   {
     readonly reconcile: (
-      trigger: "startup" | "shutdown",
+      trigger: RecoveryTrigger,
     ) => Effect.Effect<ProviderRuntimeReconciliationSummary, ProviderRuntimeRecoveryError>;
     readonly prepareForShutdown: Effect.Effect<void, ProviderRuntimeRecoveryError>;
     readonly recover: Effect.Effect<ProviderRuntimeRecoverySummary, ProviderRuntimeRecoveryError>;
@@ -263,7 +271,7 @@ export const make = Effect.gen(function* () {
   const reconcileProjection = Effect.fn("ProviderRuntimeRecoveryService.reconcileProjection")(
     function* (
       stored: ProjectionStore.ProjectionRuntimeRecoveryState,
-      trigger: "startup" | "shutdown",
+      trigger: RecoveryTrigger,
       continueAfterRestart: boolean,
       stoppedThisPass: ReadonlyMap<string, RecoverySession> = new Map(),
     ) {
@@ -333,7 +341,7 @@ export const make = Effect.gen(function* () {
           item.type === "subagent" && isAppOwnedDelegation(item) ? [item.subagentId] : [],
         ),
       ]);
-      const detail = `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
+      const detail = `Cancelled because the ${RECOVERY_TRIGGERS[trigger].what} before the provider work completed.`;
       const commandId = CommandId.make(
         `command:runtime-reconcile:${trigger}:${projection.thread.id}:${DateTime.formatIso(now)}`,
       );
@@ -673,10 +681,10 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: {
             ...request,
-            status: trigger === "startup" ? "expired" : "cancelled",
+            status: trigger === "shutdown" ? "cancelled" : "expired",
             responseCapability: {
               type: "not_resumable",
-              reason: `The server ${trigger === "startup" ? "restarted" : "shut down"} before this runtime request was resolved.`,
+              reason: `The ${RECOVERY_TRIGGERS[trigger].what} before this runtime request was resolved.`,
             },
             resolvedAt: now,
           },
@@ -817,7 +825,7 @@ export const make = Effect.gen(function* () {
             // EventSink allocates the real position, after the run's existing items.
             ordinal: 0,
             status: "completed",
-            title: trigger === "startup" ? "Server restarted" : "Server shut down",
+            title: RECOVERY_TRIGGERS[trigger].title,
             startedAt: now,
             completedAt: now,
             updatedAt: now,
@@ -1098,7 +1106,7 @@ export const make = Effect.gen(function* () {
   );
 
   const reconcile = Effect.fn("ProviderRuntimeRecoveryService.reconcile")(function* (
-    trigger: "startup" | "shutdown",
+    trigger: RecoveryTrigger,
   ) {
     const continueAfterRestart = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     const threadIds = yield* projections
@@ -1132,6 +1140,7 @@ export const make = Effect.gen(function* () {
             ),
           );
           const enabled =
+            trigger !== "import" &&
             continueAfterRestart !== null &&
             resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
               .continueThreadsAfterServerUpdate;

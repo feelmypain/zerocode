@@ -42,6 +42,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@zerocode/shared/atomicWrite";
 import { resolveSymlinkTarget } from "@zerocode/shared/symlink";
@@ -412,7 +413,7 @@ const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProv
  * A settings file as the server reads it: its settings, or the defaults when the file or its
  * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
  */
-function decodeSettingsFile(
+export function decodeSettingsFile(
   raw: string,
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
@@ -630,6 +631,18 @@ function stripDefaultServerSettings(current: unknown, defaults: unknown): unknow
 
   return Object.is(current, defaults) ? undefined : current;
 }
+
+/**
+ * Settings as a file holds them: without the defaults, which an update or an organization can
+ * change. `kept` names the ones that must stay as they are all the same.
+ */
+export const encodeSettingsFile = (
+  settings: ServerSettings,
+  kept: ReadonlyArray<keyof ServerSettings> = [],
+) =>
+  encodeServerSettingsJson(
+    stripDefaultServerSettings(settings, Struct.omit(DEFAULT_SERVER_SETTINGS, kept)) ?? {},
+  );
 
 const decodeProjectScriptsJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(ProjectScript)),

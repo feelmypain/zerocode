@@ -8,6 +8,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 
 import { DEFAULT_SIGNAL_EXPORT } from "@zerocode/shared/observability";
 import * as HostProcess from "@zerocode/shared/HostProcess";
@@ -20,6 +21,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import { transferPaths } from "../dataTransfer/exportFormat.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
 const layerServerEnvironment = (baseDir: string) =>
@@ -293,7 +295,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
 
-  it.effect("persists the environment id across service restarts", () =>
+  it.effect("persists the environment id across service restarts, also on other data", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -304,12 +306,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         return yield* serverEnvironment.getDescriptor;
       }).pipe(Effect.provide(layerServerEnvironment(baseDir)));
+      const { stateDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+      const { root, replacedAt } = transferPaths(yield* Path.Path, stateDir);
+      yield* fileSystem.makeDirectory(root);
+      yield* fileSystem.writeFileString(replacedAt, "2026-12-01T10:00:00.000Z");
       const second = yield* Effect.gen(function* () {
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         return yield* serverEnvironment.getDescriptor;
       }).pipe(Effect.provide(layerServerEnvironment(baseDir)));
 
       expect(first.environmentId).toBe(second.environmentId);
+      expect(first.dataReplacedAt).toBeUndefined();
+      expect(second.dataReplacedAt).toBe("2026-12-01T10:00:00.000Z");
       expect(first.orchestrationProtocolVersion).toBe(ORCHESTRATION_PROTOCOL_VERSION);
       expect(second.capabilities.repositoryIdentity).toBe(true);
       expect(second.capabilities.connectionProbe).toBe(true);

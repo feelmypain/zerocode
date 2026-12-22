@@ -36,6 +36,7 @@ import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
 
 import { scopeThreadRef } from "@zerocode/client-runtime/environment";
+import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { createDebugLogger } from "../lib/debugLog";
 import { flushPendingMobileEphemeralDeletion } from "../lib/ephemeralThreads";
 import type { DraftComposerAttachment } from "../lib/composerImages";
@@ -262,6 +263,32 @@ const storage = <A>(
 export class DeliveryRetry extends Schema.TaggedError<DeliveryRetry>()("DeliveryRetry", {}) {}
 
 const retryDelivery = Effect.fail(new DeliveryRetry());
+
+// Kept until the dialog is closed, since on Android a new dialog replaces the one on screen.
+let unsentTexts: ReadonlyArray<string> = [];
+
+/** The thread is gone, and with it the composer that takes back a message that was not sent. */
+function showUnsentMessage(message: QueuedThreadMessage): void {
+  unsentTexts = [...unsentTexts, message.text];
+  const text = unsentTexts.join("\n\n");
+  const close = () => {
+    unsentTexts = [];
+  };
+  Dialog.alert(
+    m(msg("Could not send queued message")),
+    `${m(msg("This thread was deleted or is no longer available."))}\n\n${text}`,
+    [
+      {
+        text: m(msg("Copy", { $context: "verb" })),
+        onPress: () => {
+          copyTextWithHaptic(text);
+          close();
+        },
+      },
+      { text: m(msg("OK")), style: "cancel", onPress: close },
+    ],
+  );
+}
 
 const isEditingQueuedMessage = (messageId: MessageId): boolean =>
   appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId] === true;
@@ -1444,7 +1471,9 @@ export function createThreadOutboxDelivery(): {
         // Edited since launch, or launched before a restart that lost the revision: hand it back.
         return yield* creation !== undefined
           ? recoverEditedCreationAfterDelivery(nextQueuedMessage)
-          : removeQueuedMessage("[thread-outbox] failed to remove message for a missing thread");
+          : removeQueuedMessage(
+              "[thread-outbox] failed to remove message for a missing thread",
+            ).pipe(Effect.andThen(Effect.sync(() => showUnsentMessage(nextQueuedMessage))));
       }
       if (creation !== undefined) {
         return yield* creationProjectCwd !== null

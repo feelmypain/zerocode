@@ -69,6 +69,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 
 vi.mock("expo-file-system", () => ({
   Directory: harness.draftFile.Directory,

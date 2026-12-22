@@ -129,6 +129,8 @@ interface EnvironmentOption {
   readonly offeredSourceControlProviders: OfferedSourceControlProviders | undefined;
 }
 
+type BrowsedEnvironment = Pick<EnvironmentOption, "environmentId" | "platform" | "baseDirectory">;
+
 const environmentOptionOrder = Order.mapInput(
   Order.Struct({
     label: Order.String,
@@ -334,7 +336,7 @@ function ProjectPathInput(props: {
 }
 
 function useBrowsePathInput(
-  environment: EnvironmentOption | null,
+  environment: BrowsedEnvironment | null,
   pinnedDirectoryName = "",
   cloneDirectoryPath = pinnedDirectoryName,
 ) {
@@ -519,7 +521,9 @@ function EmptyEnvironmentState() {
 
   return (
     <View className="items-center gap-3 rounded-2xl bg-grouped-card px-5 py-8">
-      <Text className="text-center text-lg font-zerocode-bold">{gt("Environment unavailable")}</Text>
+      <Text className="text-center text-lg font-zerocode-bold">
+        {gt("Environment unavailable")}
+      </Text>
       <Text className="text-center text-sm leading-normal text-foreground-muted">
         {gt("Start or reconnect an environment before adding a project.")}
       </Text>
@@ -1059,7 +1063,7 @@ export function AddProjectRepositoryScreen(props: {
 }
 
 function FolderBrowser(props: {
-  readonly environment: EnvironmentOption;
+  readonly environment: BrowsedEnvironment;
   readonly pathInput: string;
   readonly setPathInput: (path: string) => void;
   readonly navigateToBrowsePath: (input: {
@@ -1537,6 +1541,61 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
       ) : (
         <EmptyEnvironmentState />
       )}
+    </AddProjectShell>
+  );
+}
+
+/** Picks a folder on an environment's machine. It can be one that does not exist yet. */
+export function ChooseFolderScreen(props: {
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly description: string;
+  /** The folder shown until one is typed or opened. */
+  readonly start: string;
+  readonly onChoose: (path: string) => Promise<void>;
+}) {
+  const config = useServerConfigs().get(props.environmentId);
+  const environment: BrowsedEnvironment = {
+    environmentId: props.environmentId,
+    platform: platformFromOs(config?.environment.platform.os),
+    baseDirectory: props.start,
+  };
+  const { isBrowseNavigating, navigateToBrowsePath, pathInput, setPathInput } =
+    useBrowsePathInput(environment);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const gt = useGT();
+
+  const submitPath = async () => {
+    if (isBrowseNavigating || isSubmitting) return;
+    const resolved = resolveAddProjectPath(
+      { rawPath: pathInput, currentProjectCwd: null, platform: environment.platform },
+      m,
+    );
+    setError(resolved.ok ? null : resolved.error);
+    if (!resolved.ok) return;
+    setIsSubmitting(true);
+    await props.onChoose(resolved.path);
+    setIsSubmitting(false);
+  };
+
+  return (
+    <AddProjectShell title={props.title}>
+      <Text className="text-sm text-foreground-muted">{props.description}</Text>
+      {error ? <ErrorBanner message={error} /> : null}
+      <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
+      <PrimaryActionButton
+        label={gt("Use folder")}
+        disabled={isBrowseNavigating}
+        loading={isSubmitting}
+        onPress={submitPath}
+      />
+      <FolderBrowser
+        environment={environment}
+        navigateToBrowsePath={navigateToBrowsePath}
+        pathInput={pathInput}
+        setPathInput={setPathInput}
+      />
     </AddProjectShell>
   );
 }

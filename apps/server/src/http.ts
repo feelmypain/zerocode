@@ -536,7 +536,7 @@ const layerUntracedRequests = Layer.succeed(HttpMiddleware.TracerDisabledWhen)((
 });
 
 // Signed URLs carry their bearer token in the path; spans and request logs record it as REDACTED.
-const SIGNED_URL_ROUTE_OPTIONS = { redactedParams: ["*"] };
+export const SIGNED_URL_ROUTE_OPTIONS = { redactedParams: ["*"] };
 
 export const withUntracedRequests = Layer.provide(layerUntracedRequests);
 

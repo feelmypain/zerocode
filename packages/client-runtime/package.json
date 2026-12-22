@@ -255,6 +255,10 @@
       "types": "./src/state/attachmentUploads.ts",
       "default": "./src/state/attachmentUploads.ts"
     },
+    "./state/data-transfer": {
+      "types": "./src/state/dataTransfer.ts",
+      "default": "./src/state/dataTransfer.ts"
+    },
     "./text-paste": {
       "types": "./src/textPaste.ts",
       "default": "./src/textPaste.ts"

@@ -81,6 +81,12 @@ You can also ask an agent to organize a Super Project. Review the proposed folde
 
 [Review changes across repositories](./docs/user/multi-repo-projects.md) · [Use worktrees and pull requests](./docs/user/source-control.md) · [Preview project selection](./.github/readme/app-super-project-organize.png)
 
+## Move to another computer
+
+Open **Settings → Maintenance** and export your threads, projects and settings to one file. Import it on the new computer, check where each project goes and restart. The data it replaces is kept, so you can switch back.
+
+The file is not encrypted and does not include project folders, sign-ins or API keys. [See what moves and how to do it from the command line](./docs/user/move-to-another-computer.md).
+
 ## Terminal UI
 
 Run `zerocode cli` from a shell, tmux pane or Neovim terminal. It finds your local server or starts one if needed.

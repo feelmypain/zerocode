@@ -240,6 +240,23 @@ $row = Select-TermiusCard @{ name = 'B'; label = 'B'; button = $button } $from
       }
     });
   });
+  it("keeps hosts that a data import put in place while the app was running", async () => {
+    await isolated(async (directory) => {
+      const workspace = createSshWorkspace({ directory, desktop: true });
+      await workspace.request("owner", { type: "saveHost", host });
+      const file = NodePath.join(directory, "workspace", "catalog.json");
+      const imported = { ...host, id: "imported", label: "Imported server" };
+      await NodeFSP.writeFile(file, JSON.stringify({ hosts: [imported], groups: [], keys: [] }));
+      await NodeFSP.utimes(file, 1, 1);
+
+      const added = { ...host, id: "added" };
+      await workspace.request("owner", { type: "saveHost", host: added });
+      const saved = JSON.parse(await NodeFSP.readFile(file, "utf8"));
+      expect(saved.hosts.map((item: SshHost) => item.id)).toEqual(["imported", "added"]);
+      workspace.dispose();
+    });
+  });
+
   it("uses a single executable path for portable OpenSSH, including Git for Windows", async () => {
     await isolated(async (directory) => {
       const relay = await openAskpass(directory, "OpenSSH_10.6p2", async () => null);

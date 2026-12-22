@@ -51,7 +51,12 @@ export const serverClient = Effect.fn("RunningServer.serverClient")(function* (
 ) {
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
   const session = yield* Effect.acquireRelease(
-    environmentAuth.issueSession({ scopes, subject: "cli", label: "zerocode cli", ttl: SESSION_TTL }),
+    environmentAuth.issueSession({
+      scopes,
+      subject: "cli",
+      label: "zerocode cli",
+      ttl: SESSION_TTL,
+    }),
     ({ sessionId }) => environmentAuth.revokeSession(sessionId).pipe(Effect.ignore({ log: true })),
   );
   return yield* HttpApiClient.make(EnvironmentHttpApi, {
@@ -104,6 +109,9 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <A, 
     ServerOwnership.acquireServerOwnership(serverRuntimeStatePath).pipe(
       Effect.provide(ProcessRunner.layer),
       Effect.catchTags({ ServerAlreadyRunningError: ifServerRuns }),
+      // Else the change would go into data that the next server start puts aside.
+      Effect.andThen(Effect.promise(() => import("../dataTransfer/swapData.ts"))),
+      Effect.andThen(({ runPlannedSwap }) => runPlannedSwap()),
       Effect.andThen(locally),
       // The lock proves the recorded server is gone; drop its record once the change lands.
       Effect.tap(() => clearPersistedServerRuntimeState(serverRuntimeStatePath)),
