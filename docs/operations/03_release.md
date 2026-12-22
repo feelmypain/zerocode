@@ -14,6 +14,7 @@ Unified release workflow: `.github/workflows/release.yml`. Beta is a product lab
 
 - **Server self-update ordering:** Connected servers update to the exact client version by downloading the GitHub Release CLI archive (or `npx zerocode@<version>`). Keep the release graph order strictly: `release` (CLI archives + `SHA256SUMS` + desktop installers) → `publish_cli` (`zerocode` npm launcher) → `deploy_web` (hosted channel alias). Never publish clients before the archives and npm launcher exist.
 - **Standalone CLI archives & Node pin:** `engines.node` in root `package.json` must stay exact (Node SEA builds reject mismatches). There is no macOS x64 CLI archive (SEA is unsupported there; x64 desktop uses Electron).
+- **Missing Macs:** GitHub cancels a job that gets no machine within about 15 minutes, which is common for Apple Silicon at US peak hours. `release-retry.yml` requests only those jobs again for about six hours and keeps the finished builds, so don't push the tag again. If it gives up, use **Re-run failed jobs** on the run.
 - **Smoke fixture:** `scripts/fixtures/desktop-launch` is intentionally an old SQLite snapshot to verify forward migrations on packaged builds—never regenerate it on schema changes.
 - **Hosted web & marketing:** Vercel Git auto-deployments stay disabled (`apps/{web,marketing}/vercel.ts`). Releases build with `--skip-domain` and alias custom web/marketing domains only when configured via workflow variables.
 
