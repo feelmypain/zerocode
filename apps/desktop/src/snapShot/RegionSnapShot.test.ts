@@ -55,6 +55,24 @@ it("rejects when the child exits before replying", async () => {
   await expect(capture).rejects.toThrow(/helper exited/);
 });
 
+it("does not rewarm a pool cooled while the capture was in flight", async () => {
+  const fake = fakeChild();
+  const start = vi.fn(() => startRegionSnapShotProcess("worker.cjs", () => fake.child));
+  const pool = makeRegionSnapShotPool("worker.cjs", start);
+  pool.warm();
+  const capture = pool.capture(region);
+  pool.cool();
+  fake.emit("ready");
+  await Promise.resolve();
+  fake.emit({ type: "result", width: 2, height: 1, png: "AA==" });
+
+  await expect(capture).resolves.toMatchObject({ width: 2, height: 1 });
+  expect(start).toHaveBeenCalledTimes(1);
+  pool.warm();
+  expect(start).toHaveBeenCalledTimes(2);
+  pool.close();
+});
+
 it("cancels a pending capture on close and kills the child", async () => {
   const fake = fakeChild();
   const child = startRegionSnapShotProcess("worker.cjs", () => fake.child);
