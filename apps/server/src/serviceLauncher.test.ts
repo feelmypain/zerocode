@@ -545,7 +545,9 @@ setInterval(() => {}, 1_000);
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-xdg-" });
+        const root = yield* fs.makeTempDirectoryScoped({
+          prefix: "zerocode-service-launcher-xdg-",
+        });
         const home = path.join(root, "home");
         const managerUnitDir = path.join(home, ".config", "systemd", "user");
         const unitPath = path.join(managerUnitDir, "zerocode.service");
@@ -648,7 +650,9 @@ setInterval(() => {}, 1_000);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-migrate-" });
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "zerocode-service-launcher-migrate-",
+      });
       const statePath = path.join(root, "runtime", "service-state.json");
       const activeVersion = "0.0.43-nightly.20260919.1962+build.1";
       const versionDir = path.join(root, "runtime", "versions", activeVersion);
@@ -681,7 +685,9 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-space-" });
+      const parent = yield* fs.makeTempDirectoryScoped({
+        prefix: "zerocode-service-launcher-space-",
+      });
       const root = path.join(parent, "ZeroCode data ");
       const versionDir = path.join(root, "runtime", "versions", "1.0.0");
       yield* writeFakeRuntime(
@@ -711,7 +717,9 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-reject-" });
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "zerocode-service-launcher-reject-",
+      });
       const statePath = path.join(root, "runtime", "service-state.json");
       yield* writeFakeRuntime(
         fs,
@@ -753,7 +761,9 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-layout-" });
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "zerocode-service-launcher-layout-",
+      });
       const statePath = path.join(root, "runtime", "service-state.json");
       const contents = '{ "protocol": 2, "activeVersion": "1.0.0" }';
       yield* fs.makeDirectory(path.dirname(statePath), { recursive: true });
@@ -774,7 +784,9 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-restart-" });
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "zerocode-service-launcher-restart-",
+      });
       const statePath = path.join(root, "runtime", "service-state.json");
       const restartPending = path.join(root, "runtime", SERVICE_RESTART_PENDING_FILE);
       yield* writeFakeRuntime(
@@ -819,7 +831,9 @@ process.exit(0);
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-repoint-" });
+        const root = yield* fs.makeTempDirectoryScoped({
+          prefix: "zerocode-service-launcher-repoint-",
+        });
         const statePath = path.join(root, "runtime", "service-state.json");
         yield* writeFakeRuntime(
           fs,
@@ -913,7 +927,9 @@ process.exit(0);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-alias-" });
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "zerocode-service-launcher-alias-",
+      });
       const alias = path.join(root, "alias");
       yield* fs.symlink(root, alias);
       const statePath = path.join(root, "runtime", "service-state.json");
@@ -954,75 +970,77 @@ process.exit(0);
     }),
   );
 
-  it.effect("waits without exiting and restarts once the other owner releases the ZeroCode home", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-reclaim-" });
-      const statePath = path.join(root, "runtime", "service-state.json");
-      const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
-      yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
-      yield* writeFakeRuntime(
-        fs,
-        path,
-        path.join(root, "runtime", "versions", "1.0.0"),
-        [
-          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
-          `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
-          `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
-          'process.send("owner");',
-          "setInterval(() => {}, 1_000);",
-        ].join("\n"),
-      );
-      yield* Effect.promise(() =>
-        writeServiceState(statePath, {
-          protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.0.0",
-        }),
-      );
-      using otherOwner = new NodeSqlite.DatabaseSync(ownerPath);
-      otherOwner.exec("BEGIN EXCLUSIVE;");
-      const refused = Promise.withResolvers<void>();
-      const owned = Promise.withResolvers<void>();
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
-            if (String(chunk).includes("owns this ZeroCode home")) refused.resolve();
-            return true;
+  it.effect(
+    "waits without exiting and restarts once the other owner releases the ZeroCode home",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-reclaim-" });
+        const statePath = path.join(root, "runtime", "service-state.json");
+        const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
+        yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
+        yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "versions", "1.0.0"),
+          [
+            `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
+            `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
+            `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
+            'process.send("owner");',
+            "setInterval(() => {}, 1_000);",
+          ].join("\n"),
+        );
+        yield* Effect.promise(() =>
+          writeServiceState(statePath, {
+            protocol: SERVICE_LAUNCHER_PROTOCOL,
+            activeVersion: "1.0.0",
           }),
-        ),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          spawnHook.current = (child) => child.once("message", () => owned.resolve());
-        }),
-        () =>
+        );
+        using otherOwner = new NodeSqlite.DatabaseSync(ownerPath);
+        otherOwner.exec("BEGIN EXCLUSIVE;");
+        const refused = Promise.withResolvers<void>();
+        const owned = Promise.withResolvers<void>();
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+              if (String(chunk).includes("owns this ZeroCode home")) refused.resolve();
+              return true;
+            }),
+          ),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+        yield* Effect.acquireRelease(
           Effect.sync(() => {
-            spawnHook.current = undefined;
+            spawnHook.current = (child) => child.once("message", () => owned.resolve());
           }),
-      );
-      const spawnsBefore = spawnedChildren.length;
-      const launcher = new Launcher(
-        root,
-        yield* Effect.promise(() => readServiceState(statePath)),
-        { stateDirOwnerPollMs: 10 },
-      );
-      let completed = false;
-      const running = launcher.run().finally(() => {
-        completed = true;
-      });
-      yield* Effect.promise(() => refused.promise);
-      assert.isFalse(completed);
-      // An idle launcher must not make an SSH launch wait for a server it is not starting.
-      assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
-      otherOwner.close();
-      yield* Effect.promise(() => owned.promise);
-      assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
-      yield* Effect.promise(() => launcher.stop("SIGTERM"));
-      yield* Effect.promise(() => running);
-      assert.strictEqual(spawnedChildren.length - spawnsBefore, 2);
-    }),
+          () =>
+            Effect.sync(() => {
+              spawnHook.current = undefined;
+            }),
+        );
+        const spawnsBefore = spawnedChildren.length;
+        const launcher = new Launcher(
+          root,
+          yield* Effect.promise(() => readServiceState(statePath)),
+          { stateDirOwnerPollMs: 10 },
+        );
+        let completed = false;
+        const running = launcher.run().finally(() => {
+          completed = true;
+        });
+        yield* Effect.promise(() => refused.promise);
+        assert.isFalse(completed);
+        // An idle launcher must not make an SSH launch wait for a server it is not starting.
+        assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+        otherOwner.close();
+        yield* Effect.promise(() => owned.promise);
+        assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+        yield* Effect.promise(() => launcher.stop("SIGTERM"));
+        yield* Effect.promise(() => running);
+        assert.strictEqual(spawnedChildren.length - spawnsBefore, 2);
+      }),
   );
 
   it.effect(
@@ -1031,7 +1049,9 @@ process.exit(0);
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-reclaim-update-" });
+        const root = yield* fs.makeTempDirectoryScoped({
+          prefix: "zerocode-service-reclaim-update-",
+        });
         const statePath = path.join(root, "runtime", "service-state.json");
         const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
         const databasePath = path.join(root, "userdata", "state.sqlite");
@@ -1465,7 +1485,9 @@ if (context.update?.status === "pending") {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-rollback-" });
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "zerocode-service-launcher-rollback-",
+      });
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       const observationsPath = path.join(root, "environment-observations.jsonl");
@@ -1636,7 +1658,9 @@ if (context.update?.status === "pending") {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-online-" });
+        const root = yield* fs.makeTempDirectoryScoped({
+          prefix: "zerocode-service-launcher-online-",
+        });
         const statePath = path.join(root, "runtime", "service-state.json");
         const databasePath = path.join(root, "userdata", "state.sqlite");
         const observationsPath = path.join(root, "observations.json");
@@ -1753,7 +1777,9 @@ if (context.update?.status === "pending") {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-space-" });
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "zerocode-service-launcher-space-",
+      });
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       const replyPath = path.join(root, "rejection.txt");
@@ -2061,7 +2087,9 @@ setInterval(() => {}, 1_000);
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-orphan-" });
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "zerocode-service-launcher-orphan-",
+      });
       const databasePath = path.join(root, "state.sqlite");
       yield* writeSparseFile(databasePath, 10 * 1024 ** 3);
       const backupRoot = path.join(root, "runtime", "db-backup");
@@ -2086,11 +2114,164 @@ setInterval(() => {}, 1_000);
     }),
   );
 
+  it.effect.each(["copies", "rejects clone flags"] as const)(
+    "keeps WAL commits in the backup when another process closes the database mid-copy and cp %s",
+    (cp) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({
+          prefix: "zerocode-service-backup-bystander-",
+        });
+        const statePath = path.join(root, "runtime", "service-state.json");
+        const dbPath = path.join(root, "userdata", "state.sqlite");
+        yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
+
+        // A server stopped with its latest commits only in the WAL.
+        const server = new NodeSqlite.DatabaseSync(dbPath);
+        server.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+        server.exec(
+          "CREATE TABLE events (payload TEXT); INSERT INTO events VALUES ('checkpointed');",
+        );
+        server.exec("PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO events VALUES ('only in WAL');");
+        for (const suffix of ["", "-wal", "-shm"]) {
+          yield* fs.copyFile(`${dbPath}${suffix}`, `${dbPath}${suffix}.left`);
+        }
+        server.close();
+        for (const suffix of ["", "-wal", "-shm"]) {
+          yield* fs.rename(`${dbPath}${suffix}.left`, `${dbPath}${suffix}`);
+        }
+
+        // A CLI command such as `zerocode auth session issue` opens and closes the database mid-copy.
+        const bin = path.join(root, "bin");
+        yield* fs.makeDirectory(bin, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(bin, "cp"),
+          `#!${process.execPath}
+const { copyFileSync } = require("node:fs");
+const args = process.argv.slice(2);
+const [source, destination] = args.slice(-2);
+const rejected = ${cp === "rejects clone flags"} && args.length > 2;
+if (!rejected) copyFileSync(source, destination);
+if (destination.endsWith("/database") || destination.endsWith("/database-wal")) {
+  const bystander = new (require("node:sqlite").DatabaseSync)(source.replace(/-wal$/, ""));
+  bystander.prepare("SELECT count(*) FROM sqlite_schema").get();
+  bystander.close();
+}
+process.exit(rejected ? 1 : 0);
+`,
+        );
+        yield* fs.chmod(path.join(bin, "cp"), 0o755);
+        // The launcher only shells out to cp on Linux and macOS.
+        vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+
+        const childSource = `
+const context = JSON.parse(process.env.ZEROCODE_SERVICE_LAUNCHER_CONTEXT);
+process.exit(context.update?.status === "pending" ? 1 : 0);
+`;
+        for (const version of ["1.0.0", "1.1.0"]) {
+          yield* writeFakeRuntime(
+            fs,
+            path,
+            path.join(root, "runtime", "versions", version),
+            childSource,
+          );
+        }
+        const pending = {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+          update: {
+            id: "update-1",
+            fromVersion: "1.0.0",
+            targetVersion: "1.1.0",
+            dbPath,
+            status: "pending",
+          },
+        } as const;
+        yield* Effect.promise(() => writeServiceState(statePath, pending));
+        const launcher = new Launcher(root, pending, {
+          backupSpaceProbe: { canClone: async () => false },
+        });
+        yield* Effect.promise(() =>
+          launcher.run().then(
+            () => Promise.reject(new Error("launcher unexpectedly completed")),
+            () => Promise.resolve(),
+          ),
+        );
+
+        const state = yield* Effect.promise(() => readServiceState(statePath));
+        assert.equal(state.update?.status, "rolled-back");
+        const restored = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          assert.deepEqual(
+            restored
+              .prepare("SELECT payload FROM events ORDER BY rowid")
+              .all()
+              .map((row) => row.payload),
+            ["checkpointed", "only in WAL"],
+          );
+        } finally {
+          restored.close();
+        }
+      }),
+  );
+
+  it.effect("logs why the pre-update database backup failed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-backup-failed-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const dbPath = path.join(root, "userdata", "missing.sqlite");
+      for (const version of ["1.0.0", "1.1.0"]) {
+        yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "versions", version),
+          "process.exit(0);",
+        );
+      }
+      const pending = {
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "1.0.0",
+        update: {
+          id: "update-1",
+          fromVersion: "1.0.0",
+          targetVersion: "1.1.0",
+          dbPath,
+          status: "pending",
+        },
+      } as const;
+      yield* Effect.promise(() => writeServiceState(statePath, pending));
+      const logPath = path.join(root, "launcher.log");
+      const output = NodeFS.openSync(logPath, "a");
+      const launcher = new Launcher(root, pending, {
+        backupSpaceProbe: { canClone: async () => false },
+        output,
+      });
+      yield* Effect.promise(() => launcher.run().catch(() => undefined)).pipe(
+        Effect.ensuring(Effect.sync(() => NodeFS.closeSync(output))),
+      );
+
+      const state = yield* Effect.promise(() => readServiceState(statePath));
+      assert.equal(state.update?.status, "failed");
+      assert.equal(
+        state.update?.status === "failed" ? state.update.reason : undefined,
+        "db-backup-failed",
+      );
+      const log = yield* fs.readFileString(logPath);
+      assert.include(log, "Backing up the database before the update failed: ENOENT");
+    }),
+  );
+
   it.effect("checks database backup space against clone or full-copy needs", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-service-launcher-blocker-" });
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "zerocode-service-launcher-blocker-",
+      });
       const databasePath = path.join(root, "state.sqlite");
       yield* writeSparseFile(databasePath, 10 * 1024 ** 3);
       const check = (free: number, cloneable: boolean) =>

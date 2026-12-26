@@ -10,6 +10,7 @@ import {
   environmentThemeFileHasColors,
 } from "@zerocode/contracts";
 import { fromJsonStringPretty, fromLenientJson } from "@zerocode/shared/schemaJson";
+import { themeCssLoadsRemoteFiles } from "@zerocode/shared/themeCss";
 import { BUILT_IN_THEME_IDS, UNPUBLISHABLE_THEME_IDS } from "@zerocode/shared/themePalettes";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -25,6 +26,8 @@ import { writeFileStringAtomically } from "@zerocode/shared/atomicWrite";
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import {
+  CSS_LOADS_FILES,
+  EnvironmentThemeRefusedError,
   MAX_THEME_FILE_BYTES,
   readPublishedThemes,
   readThemeFileGuarded,
@@ -317,6 +320,12 @@ const publishThemeFile = Effect.fn(function* (input: {
   // Match watcher validation so published files will not be skipped.
   if (!isEnvironmentThemeId(themeId) || UNPUBLISHABLE_THEME_IDS.has(themeId)) {
     return yield* new ThemeFileIdInvalidError({ themeId, filePath: input.filePath });
+  }
+  if (decoded.value.css !== undefined && themeCssLoadsRemoteFiles(decoded.value.css)) {
+    return yield* new EnvironmentThemeRefusedError({
+      themeId,
+      problem: CSS_LOADS_FILES,
+    });
   }
 
   const destinationPath = path.join(input.themesDir, `${themeId}.json`);

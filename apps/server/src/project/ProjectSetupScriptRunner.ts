@@ -560,8 +560,8 @@ export const make = Effect.gen(function* () {
       terminalId,
       onStartupPrompt: observed?.flushPartialLine ?? Effect.void,
     });
-    const { completionShell, commandLine } = yield* Effect.gen(function* () {
-      const shell = yield* terminalManager
+    const { completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
+      const { shell, shellPid } = yield* terminalManager
         .open({
           threadId: input.threadId,
           terminalId,
@@ -571,10 +571,11 @@ export const make = Effect.gen(function* () {
           env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
         })
         .pipe(
-          Effect.andThen(() =>
-            terminalManager
-              .getShell({ threadId: input.threadId, terminalId })
-              .pipe(Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) })),
+          Effect.flatMap(({ pid }) =>
+            terminalManager.getShell({ threadId: input.threadId, terminalId }).pipe(
+              Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) }),
+              Effect.map((shell) => ({ shell, shellPid: pid })),
+            ),
           ),
           Effect.mapError(
             (cause) =>
@@ -587,7 +588,7 @@ export const make = Effect.gen(function* () {
         );
       if (shell === null) {
         yield* observed?.abandon ?? Effect.void;
-        return { completionShell: null, commandLine: null };
+        return { completionShell: null, commandLine: null, shellPid };
       }
       const completionShell = resolveCompletionShell(shell);
       let commandLine = script.command;
@@ -603,7 +604,7 @@ export const make = Effect.gen(function* () {
         );
       }
       echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
-      return { completionShell, commandLine };
+      return { completionShell, commandLine, shellPid };
     }).pipe(
       Effect.onError(() =>
         Effect.sync(() => {
@@ -649,13 +650,26 @@ export const make = Effect.gen(function* () {
       Effect.onInterrupt(() =>
         Fiber.interrupt(commandWriter).pipe(
           Effect.andThen(Effect.sync(() => readiness.unsubscribe())),
-          Effect.andThen(terminalManager.close({ threadId: input.threadId, terminalId })),
+          Effect.andThen(
+            shellPid === null
+              ? Effect.void
+              : terminalManager.close({
+                  threadId: input.threadId,
+                  terminalId,
+                  expectedPid: shellPid,
+                }),
+          ),
           Effect.ignore,
         ),
       ),
+      // A later run may have replaced this shell; only the one this run opened is closed.
       Effect.tap(({ exitCode }) =>
-        exitCode === 0
-          ? terminalManager.closeIdle({ threadId: input.threadId, terminalId })
+        exitCode === 0 && shellPid !== null
+          ? terminalManager.closeIdle({
+              threadId: input.threadId,
+              terminalId,
+              expectedPid: shellPid,
+            })
           : Effect.void,
       ),
     );

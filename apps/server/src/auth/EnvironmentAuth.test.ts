@@ -36,7 +36,9 @@ const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Servic
         port: TEST_SERVER_PORT,
       } satisfies ServerConfig.ServerConfig["Service"];
     }),
-  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "zerocode-auth-server-test-" })));
+  ).pipe(
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "zerocode-auth-server-test-" })),
+  );
 
 const layerEnvironmentAuth = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
   EnvironmentAuth.layer.pipe(
@@ -590,6 +592,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         yield* TestClock.adjust("30 days");
         expect(yield* use(used)).toBe("refused");
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
+    it.effect("issues no pairing credential to a session that was revoked", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const { sessionId } = yield* serverAuth.issueSession();
+        yield* serverAuth.issuePairingCredential({}, sessionId);
+        yield* serverAuth.createPairingLink({ callerSessionId: sessionId });
+        const pairingLinks = yield* serverAuth.listPairingLinks();
+        yield* serverAuth.revokeSession(sessionId);
+
+        for (const refused of [
+          serverAuth.issuePairingCredential({}, sessionId).pipe(Effect.asVoid),
+          serverAuth.createPairingLink({ callerSessionId: sessionId }).pipe(Effect.asVoid),
+        ]) {
+          expect((yield* Effect.flip(refused))._tag).toBe("ServerAuthInvalidCredentialError");
+        }
+        expect(yield* serverAuth.listPairingLinks()).toHaveLength(pairingLinks.length);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
     it.effect("preserves pairing grants after rejecting scopes they do not grant", () =>
