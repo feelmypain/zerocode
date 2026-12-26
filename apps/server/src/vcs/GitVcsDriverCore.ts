@@ -73,7 +73,11 @@ const branchBaseConfigKey = (branch: string) => `branch.${branch}.zerocode-merge
  */
 const legacyBranchBaseConfigKey = (branch: string) => `branch.${branch}.gh-merge-base`;
 // Differently named upstreams are bases, not publish targets; pushing HEAD there would write features to shared branches.
-const isAliasOfUpstreamHead = (branch: string, upstreamBranch: string, upstreamRef: string) =>
+export const isAliasOfUpstreamHead = (
+  branch: string,
+  upstreamBranch: string,
+  upstreamRef: string,
+) =>
   branch === upstreamBranch ||
   (branch.endsWith(`/${upstreamBranch}`) && upstreamRef.endsWith(`/${branch}`));
 const gitProcesses = Semaphore.makeUnsafe(8);
@@ -579,6 +583,25 @@ const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string
     "Another Git process kept the repository's config locked. Wait for it to finish, then retry.",
 };
 
+// Hook output reaches stderr unprefixed or as its own `error:` lines, so only Git's Trace2 exit
+// record can tell that a pre-push hook stopped the push.
+function watchPrePushHook(progress: GitVcsDriver.ExecuteGitProgress | undefined) {
+  let failedDetail: string | null = null;
+  return {
+    progress: {
+      ...progress,
+      onHookFinished: (hook) => {
+        if (hook.hookName === "pre-push" && !hook.nested && hook.exitCode !== 0) {
+          const status = hook.exitCode === null ? "failed" : `exited with status ${hook.exitCode}`;
+          failedDetail = `The pre-push hook ${status}. Push this branch from a terminal to see its output.`;
+        }
+        return progress?.onHookFinished?.(hook) ?? Effect.void;
+      },
+    } satisfies GitVcsDriver.ExecuteGitProgress,
+    failedDetail: () => failedDetail,
+  };
+}
+
 function gitFailureDetail(reason: GitCommandFailureReason | null): string {
   return (
     (reason === null ? undefined : GIT_FAILURE_REASON_DETAILS[reason]) ??
@@ -599,6 +622,8 @@ const SSH_TRANSPORT_REFUSAL_PATTERN =
 
 function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
   const diagnostics = stderr
+    // `color.ui`/`color.push` set to always put color codes before Git's diagnostic prefixes.
+    .replace(/\u001b\[[0-9;]*m/g, "")
     .split(/\r?\n/)
     .filter(
       (line) =>
@@ -687,15 +712,37 @@ function isMissingWorktreeStderr(stderr: string): boolean {
   );
 }
 
-// Checkout stderr lists the blocking file paths, so only this fixed diagnosis
+// Checkout stderr lists the blocking file paths, so only these fixed diagnoses
 // may replace the generic failure message.
-const CHECKOUT_LOCAL_CHANGES_PATTERN =
-  /^error: Your local changes to the following files would be overwritten by checkout:/m;
+const CHECKOUT_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /^error: Your local changes to the following files would be overwritten by checkout:/m,
+    "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again.",
+  ],
+  [
+    /^error: (?:The following untracked working tree files would be (?:overwritten|removed) by checkout|Updating the following directories would lose untracked files in them):/m,
+    "Untracked files would be overwritten by switching branches. Commit, move, or delete them, then switch again.",
+  ],
+  [
+    /^error: you need to resolve your current index first/m,
+    "There are unresolved conflicts. Resolve them and finish any merge, rebase, or similar operation in progress, or abort it, then switch again.",
+  ],
+  // The same prefix also reports permission errors, which waiting cannot fix.
+  [
+    /^(?:error|fatal): (?:cannot lock ref '.+': )?Unable to create '.+\.lock': File exists/m,
+    "Another Git operation or a stale lock is blocking the switch. Wait for Git to finish, or check the repository on the server, then switch again.",
+  ],
+];
 
-function checkoutFailureDetail(stderr: string): string {
-  return CHECKOUT_LOCAL_CHANGES_PATTERN.test(stderr)
-    ? "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again."
-    : "git checkout failed";
+function checkoutFailureDetail(stderr: string, reason: GitCommandFailureReason | null): string {
+  if (reason === "branch_checked_out_in_worktree") {
+    return "This branch is already checked out in another worktree. Use that worktree, switch its branch, or remove it first.";
+  }
+  return (
+    CHECKOUT_FAILURE_DETAILS.find(([pattern]) => pattern.test(stderr))?.[1] ??
+    (reason === null ? undefined : GIT_FAILURE_REASON_DETAILS[reason]) ??
+    "git checkout failed"
+  );
 }
 
 // Fetch stderr can carry credentials; persist only fixed diagnoses or generic failures.
@@ -817,7 +864,29 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
     prefix: `zerocode-git-trace2-${process.pid}-`,
     suffix: ".json",
   });
-  const hookStartByChildKey = new Map<string, { hookName: string; startedAtMs: number }>();
+  const hookStartByChildKey = new Map<
+    string,
+    { hookName: string; startedAtMs: number; sid: string | undefined; nested: boolean }
+  >();
+  // A hook is nested when its Git's session descends from one already seen (`<parent>/<child>`), or
+  // when another session's hook is still running (a hook's Git that dropped the parent SID). The
+  // first session is not assumed to be the command: a `git` wrapper may run Git before the push.
+  const seenSids = new Set<string>();
+  const isNestedHook = (sid: string | undefined): boolean => {
+    if (typeof sid === "string") {
+      for (const seenSid of seenSids) {
+        if (sid.startsWith(`${seenSid}/`)) {
+          return true;
+        }
+      }
+    }
+    for (const activeHook of hookStartByChildKey.values()) {
+      if (activeHook.sid !== sid) {
+        return true;
+      }
+    }
+    return false;
+  };
   const traceTailState = yield* Ref.make<TraceTailState>({
     processedChars: 0,
     remainder: "",
@@ -839,6 +908,10 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
     }
 
     const event = traceRecord.success.event;
+    const sid = typeof traceRecord.success.sid === "string" ? traceRecord.success.sid : undefined;
+    if (sid !== undefined) {
+      seenSids.add(sid);
+    }
     const childKey = trace2ChildKey(traceRecord.success);
     if (childKey === null) {
       return;
@@ -856,7 +929,12 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
         return;
       }
       const now = yield* DateTime.now;
-      hookStartByChildKey.set(childKey, { hookName, startedAtMs: DateTime.toEpochMillis(now) });
+      hookStartByChildKey.set(childKey, {
+        hookName,
+        startedAtMs: DateTime.toEpochMillis(now),
+        sid,
+        nested: isNestedHook(sid),
+      });
       yield* addCurrentSpanEvent("git.hook.started", {
         hookName,
       });
@@ -882,6 +960,7 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
           hookName: started.hookName,
           exitCode,
           durationMs,
+          nested: started.nested,
         });
       }
     }
@@ -1464,7 +1543,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const appendTruncationMarker = input.appendTruncationMarker ?? false;
 
       const runGitCommand = Effect.fn("runGitCommand")(function* () {
-        const trace2Monitor = yield* createTrace2Monitor(commandInput, input.progress).pipe(
+        // With allowNonZeroExit the caller classifies the failure, so it watches the hook itself.
+        const prePush =
+          input.pushes && !input.allowNonZeroExit ? watchPrePushHook(input.progress) : null;
+        const trace2Monitor = yield* createTrace2Monitor(
+          commandInput,
+          prePush?.progress ?? input.progress,
+        ).pipe(
           Effect.provideService(Path.Path, path),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.mapError(
@@ -1571,11 +1656,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         yield* trace2Monitor.flush;
 
         if (!input.allowNonZeroExit && exitCode !== 0) {
-          const reason = classifyGitFailure(stderr.text);
+          const detail = prePush?.failedDetail() ?? null;
+          const reason = detail === null ? classifyGitFailure(stderr.text) : "push_hook_failed";
           return yield* new GitCommandError({
             ...gitCommandContext(commandInput),
             ...(reason === null ? {} : { reason }),
-            detail: gitFailureDetail(reason),
+            detail: detail ?? gitFailureDetail(reason),
             exitCode,
             stdoutLength: stdout.text.length,
             stderrLength: stderr.text.length,
@@ -1675,6 +1761,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     args: readonly string[],
     options: ExecuteGitOptions = {},
   ): Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError> => {
+    const prePush = options.pushes ? watchPrePushHook(options.progress) : null;
+    const progress = prePush?.progress ?? options.progress;
     const run = execute({
       operation,
       cwd,
@@ -1690,7 +1778,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(options.keepLineCallbacksAfterTruncation
         ? { keepLineCallbacksAfterTruncation: true }
         : {}),
-      ...(options.progress ? { progress: options.progress } : {}),
+      ...(progress ? { progress } : {}),
       ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
       ...(options.pushes ? { pushes: true } : {}),
     });
@@ -1704,12 +1792,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (options.allowNonZeroExit || result.exitCode === 0) {
           return Effect.succeed(result);
         }
-        const reason = classifyGitFailure(result.stderr);
+        const detail = prePush?.failedDetail() ?? null;
+        const reason = detail === null ? classifyGitFailure(result.stderr) : "push_hook_failed";
         return Effect.fail(
           new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
-            detail: options.fallbackErrorDetail ?? gitFailureDetail(reason),
+            detail: options.fallbackErrorDetail ?? detail ?? gitFailureDetail(reason),
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
             stdoutLength: result.stdout.length,
             stderrLength: result.stderr.length,
@@ -7911,7 +8000,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             args: [...checkoutArgs, "--"],
           }),
           ...(reason === null ? {} : { reason }),
-          detail: checkoutFailureDetail(checkoutResult.stderr),
+          detail: checkoutFailureDetail(checkoutResult.stderr, reason),
           ...(checkoutResult.exitCode === null ? {} : { exitCode: checkoutResult.exitCode }),
           stdoutLength: checkoutResult.stdout.length,
           stderrLength: checkoutResult.stderr.length,

@@ -1,5 +1,5 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { errorDisplayMessage } from "@zerocode/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@zerocode/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -286,7 +286,9 @@ export function NewTaskBranchPickerRouteScreen() {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
           gt("Could not switch branch"),
-          errorDisplayMessage(error, m) ?? gt("The branch could not be checked out."),
+          gitCommandErrorDetail(error) ??
+            errorDisplayMessage(error, m) ??
+            gt("The branch could not be checked out."),
         );
       }
       return;
