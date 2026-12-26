@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   type AuthSessionState,
   type ProjectFileFailure,
+  type ProjectFileOperation,
   ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@zerocode/contracts";
@@ -247,10 +248,15 @@ describe("project query refresh", () => {
   it("confirms files from reads and preserves that identity until a definitive folder result", () => {
     const contents = file("# readme");
     const success = AsyncResult.success(contents);
-    const failure = (kind: ProjectFileFailure, cached = false) =>
+    const failure = (kind: ProjectFileFailure, cached = false, operation?: ProjectFileOperation) =>
       AsyncResult.failure(
         Cause.fail(
-          new ProjectReadFileError({ cwd: "/repo", relativePath: "src/preview.ts", failure: kind }),
+          new ProjectReadFileError({
+            cwd: "/repo",
+            relativePath: "src/preview.ts",
+            failure: kind,
+            ...(operation ? { operation } : {}),
+          }),
         ),
         { previousSuccess: cached ? Option.some(success) : Option.none() },
       );
@@ -260,8 +266,22 @@ describe("project query refresh", () => {
       ["binary file", failure("binary_file"), true, false, null],
       ["read success", success, true, false, contents],
       ["pending refresh", AsyncResult.waiting(success), true, false, contents],
-      ["transient refresh failure", failure("operation_failed", true), true, false, contents],
-      ["became a folder", failure("path_not_file", true), false, true, contents],
+      [
+        "transient refresh failure",
+        failure("operation_failed", true, "open"),
+        true,
+        false,
+        contents,
+      ],
+      // Kept contents would leave the editor live, and its autosave would recreate the file.
+      [
+        "renamed or deleted",
+        failure("operation_failed", true, "realpath-target"),
+        false,
+        false,
+        null,
+      ],
+      ["became a folder", failure("path_not_file", true), false, true, null],
     ] as const;
     const readAtom = Atom.make<
       AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError>

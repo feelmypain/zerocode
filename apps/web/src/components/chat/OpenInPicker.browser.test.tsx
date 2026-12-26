@@ -507,7 +507,7 @@ describe("panel editor picker", () => {
         },
       ],
     ]);
-    expect(menuItems().length).toBe(0);
+    await vi.waitFor(() => expect(menuItems().length).toBe(0));
   });
 
   it("opens a specific project in any editor via icon-menu presentation without claiming the favorite shortcut", async () => {

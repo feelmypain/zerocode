@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -1305,6 +1306,7 @@ describe("EnvironmentSupervisor", () => {
   const makeSilentSocketHarness = (options?: {
     readonly probe?: (attempt: number) => Effect.Effect<void, ConnectionAttemptError>;
     readonly checkHost?: (check: number) => ConnectionDriver.RouteCheck;
+    readonly hostCheckTakes?: Duration.Input;
   }) =>
     Effect.gen(function* () {
       const hostChecks = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -1315,6 +1317,7 @@ describe("EnvironmentSupervisor", () => {
         checkHost: (prepared) =>
           Ref.updateAndGet(hostChecks, (checks) => [...checks, prepared.target._tag]).pipe(
             Effect.map((checks) => options?.checkHost?.(checks.length) ?? "answered"),
+            Effect.tap(() => Effect.sleep(options?.hostCheckTakes ?? 0)),
           ),
       });
       return { ...harness, hostChecks };
@@ -1344,25 +1347,31 @@ describe("EnvironmentSupervisor", () => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("replaces a remote socket only after 2.5 seconds of silence", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeSilentSocketHarness();
-      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+  it.effect.each([
+    { hostCheckTakes: "0 millis", silentFor: 1_000 },
+    { hostCheckTakes: "200 millis", silentFor: 2_000 },
+    { hostCheckTakes: "1 second", silentFor: 2_500 },
+  ] as const)(
+    "replaces a remote socket after $silentFor ms of silence when its host answers in $hostCheckTakes",
+    ({ hostCheckTakes, silentFor }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeSilentSocketHarness({ hostCheckTakes });
+        const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
 
-      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
-      yield* harness.wake("application-active-probe");
-      yield* TestClock.adjust("2499 millis");
-      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("application-active-probe");
+        yield* TestClock.adjust(silentFor - 1);
+        expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
-      yield* TestClock.adjust("1 millis");
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 2,
-      );
-      expect(yield* Ref.get(harness.hostChecks)).toEqual(["RelayConnectionTarget"]);
-    }).pipe(Effect.provide(TestClock.layer())),
+        yield* TestClock.adjust("1 millis");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(yield* Ref.get(harness.hostChecks)).toEqual(["RelayConnectionTarget"]);
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("replaces a silent remote socket without the wait after a long resume", () =>
@@ -1459,12 +1468,12 @@ describe("EnvironmentSupervisor", () => {
 
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       yield* harness.wake("application-active-probe");
-      yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust("600 millis");
       yield* harness.wake("network-changed");
-      yield* TestClock.adjust("500 millis");
+      yield* TestClock.adjust("50 millis");
       yield* Ref.update(frames, (count) => count + 1);
-      // The running check sees the frame at 1.6 s, so a fresh one starts then.
-      yield* TestClock.adjust("2599 millis");
+      // The running check sees the frame at 0.7 s, so a fresh one starts then.
+      yield* TestClock.adjust("1049 millis");
       expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
       yield* TestClock.adjust("1 millis");

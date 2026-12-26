@@ -243,6 +243,15 @@ export function useProjectFilePickerQuery(
   };
 }
 
+/** A resolved path that only failed to open or read (busy, locked) may well read next time. */
+function rejectsPath(error: ProjectReadFileError) {
+  return (
+    error.failure !== "operation_failed" ||
+    error.operation === "realpath-target" ||
+    error.operation === "realpath-workspace-root"
+  );
+}
+
 export function useProjectFileQuery(
   environmentId: EnvironmentId,
   cwd: string,
@@ -263,16 +272,15 @@ export function useProjectFileQuery(
   const refresh = () => refreshAtom();
   const cause = failureCause(result);
   const readError = isProjectReadFileError(cause) ? cause : null;
-  // The host rejected this path (gone, renamed, now a folder); kept contents would autosave it back.
-  const readData = readError ? null : AsyncResult.getOrElse(result, () => null);
+  const pathRejected = readError !== null && rejectsPath(readError);
+  // Contents kept for a path that is gone, renamed or now a folder would autosave it back.
+  const readData = pathRejected ? null : AsyncResult.getOrElse(result, () => null);
   const isMissing = readData?.exists === false;
   const optimisticResult = useAtomValue(
     optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
   );
   const optimisticFile =
-    relativePath === null || (readError !== null && optimisticResult?.saved)
-      ? null
-      : optimisticResult;
+    relativePath === null || (pathRejected && optimisticResult?.saved) ? null : optimisticResult;
   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
   const isNotFile = readError?.failure === "path_not_file";
 

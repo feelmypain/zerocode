@@ -468,9 +468,21 @@ describe("chain selection and badge state", () => {
     ]);
   });
 
-  it("does not guess a parent when a head branch was reused", () => {
+  it("nests a follow-up under the open pull request when a closed one shares its head branch", () => {
     const links = [
       link(1, { snapshot: snapshot({ state: "merged", headBranch: "reused" }) }),
+      link(2, { snapshot: snapshot({ headBranch: "reused" }) }),
+      link(3, { snapshot: snapshot({ headBranch: "top", baseBranch: "reused" }) }),
+    ];
+    expect(resolveThreadPullRequestChains(links).map((chain) => chain.layers)).toEqual([
+      [links[0]],
+      [links[1], links[2]],
+    ]);
+  });
+
+  it("does not guess a parent when two open pull requests share a head branch", () => {
+    const links = [
+      link(1, { snapshot: snapshot({ headBranch: "reused" }) }),
       link(2, { snapshot: snapshot({ headBranch: "reused" }) }),
       link(3, { snapshot: snapshot({ headBranch: "top", baseBranch: "reused" }) }),
     ];
