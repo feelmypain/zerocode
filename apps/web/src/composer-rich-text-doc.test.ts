@@ -669,11 +669,11 @@ describe("composer rich text document model", () => {
   it.each([
     ["text\n---\nmore", "text\n---\nm".length, "text\n\n---\nm".length],
     ["before\n> quoted\nafter", "before\n> quoted\na".length, "before\n> quoted\n\na".length],
-    ["__x__\n---\nmore", "__x__\n---\nm".length, "**x**\n\n---\nm".length],
+    ["__x__\n---\nmore", "__x__\n---\nm".length, "__x__\n\n---\nm".length],
     [
       "*a*_b_\n> q\nx\n> q\nabcde",
       "*a*_b_\n> q\nx\n> q\na".length,
-      "*a*_b_\n> q\nx\n> q\na".length,
+      "*a*_b_\n> q\n\nx\n> q\n\na".length,
     ],
     ["a\n---\n", "a".length, "a".length],
   ])("restores a caret in the glued draft %j on the same character", (value, caret, settled) => {
@@ -682,6 +682,10 @@ describe("composer rich text document model", () => {
       markdownToFlat(map, serializedMarkdownOffset(value, map.value, offset));
     expect(restore(value.length)).toBe(map.docLength);
     expect(restore(caret)).toBe(markdownToFlat(map, settled));
+  });
+
+  it("leaves a caret unmapped when the serialized draft does not line up with it", () => {
+    expect(serializedMarkdownOffset("*a*_b_\n> q\nx", "*ab*\n> q\n\nx", 11)).toBe(11);
   });
 
   it.each([
@@ -1020,7 +1024,7 @@ describe("pasting into a path query", () => {
   );
 
   it("still styles the text after the path", () => {
-    const doc = paste("Open @", "src/__test__.tsx and **this**\n- [ ] then __that__");
+    const doc = paste("Open @", "src/__test__.tsx and **this**\n- [ ] then **that**");
     expect(boldText(doc)).toEqual(["this", "that"]);
     expect(doc.lastChild!.type.name).toBe("taskList");
     expect(serializeEditorDoc(doc).value).toBe(
@@ -1029,7 +1033,7 @@ describe("pasting into a path query", () => {
   });
 
   it("parses markdown after Escape dismisses the path query", () => {
-    const doc = paste("Open @", "__hello__ world", false);
+    const doc = paste("Open @", "**hello** world", false);
     expect(boldText(doc)).toEqual(["hello"]);
     expect(serializeEditorDoc(doc).value).toBe("Open @**hello** world");
   });
@@ -1041,9 +1045,9 @@ describe("pasting into a path query", () => {
   });
 
   it("parses markdown when the paste does not continue a path query", () => {
-    expect(boldText(paste("Open ", "__test__ now"))).toEqual(["test"]);
-    expect(boldText(paste("Open @a ", "__b__"))).toEqual(["b"]);
-    expect(boldText(paste("Open @", " __b__"))).toEqual(["b"]);
+    expect(boldText(paste("Open ", "**test** now"))).toEqual(["test"]);
+    expect(boldText(paste("Open @a ", "**b**"))).toEqual(["b"]);
+    expect(boldText(paste("Open @", " **b**"))).toEqual(["b"]);
   });
 
   it("keeps a path literal after a partly styled query", () => {
@@ -1064,7 +1068,12 @@ describe("pasting into a path query", () => {
       paragraph.copy(paragraph.content.cut(0, paragraph.content.size - 1)),
     ]);
     expect(chipLast.firstChild!.lastChild!.type.name).toBe("composer-mention");
-    expect(boldText(paste(chipLast, "__b__"))).toEqual(["b"]);
+    expect(boldText(paste(chipLast, "**b**"))).toEqual(["b"]);
+  });
+
+  it("sends pasted double underscores as pasted", () => {
+    const pasted = "#if defined(__i386__) || defined(__x86_64__)";
+    expect(serializeEditorDoc(paste("", pasted, false)).value).toBe(pasted);
   });
 });
 
@@ -1471,7 +1480,7 @@ describe("surroundSelectionWithMark", () => {
     const formatted = state.apply(tr!);
     const typed = ProseMirrorNode.fromJSON(
       schema,
-      buildDocJson(`say ${marker}${selected}${marker} now`, (name) => ({
+      buildDocJson(expected, (name) => ({
         label: name,
         description: null,
       })),
