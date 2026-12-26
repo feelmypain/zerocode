@@ -21,7 +21,9 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ServerConfig from "../config.ts";
 
 function checkpointRefForThreadTurn(threadId: ThreadId, turnCount: number): CheckpointRef {
-  return CheckpointRef.make(`refs/zerocode/checkpoints/${Base64Url.encode(threadId)}/turn/${turnCount}`);
+  return CheckpointRef.make(
+    `refs/zerocode/checkpoints/${Base64Url.encode(threadId)}/turn/${turnCount}`,
+  );
 }
 
 const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
@@ -790,6 +792,39 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
             toCheckpointRef,
           }),
         ).toContain("later.txt");
+      }),
+    );
+
+    it.effect("writes and deletes checkpoint refs without running repository hooks", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        const checkpointStore = yield* CheckpointStore.CheckpointStore;
+        yield* initRepoWithCommit(tmp);
+        const head = yield* git(tmp, ["rev-parse", "HEAD"]);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const hookLog = NodePath.join(tmp, ".git", "hook.log");
+        const hooks = NodePath.join(tmp, ".git", "hooks");
+        const hook = NodePath.join(hooks, "reference-transaction");
+        yield* fileSystem.makeDirectory(hooks, { recursive: true });
+        yield* writeTextFile(hookLog, "");
+        yield* writeTextFile(hook, `#!/bin/sh\ncat >> '${hookLog}'\n`);
+        yield* fileSystem.chmod(hook, 0o755);
+        yield* git(tmp, ["config", "core.hooksPath", hooks]);
+        const ref = (name: string) => CheckpointRef.make(`refs/zerocode/test/hooks/${name}`);
+        const captured = ref("1");
+
+        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: captured });
+        yield* checkpointStore.captureHeadCheckpoint({ cwd: tmp, checkpointRef: ref("2"), head });
+        yield* checkpointStore.deleteCheckpointRefs({
+          cwd: tmp,
+          checkpointRefs: [captured, ref("2")],
+        });
+
+        expect(yield* git(tmp, ["for-each-ref", "refs/zerocode/"])).toBe("");
+        expect(yield* fileSystem.readFileString(hookLog)).toBe("");
+        // The hook does run for the user's own Git commands.
+        yield* git(tmp, ["update-ref", "refs/heads/user", "HEAD"]);
+        expect(yield* fileSystem.readFileString(hookLog)).toContain("refs/heads/user");
       }),
     );
   });
