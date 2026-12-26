@@ -2,7 +2,10 @@ import { EnvironmentId } from "@zerocode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
+
+import { ConnectionTransientError } from "../connection/model.ts";
 
 import {
   attachmentUploadError,
@@ -10,6 +13,8 @@ import {
   type AttachmentUploadError,
   type AttachmentUploadStatus,
 } from "./attachmentUploads.ts";
+
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 interface UploadRequest {
   readonly environmentId: EnvironmentId;
@@ -36,6 +41,7 @@ function createQueue(options: {
   ) => Effect.Effect<void, AttachmentUploadError>;
   readonly onChange: (statuses: Readonly<Record<string, AttachmentUploadStatus>>) => void;
   readonly concurrencyPerEnvironment?: number;
+  readonly address?: () => string;
 }) {
   return createAttachmentUploadRegistry<UploadRequest>({
     key: (candidate) => uploadKey(candidate.environmentId, candidate.attachment.id),
@@ -47,6 +53,8 @@ function createQueue(options: {
         catch: attachmentUploadError,
       }),
     ...(options.onUploaded ? { onUploaded: options.onUploaded } : {}),
+    ...(options.address ? { address: options.address } : {}),
+    isConnectionFailure: ({ cause }) => isConnectionTransientError(cause),
     onChange: options.onChange,
   });
 }
@@ -122,6 +130,57 @@ describe("attachment upload registry", () => {
     expect(local.attachment).toMatchObject({ fileUri: "file:///documents/offline-draft.pdf" });
     queue.dispose();
   });
+
+  it.effect("keeps a running upload through a lost connection and starts the others after it", () =>
+    Effect.gen(function* () {
+      const runs: Array<PromiseWithResolvers<string> & { readonly id: string }> = [];
+      const aborted: string[] = [];
+      let address = "http://lan";
+      const queue = createQueue({
+        upload: ({ attachment: { id } }, signal) => {
+          const run = { ...Promise.withResolvers<string>(), id };
+          signal.addEventListener("abort", () => aborted.push(id));
+          runs.push(run);
+          return run.promise;
+        },
+        onChange: () => {},
+        concurrencyPerEnvironment: 2,
+        address: () => address,
+      });
+      const ids = ["running", "broken", "waiting"];
+      const requests = ids.map((id) => request(id));
+      const statuses = () => ids.map((id) => queue.status(uploadKey(environmentId, id))?.status);
+      const disconnected = new Set([environmentId]);
+      queue.sync(requests);
+      queue.sync(requests, disconnected);
+      runs[1]!.reject(new ConnectionTransientError({ reason: "transport", detail: "Lost" }));
+      runs[0]!.resolve("uploaded");
+      yield* Effect.promise(() => queue.settled());
+      expect(aborted).toEqual([]);
+      expect(runs).toHaveLength(2);
+      expect(statuses()).toEqual(["ready", undefined, undefined]);
+
+      queue.sync(requests);
+      expect(runs.slice(2).map((run) => run.id)).toEqual(["broken", "waiting"]);
+      queue.sync(requests, disconnected);
+      const refused = queue.current(uploadKey(environmentId, "waiting"))!;
+      runs[3]!.reject(new Error("Upload rejected (413)"));
+      yield* Fiber.await(refused);
+      // The other transfer still sends to the address that is gone. It stays for a waiting send.
+      address = "http://relay";
+      const send = yield* Effect.forkChild(queue.upload(requests[1]!), { startImmediately: true });
+      queue.sync(requests);
+      expect(runs).toHaveLength(4);
+      yield* Fiber.interrupt(send);
+      queue.sync(requests);
+      expect(runs.slice(4).map((run) => run.id)).toEqual(["broken"]);
+      runs[4]!.resolve("uploaded");
+      yield* Effect.promise(() => queue.settled());
+      expect(aborted).toEqual(["broken"]);
+      expect(statuses()).toEqual(["ready", "ready", "failed"]);
+      queue.dispose();
+    }),
+  );
 
   it("retries a failed attachment when the worker restores requests after reconnect", async () => {
     let states: Readonly<Record<string, AttachmentUploadStatus>> = {};

@@ -451,6 +451,10 @@
       "types": "./src/state/subagentRuntime.ts",
       "default": "./src/state/subagentRuntime.ts"
     },
+    "./state/saved-drafts": {
+      "types": "./src/state/savedDrafts.ts",
+      "default": "./src/state/savedDrafts.ts"
+    },
     "./state/thread-sort": {
       "types": "./src/state/threadSort.ts",
       "default": "./src/state/threadSort.ts"
