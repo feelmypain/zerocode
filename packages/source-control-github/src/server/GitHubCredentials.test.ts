@@ -33,17 +33,28 @@ function harness(
   hosts: Record<string, { readonly account?: string; readonly enabled?: boolean }> = {},
   signedOut: ReadonlyArray<string> = [],
   tokens: Record<string, string> = {},
+  unknownFlag?: "--hostname" | "--user",
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
   const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
     Effect.sync(() => {
       calls.push(input.args);
+      if (unknownFlag && input.args.includes(unknownFlag)) {
+        expect(input.allowNonZeroExit).toBe(true);
+        return {
+          exitCode: ChildProcessSpawner.ExitCode(1),
+          stdout: "",
+          stderr: `unknown flag: ${unknownFlag}\n\nUsage:  gh auth <command> [flags]\n`,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        };
+      }
       const user = input.args[input.args.indexOf("--user") + 1];
       if (input.args.includes("--user") && user !== undefined && signedOut.includes(user)) {
         return {
-          exitCode: ChildProcessSpawner.ExitCode(0),
+          exitCode: ChildProcessSpawner.ExitCode(1),
           stdout: "",
-          stderr: "",
+          stderr: "no oauth token found",
           stdoutTruncated: false,
           stderrTruncated: false,
         };
@@ -137,6 +148,25 @@ describe("GitHubCredentials", () => {
       yield* settings.update({ sourceControlHosts: { github: { hosts: {} } } });
       expect(Redacted.value((yield* credentials.get("github.com")).token)).toBe("active-token");
       expect(calls).toHaveLength(2);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("recommends updating gh when auth token rejects --hostname", () => {
+    const { layer } = harness({}, [], {}, "--hostname");
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const error = yield* Effect.flip(credentials.get("github.com"));
+      expect(error._tag).toBe("GitHubCliOutdatedError");
+      expect(error.message).toMatch(/update/i);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("uses the active login when gh rejects --user for a pinned account", () => {
+    const { layer } = harness({ "github.com": { account: "work" } }, [], {}, "--user");
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const credential = yield* credentials.get("github.com");
+      expect(Redacted.value(credential.token)).toBe("active-token");
     }).pipe(Effect.provide(layer));
   });
 
