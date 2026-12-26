@@ -269,6 +269,7 @@ interface CreateManagerOptions {
   >[0]["resolveProviderInstanceEnvironment"];
   managedBinaryCacheDir?: string;
   managedBinaryToolsDir?: string;
+  browserCommand?: string;
 }
 
 interface ManagerFixture {
@@ -328,6 +329,7 @@ const createManager = (
               managedBinaryCacheDir: options.managedBinaryCacheDir,
               managedBinaryToolsDir: options.managedBinaryToolsDir,
             }),
+        ...(options.browserCommand === undefined ? {} : { browserCommand: options.browserCommand }),
       }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
       const eventsRef = yield* Ref.make<ReadonlyArray<TerminalEvent>>([]);
       const unsubscribe = yield* manager.subscribe((event) =>
@@ -2996,6 +2998,27 @@ it.layer(
         }
         expect(env).toEqual(originalEnv);
       }),
+  );
+
+  it.effect("opens pages in ZeroCode's browser unless BROWSER is already set", () =>
+    Effect.gen(function* () {
+      const browserCommand = "/home/me/.zerocode/userdata/bin/zerocode-browser";
+      const parentEnv = { BROWSER: "firefox" };
+      for (const [env, terminalEnv, expected] of [
+        [{}, undefined, browserCommand],
+        [parentEnv, undefined, "firefox"],
+        [{}, { BROWSER: "" }, ""],
+      ] as const) {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env,
+          browserCommand,
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        yield* manager.open(openInput(terminalEnv === undefined ? {} : { env: terminalEnv }));
+        expect
+          .soft(ptyAdapter.spawnInputs[0]!.env.BROWSER, JSON.stringify({ env, terminalEnv }))
+          .toBe(expected);
+      }
+    }),
   );
 
   it.effect("filters app runtime env variables from terminal sessions", () =>

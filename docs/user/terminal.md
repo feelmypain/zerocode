@@ -30,6 +30,26 @@ This setting belongs to the machine hosting the server, including when you
 connect from another device. It does not change provider-run commands or the
 shell used by automatic project setup and settle scripts.
 
+## Links that open a browser
+
+On a Linux host, a command in a thread's terminal can open a web page, such as
+`gh auth login --web` or a dev server's `--open`. ZeroCode shows it like this:
+
+- In the desktop app on that host, the page follows **Open links in** in
+  Settings > Browser: your default browser, or a new tab in the thread's
+  browser.
+- On other hosts, such as a server you started with `zerocode` on a remote
+  machine, the page opens as a new tab in the thread's browser, so you also see
+  it on web and mobile.
+
+Pages that are not `http` or `https`, such as local files, open in the host's
+default browser. ZeroCode also prints the URL in the terminal, so you can open
+it yourself if no page appears.
+
+A `BROWSER` variable you set yourself is kept, even an empty one. Commands open
+pages as before on Windows and macOS, and when the path of the ZeroCode data
+folder has spaces or quotes.
+
 ## Terminal history
 
 Each terminal keeps up to 5,000 lines and 8 MiB of scrollback on its environment
