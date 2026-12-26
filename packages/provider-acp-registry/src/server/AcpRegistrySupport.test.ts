@@ -1511,7 +1511,7 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
-  it.effect("filters runner recipes that the environment cannot prepare", () => {
+  it.effect("lists runner recipes whose runner is missing and names it when preparing", () => {
     const runnerAgent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
     const binaryAgent = {
       ...makeAgent({
@@ -1534,7 +1534,9 @@ describe("AcpRegistrySupport", () => {
       });
       const result = yield* resolver.search({ query: "" });
 
-      expect(result.agents.map((agent) => agent.id)).toEqual(["binary-agent"]);
+      expect(result.agents.map((agent) => agent.id)).toEqual(["binary-agent", "example-agent"]);
+      const missingRunner = yield* resolver.prepare({ agentId: "example-agent" }).pipe(Effect.flip);
+      expect(missingRunner.reason).toBe("runner_unavailable");
     }).pipe(
       Effect.scoped,
       Effect.provide(

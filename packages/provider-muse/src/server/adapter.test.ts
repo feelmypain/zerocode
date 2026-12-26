@@ -640,7 +640,7 @@ describe("MuseAdapterV2", () => {
       assert.strictEqual(terminal.failure?.resetAt, "2026-10-08T13:19:17.000Z");
       assert.deepStrictEqual(
         reports.map((report) => [report.authLabel, report.windows[0]?.usedPercent]),
-        [["tier-1", 100]],
+        [[undefined, 100]],
       );
       assert.isTrue(
         harness.allEvents.some(
@@ -2171,6 +2171,38 @@ describe("MuseAdapterV2", () => {
       const child = yield* harness.takeEvent("subagent.updated");
       assert.strictEqual(child.subagent.status, "failed");
       assert.strictEqual(child.subagent.result, "budget_exhausted");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("fails a subagent that never launched once its turn completes", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeMuse();
+      const harness = yield* makeHarness(fake);
+      const { nativeId } = yield* startConversation(harness, fake);
+      yield* fake.emit("item/started", {
+        turnId: nativeId,
+        item: {
+          itemId: "failed-spawn-subagent",
+          kind: "subagent",
+          revision: 1,
+          status: "inProgress",
+          turnId: nativeId,
+          subagentId: "subagent-57",
+          objective: "Failed spawn task",
+        },
+      });
+      yield* harness.takeEvent("subagent.updated", (event) => event.subagent.status === "running");
+      assert.isTrue(yield* harness.runtime.hasPendingBackgroundWork!);
+
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+      const settled = yield* harness.takeEvent(
+        "subagent.updated",
+        (event) => event.subagent.status !== "running",
+      );
+      assert.strictEqual(settled.subagent.status, "failed");
+      assert.isNotNull(settled.subagent.completedAt);
+      assert.strictEqual((yield* harness.takeEvent("turn.terminal")).status, "completed");
+      assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });
