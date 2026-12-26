@@ -15,7 +15,11 @@ import {
 } from "@zerocode/shared/orchestrationV2ThreadError";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
-import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort } from "@zerocode/shared/model";
+import {
+  applyClaudePromptEffortPrefix,
+  resolvePromptInjectedEffort,
+  trimMessageText,
+} from "@zerocode/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
 import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@zerocode/client-runtime/errors";
 import type { EnvironmentThread, ThreadStructure } from "@zerocode/client-runtime/state/shell";
@@ -1402,14 +1406,15 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
   const images = [...contents.images];
   const files = [...contents.files];
   const terminalContexts = [...contents.sendableTerminalContexts];
-  const messageText = contents.terminalContexts
-    .filter((context) => !terminalContexts.includes(context))
-    .reduce(
-      (text, context) =>
-        removeInlineContextReference(text, terminalContextReference(context).contextId).prompt,
-      contents.prompt,
-    )
-    .trim();
+  const messageText = trimMessageText(
+    contents.terminalContexts
+      .filter((context) => !terminalContexts.includes(context))
+      .reduce(
+        (text, context) =>
+          removeInlineContextReference(text, terminalContextReference(context).contextId).prompt,
+        contents.prompt,
+      ),
+  );
   return {
     images,
     files,
@@ -1423,7 +1428,9 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     messageText,
     /** What a failed send puts back in the composer: the reply returns above it, not in the text. */
     draftText: contents.replyTo
-      ? removeInlineContextReference(messageText, contents.replyTo.contextId).prompt.trimStart()
+      ? trimMessageText(
+          removeInlineContextReference(messageText, contents.replyTo.contextId).prompt,
+        )
       : messageText,
   };
 }

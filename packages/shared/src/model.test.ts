@@ -12,6 +12,7 @@ import {
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   readCustomModelEntries,
+  trimMessageText,
   modelSelectionsEqual,
   pickModelSelection,
   withImplicitFastModeDefault,
@@ -122,6 +123,17 @@ describe("descriptor helpers", () => {
       instanceId: "codex",
       model: "gpt-5.4",
     });
+  });
+});
+
+describe("trimMessageText", () => {
+  it.each([
+    ["  one line  ", "one line"],
+    ["\n  \n    if ready:\n        go()\n\n", "    if ready:\n        go()"],
+    ["  /compact keep\nrecent errors ", "/compact keep\nrecent errors"],
+    [" \n ", ""],
+  ])("trims %j to %j", (text, expected) => {
+    expect(trimMessageText(text)).toBe(expected);
   });
 });
 

@@ -46,6 +46,7 @@ vi.mock(import("./pdfDocument"), async (importOriginal) => {
 });
 
 import PdfViewer from "./PdfViewer";
+import { readPdfBinaryAsset } from "./pdfDocument";
 
 // Page 1 is a short banner whose title is drawn in two runs with a font change, so pdf.js
 // splits it into two text spans. Page 2 is a letter page rotated a quarter turn.
@@ -380,4 +381,13 @@ it("Escape in Find in PDF clears it without closing the panel sheet", async () =
   } finally {
     URL.revokeObjectURL(url);
   }
+});
+
+it("decodes inlined PDF binary assets without fetch, which desktop's CSP blocks for data URLs", async () => {
+  const bytes = new Uint8Array([0, 1, 2, 253, 254, 255]);
+  const dataUrl = `data:application/octet-stream;base64,${btoa(String.fromCharCode(...bytes))}`;
+  using fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+
+  expect(await readPdfBinaryAsset(dataUrl, "cmaps")).toEqual(bytes);
+  expect(fetch).not.toHaveBeenCalled();
 });

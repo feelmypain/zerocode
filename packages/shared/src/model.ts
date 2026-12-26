@@ -573,19 +573,31 @@ export function resolvePromptInjectedEffort(
   return null;
 }
 
+const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
+
+/**
+ * Before further lines, the first line's indentation belongs to the code or outline they form, so
+ * only leading blank lines go. A slash command only runs at the very start, so it is never indented.
+ */
+export function trimMessageText(text: string): string {
+  const trimmed = text.replace(/^\s*\n/u, "").trimEnd();
+  const body = trimmed.trimStart();
+  return trimmed.includes("\n") && !SLASH_COMMAND_PATTERN.test(body) ? trimmed : body;
+}
+
 export function applyClaudePromptEffortPrefix(
   text: string,
   effort: string | null | undefined,
 ): string {
-  const trimmed = text.trim();
+  const trimmed = trimMessageText(text);
   if (!trimmed) {
     return trimmed;
   }
   // Prefixing slash commands prevents Claude invocation; command names allow any token without a second slash.
-  if (effort !== "ultrathink" || /^\/[^\s/]+(?:\s|$)/u.test(trimmed)) {
+  if (effort !== "ultrathink" || SLASH_COMMAND_PATTERN.test(trimmed)) {
     return trimmed;
   }
-  if (trimmed.startsWith("Ultrathink:")) {
+  if (trimmed.trimStart().startsWith("Ultrathink:")) {
     return trimmed;
   }
   return `Ultrathink:\n${trimmed}`;

@@ -1257,7 +1257,7 @@ describe("snapshotComposerSend", () => {
     );
   });
 
-  it("sends a reply as a reference and restores it without one", () => {
+  it("restores a reply without its reference and keeps the first line's indentation", () => {
     const replyTo = responseContextRecord({
       citation: {
         version: 1,
@@ -1290,6 +1290,27 @@ describe("snapshotComposerSend", () => {
     expect(snapshot.messageText).toContain(`zerocode-context://v1/response/${replyTo.contextId}`);
     expect(snapshot.draftText).toBe("why there?");
     expect(snapshot.replyTo).toBe(replyTo);
+
+    const fragment = '    if ready:\n        print("go")';
+    const contents = {
+      images: [],
+      files: [],
+      terminalContexts: [],
+      sendableTerminalContexts: [],
+      previewAnnotations: [],
+      reviewComments: [],
+      threadContexts: [],
+      environmentContexts: [],
+    };
+    const send = (prompt: string) => snapshotComposerSend({ ...contents, prompt, replyTo: null });
+    expect(send(`\n  \n${fragment}\n\n`).messageText).toBe(fragment);
+    expect(send("  one line  ").messageText).toBe("one line");
+    const failedReply = snapshotComposerSend({
+      ...contents,
+      prompt: `${ensureInlineContextReferences("", [reference])}${fragment}`,
+      replyTo,
+    });
+    expect(failedReply.draftText).toBe(fragment);
   });
 });
 
