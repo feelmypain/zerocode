@@ -290,6 +290,14 @@ const decodeCodexHistoryBase = Schema.decodeUnknownOption(
 const CODEX_ROLLOUT_ID_PATTERN =
   /-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?\.jsonl(?:\.zst)?$/i;
 const codexThreadId = (filePath: string) => CODEX_ROLLOUT_ID_PATTERN.exec(filePath)?.[1];
+// A rewind starts a new rollout of the same Codex thread and keeps the older ones on disk.
+const countThreads = (
+  source: AgentSessionSource,
+  transcripts: ReadonlyArray<{ readonly filePath: string }>,
+) =>
+  source === "codex"
+    ? new Set(transcripts.map(({ filePath }) => codexThreadId(filePath) ?? filePath)).size
+    : transcripts.length;
 // Newest first. On an mtime tie the later path wins: Codex rollout paths sort by their
 // start time, and a rewound rollout's `_<rollout ID>` sorts after its original's `.jsonl`.
 const compareTranscriptsNewestFirst = (
@@ -2080,11 +2088,7 @@ export const make = Effect.gen(function* () {
       source,
       providerInstanceId: group.providerInstanceId,
       homePath: group.homePath,
-      threadCount:
-        source === "codex"
-          ? new Set(group.transcripts.map(({ filePath }) => codexThreadId(filePath) ?? filePath))
-              .size
-          : group.transcripts.length,
+      threadCount: countThreads(source, group.transcripts),
       lastActiveAtMs: group.lastActiveAtMs,
       transcripts: group.transcripts,
     }));
@@ -2281,7 +2285,7 @@ export const make = Effect.gen(function* () {
           const providerInstanceId = ProviderInstanceId.make(transcript.providerInstanceId);
           let projectRoots: ReadonlyArray<string> | undefined;
           if (sourceResult.source === "codex") {
-            const threadId = CODEX_ROLLOUT_ID_PATTERN.exec(transcript.filePath)?.[1];
+            const threadId = codexThreadId(transcript.filePath);
             projectRoots =
               threadId === undefined
                 ? undefined
@@ -2314,7 +2318,7 @@ export const make = Effect.gen(function* () {
             source: sourceResult.source,
             providerInstanceId: group.providerInstanceId,
             homePath: group.homePath,
-            threadCount: group.transcripts.length,
+            threadCount: countThreads(sourceResult.source, group.transcripts),
             lastActiveAtMs: group.lastActiveAtMs,
             transcripts: group.transcripts,
           });

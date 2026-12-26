@@ -2081,8 +2081,8 @@ fn hint_matches_transcript(hint: &CachedHint, t: &DiscoveredTranscript) -> bool 
         && hint.provider_instance_id == t.provider_instance_id
         && hint.size == t.size
         && hint.mtime_ms == Some(t.mtime_ms)
-        && hint.device == t.device
-        && hint.inode == t.inode
+        // Windows metadata has no stable file ID here, so there the times and size decide.
+        && (t.inode.is_none() || (hint.device == t.device && hint.inode == t.inode))
         && hint.birthtime_ms == t.birthtime_ms
 }
 
@@ -2133,7 +2133,8 @@ fn scan_provider_source(req: &SourceScanRequest, max_threads: usize) -> SourceSc
         right
             .mtime_ms
             .cmp(&left.mtime_ms)
-            .then_with(|| left.file_path.cmp(&right.file_path))
+            // On a tie the later path wins: a rewound rollout sorts after its original.
+            .then_with(|| right.file_path.cmp(&left.file_path))
     });
     if all_transcripts.len() > limits.max_transcripts {
         truncated = true;
@@ -3255,6 +3256,34 @@ mod tests {
         assert_eq!(pi_cwds, expected_pi);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn matches_a_cached_hint_without_a_file_id_only_where_the_platform_has_none() {
+        let transcript = |inode: Option<&str>| DiscoveredTranscript {
+            file_path: "/home/p/a.jsonl".into(),
+            provider_instance_id: "claudeAgent".into(),
+            home_path: "/home".into(),
+            mtime_ms: 5,
+            size: 9,
+            device: if inode.is_some() { 3 } else { 0 },
+            inode: inode.map(str::to_string),
+            birthtime_ms: Some(4),
+        };
+        let hint = |mtime_ms: i64| CachedHint {
+            provider_instance_id: "claudeAgent".into(),
+            file_path: "/home/p/a.jsonl".into(),
+            cwd: "/ws".into(),
+            size: 9,
+            mtime_ms: Some(mtime_ms),
+            device: 3,
+            inode: Some("7".into()),
+            birthtime_ms: Some(4),
+        };
+        assert!(hint_matches_transcript(&hint(5), &transcript(Some("7"))));
+        assert!(!hint_matches_transcript(&hint(5), &transcript(Some("8"))));
+        assert!(hint_matches_transcript(&hint(5), &transcript(None)));
+        assert!(!hint_matches_transcript(&hint(6), &transcript(None)));
     }
 
     #[test]
