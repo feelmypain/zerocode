@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   htmlRenderFileName,
+  htmlRenderHeightFollower,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
@@ -61,7 +62,9 @@ describe("injectHtmlRenderBootstrap", () => {
     const fragment = `<${tag}><head><meta name="viewport"></head></${tag}>`;
     const injected = injectHtmlRenderBootstrap(fragment);
     expect(injected.startsWith("<!doctype html><head>")).toBe(true);
-    expect(injected.indexOf('<style id="zerocode-theme">')).toBeLessThan(injected.indexOf(`<${tag}>`));
+    expect(injected.indexOf('<style id="zerocode-theme">')).toBeLessThan(
+      injected.indexOf(`<${tag}>`),
+    );
     expect(injected).toContain('<meta name="viewport" content="width=device-width');
     expect(injected.endsWith(fragment)).toBe(true);
   });
@@ -73,7 +76,9 @@ describe("injectHtmlRenderBootstrap", () => {
   ])("keeps the bootstrap outside inert template content: %s", (fragment) => {
     const injected = injectHtmlRenderBootstrap(fragment);
     expect(injected.startsWith("<!doctype html><head>")).toBe(true);
-    expect(injected.indexOf('<style id="zerocode-theme">')).toBeLessThan(injected.indexOf("<template"));
+    expect(injected.indexOf('<style id="zerocode-theme">')).toBeLessThan(
+      injected.indexOf("<template"),
+    );
     expect(injected).toContain('<meta name="viewport" content="width=device-width');
     expect(injected.endsWith(fragment)).toBe(true);
   });
@@ -207,5 +212,27 @@ describe("htmlRenderFromToolItem", () => {
     ] as const) {
       expect(htmlRenderFromToolItem({ toolName, output })).toEqual(reference);
     }
+  });
+});
+
+describe("htmlRenderHeightFollower", () => {
+  it("holds the taller height once a page keeps changing direction within a second", () => {
+    const follow = htmlRenderHeightFollower();
+    const heights = [400, 420, 400, 420, 400, 420, 400].map((height, index) =>
+      follow(height, index * 50),
+    );
+    expect(heights).toEqual([400, 420, 400, 420, 400, 420, 420]);
+    expect(follow(900, 5_000)).toBe(420);
+  });
+
+  it("follows a page that only grows, or changes direction now and then", () => {
+    const growing = htmlRenderHeightFollower();
+    expect([300, 320, 340, 360, 380, 400].map((height, at) => growing(height, at))).toEqual([
+      300, 320, 340, 360, 380, 400,
+    ]);
+    const toggled = htmlRenderHeightFollower();
+    expect(
+      [300, 400, 300, 400, 300, 400, 300].map((height, index) => toggled(height, index * 600)),
+    ).toEqual([300, 400, 300, 400, 300, 400, 300]);
   });
 });
