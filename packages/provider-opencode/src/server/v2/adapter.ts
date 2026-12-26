@@ -548,6 +548,17 @@ const isUsageLimit = (error: {
   error.type === "provider.rate-limit" ||
   claudeUsageLimit(error.message) !== undefined;
 
+// ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
+const decodeUsageLimitBody = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ resets_at: Schema.Finite }) })),
+);
+const usageLimitResetAt = (body: string | undefined) =>
+  decodeUsageLimitBody(body).pipe(
+    Option.flatMap(({ error }) => DateTime.make(error.resets_at * 1000)),
+    Option.map(DateTime.formatIso),
+    Option.getOrNull,
+  );
+
 const INTERRUPT_TIMEOUT = 10_000;
 const INSTRUCTIONS_KEY = "zerocode";
 const RECONNECT_ATTEMPTS = 5;
@@ -2195,7 +2206,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         nativeThreadId: childId,
         providerInstanceId: instanceId,
       });
-      if (info?.model !== undefined) call.model = `${info.model.providerID}/${info.model.id}`;
+      const previous = threads.get(childId);
+      const reported = previous?.providerThread.nativeMetadata?.modelSelection;
+      call.model =
+        info?.model === undefined
+          ? (call.model ?? reported?.model ?? null)
+          : `${info.model.providerID}/${info.model.id}`;
       call.title = call.title ?? info?.title ?? null;
       const parentThread = call.turn.input.appThread;
       const appThread = makeSubagentChildThread({
@@ -2234,8 +2250,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         forkedFrom: null,
         createdAt: now,
         updatedAt: now,
+        ...(reported === undefined ? {} : { nativeMetadata: { modelSelection: reported } }),
       };
-      const previous = threads.get(childId);
       // A call to a running child steers that run; OpenCode reports it once for all its calls.
       if (previous?.active !== undefined) call.run = previous.subagent?.turns;
       const subagent = {
@@ -2250,7 +2266,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       child.subagent = subagent;
       child.sessionScopedBackground = false;
       child.model = info?.model ?? child.model;
-      child.providerThread = withReportedModel(providerThread, child.model);
+      child.providerThread = withReportedModel(providerThread, info?.model);
       child.directory = call.state.directory;
       child.agent = info?.agent ?? call.agent ?? child.agent;
       child.rules = info?.permissions ?? child.rules;
@@ -3093,7 +3109,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? null,
+              resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
             }),
           });
         }
@@ -3579,6 +3595,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.providerThread = { ...providerThread, updatedAt: yield* DateTime.now };
           yield* emitProviderThread(state);
         }
+        const model = `${event.data.model.providerID}/${event.data.model.id}`;
+        for (const call of callsAttachedTo(state)) {
+          if (call.model === model) continue;
+          call.model = model;
+          yield* emitSubagent(call);
+        }
       }
       if (
         event.type === "session.inbox.enqueued" &&
@@ -3729,10 +3751,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             for (const [index, part] of message.content.entries()) {
               if (part.type === "text" || part.type === "reasoning") {
                 const block = { assistantMessageID: message.id, ordinal: ordinals[part.type]++ };
-                // OpenCode saves a block's text only when the block ends, so the last block of a
-                // response still streaming stays open and keeps the text that already arrived.
+                // OpenCode saves a block's text only when the block ends, and several can be open at
+                // once, so one without saved text stays open and keeps the text that already arrived.
                 const open =
-                  message.time.streamed === undefined && index === message.content.length - 1;
+                  part.text === "" ||
+                  (message.time.streamed === undefined && index === message.content.length - 1);
                 yield* emitText(
                   state,
                   turn,
