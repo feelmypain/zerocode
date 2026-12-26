@@ -67,6 +67,10 @@ programs keep these navigation keys.
 To copy all retained output, choose Select all in the terminal's context menu,
 then copy. Cmd+A on macOS and Ctrl+Shift+A elsewhere select the same output.
 Ctrl+A still moves to the beginning of shell input on Windows and Linux.
+
+Paste with Cmd+V on macOS, Ctrl+V on Windows, or Ctrl+Shift+V on Linux and
+Windows. On Linux, Ctrl+V still goes to the shell.
+
 Jump to latest in the context menu returns to the current output.
 
 The **×** at the top right of the terminal drawer, or `mod+j`, hides the drawer. Its terminals
