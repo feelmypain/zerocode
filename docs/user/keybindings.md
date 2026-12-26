@@ -190,6 +190,14 @@ field gets its own undo back. Terminals always keep their native shortcut.
 `navigation.back` (`mod+[` by default) and `navigation.forward` (`mod+]`) move
 through the pages you have visited, like a browser's back and forward buttons.
 
+`thread.recent.next` (`ctrl+tab`) and `thread.recent.previous` (`ctrl+shift+tab`)
+switch between the threads you used most recently in this window. A quick press
+returns to the previous thread. Hold Ctrl to see the list, press Tab to move, and
+release Ctrl to open the highlighted thread; Escape cancels. Browsers keep `Ctrl+Tab`
+for their own tabs, so these defaults work in the desktop app only. In a browser,
+assign another Ctrl shortcut. A shortcut without Ctrl goes straight to the
+previous thread.
+
 `chat.new` may ask you to choose a project when there is more than one.
 `chat.newLocal` skips that chooser. Both use your
 [new-thread defaults](./thread-sidebar.md#start-a-thread). `chat.newWithoutProject`

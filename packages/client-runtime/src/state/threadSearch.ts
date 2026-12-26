@@ -255,20 +255,13 @@ const subjectCache = new WeakMap<
   }
 >();
 
-function buildThreadSearchSubject(
+/** A thread search subject's recency alone, for callers that rank without searching. */
+export function threadSearchRecency(
   thread: ThreadSearchShell,
-  projectTitle: string | null | undefined,
-  environmentLabel: string | null | undefined,
-): ThreadSearchSubject {
+): Pick<ThreadSearchSubject, "activityAt" | "opens"> {
   const activityAt = getThreadSortTimestamp(thread, "updated_at");
   const localOpenedAt = localThreadOpens.get(`${thread.environmentId}:${thread.id}`) ?? 0;
   return {
-    id: thread.id,
-    title: thread.title,
-    branch: thread.branch,
-    projectTitle: projectTitle ?? null,
-    environmentLabel: environmentLabel ?? null,
-    pullRequests: threadSearchPullRequests(thread),
     activityAt: Number.isFinite(activityAt) ? activityAt : null,
     // This client's own latest open counts too: the server merged it, or has
     // no record yet (an older server ignores opens).
@@ -276,6 +269,22 @@ function buildThreadSearchSubject(
       localOpenedAt > (thread.opens?.openedAt ?? 0)
         ? { score: 1, picks: [], ...thread.opens, openedAt: localOpenedAt }
         : (thread.opens ?? null),
+  };
+}
+
+function buildThreadSearchSubject(
+  thread: ThreadSearchShell,
+  projectTitle: string | null | undefined,
+  environmentLabel: string | null | undefined,
+): ThreadSearchSubject {
+  return {
+    id: thread.id,
+    title: thread.title,
+    branch: thread.branch,
+    projectTitle: projectTitle ?? null,
+    environmentLabel: environmentLabel ?? null,
+    pullRequests: threadSearchPullRequests(thread),
+    ...threadSearchRecency(thread),
   };
 }
 
