@@ -510,8 +510,11 @@ export const PullRequestReadSection = Schema.Literals([
   "threads",
   "comments",
   "diff",
+  "artifacts",
 ]);
 export type PullRequestReadSection = typeof PullRequestReadSection.Type;
+
+export const PullRequestArtifactSelector = Schema.Union([PositiveInt, TrimmedNonEmptyString]);
 
 const ReadComment = Schema.Struct({
   author: Schema.NullOr(Schema.String),
@@ -550,6 +553,22 @@ export const ReadPullRequestResult = Schema.Struct({
   }),
   body: Schema.optional(Schema.String),
   checkRuns: Schema.optional(Schema.Array(PullRequestCheck)),
+  artifacts: Schema.optional(
+    Schema.Struct({
+      items: Schema.Array(
+        Schema.Struct({
+          number: PositiveInt,
+          name: Schema.String,
+          type: Schema.String,
+          commitSha: Schema.NullOr(Schema.String),
+          updatedAt: Schema.String,
+          body: Schema.optional(Schema.String),
+          truncated: Schema.optional(Schema.Literal(true)),
+        }),
+      ),
+      nextCursor: Schema.NullOr(Schema.String),
+    }),
+  ),
   conversation: Schema.optional(
     Schema.Struct({
       reviewThreads: Schema.optional(
@@ -642,10 +661,15 @@ const ReadPullRequestTool = Tool.make("pull_request_read", {
     ...ThreadPullRequestInput.fields,
     include: Schema.optional(
       Schema.Array(PullRequestReadSection).annotate({
-        description: "threads: unresolved review threads.",
+        description: "threads: unresolved review threads. artifacts: GitHub metadata.",
       }),
     ),
     includeResolved: Schema.optional(Schema.Boolean),
+    artifact: Schema.optional(
+      PullRequestArtifactSelector.annotate({
+        description: "Body by number or first exact name. Follow artifacts.nextCursor.",
+      }),
+    ),
     cursor: Schema.optional(TrimmedNonEmptyString),
   }),
   success: ReadPullRequestResult,

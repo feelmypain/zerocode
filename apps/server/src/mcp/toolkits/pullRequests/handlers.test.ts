@@ -916,7 +916,7 @@ describe("source control tools", () => {
       expect(compact).toMatchObject({
         visibility: "private",
         headSha: "abc123",
-        checks: { passed: 2, pending: 1, failed: ["Lint", "E2E"], incomplete: true },
+        checks: { passed: 1, skipped: 1, pending: 1, failed: ["Lint", "E2E"], incomplete: true },
         unresolvedThreads: 1,
       });
       expect(compact.body).toBeUndefined();
@@ -947,6 +947,58 @@ describe("source control tools", () => {
       expect(commentsOnly.conversation?.truncated).toBe(false);
       const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
       expect(threadsOnly.conversation?.truncated).toBe(true);
+    }),
+  );
+
+  it.effect("lists artifacts by page and reads one body by name", () =>
+    Effect.gen(function* () {
+      const reported = {
+        ...detail,
+        provider: SourceControlProviderKind.make("github"),
+        url: "https://github.com/feelmypain/zerocode/pull/42",
+        capabilities: { artifacts: true },
+      } as unknown as PullRequestDetail;
+      const meta = { type: "generic", commitSha: "abc123", updatedAt: "2026-11-01T00:00:00Z" };
+      const reports = [7, 8].map((number) => ({ ...meta, number, name: "Coverage" }));
+      const body = "All lines covered";
+      const preview = { author: null, markdown: body, body, truncated: false };
+      const pages: Array<number> = [];
+      let current = reported;
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          detail: () => Effect.sync(() => current),
+          activity: () => Effect.succeed(activity),
+          artifacts: ({ page, headSha }) => {
+            expect(headSha).toBe("abc123");
+            pages.push(page);
+            const rows = page === 1 ? [{ ...meta, number: 1, name: "Build" }] : reports;
+            return Effect.succeed({
+              items: rows.map((row) => ({ ...row, ...preview })),
+              hasNextPage: page === 1,
+            });
+          },
+        },
+      });
+      yield* harness.call("pull_request_read", { include: ["checks"] });
+      expect(pages).toEqual([]);
+      const first = yield* harness.call("pull_request_read", { include: ["artifacts"] });
+      const last = yield* harness.call("pull_request_read", {
+        cursor: first.artifacts!.nextCursor!,
+      });
+      expect(last.artifacts).toEqual({ items: reports, nextCursor: null });
+      const search = yield* harness.call("pull_request_read", { artifact: "Coverage" });
+      const match = yield* harness.call("pull_request_read", {
+        cursor: search.artifacts!.nextCursor!,
+      });
+      expect(match.artifacts?.items).toEqual([{ ...reports[0], body }]);
+      expect(pages).toEqual([1, 2, 1, 2]);
+      // A page of the old commit's artifacts would not belong to the new one.
+      current = { ...reported, headSha: "def456" } as PullRequestDetail;
+      const moved = yield* Effect.flip(
+        harness.call("pull_request_read", { cursor: first.artifacts!.nextCursor! }),
+      );
+      expect(moved._tag).toBe("PullRequestCursorInvalidError");
     }),
   );
 

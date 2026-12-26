@@ -24,6 +24,7 @@ import {
   type PullRequestAction,
   type PullRequestActionInput,
   type PullRequestActivity,
+  type PullRequestArtifactsInput,
   type PullRequestCommentInput,
   type PullRequestCommentUpdateInput,
   type PullRequestDetail,
@@ -87,6 +88,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import type { SourceControlProviderContext } from "@zerocode/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@zerocode/source-control-core/server/SourceControlRateLimit";
 import {
+  type ProviderArtifacts,
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
   type ProviderCheckLog,
@@ -257,6 +259,9 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<PullRequestActivity, PullRequestError>;
     /** Emits when the host reports a change; empty where the host has no event feed. */
     readonly changes: (input: PullRequestRef) => Stream.Stream<void>;
+    readonly artifacts: (
+      input: PullRequestArtifactsInput,
+    ) => Effect.Effect<ProviderArtifacts, PullRequestError>;
     /** Whether the project's checkout is on a forge ZeroCode reads change requests from. */
     readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
@@ -621,6 +626,14 @@ function withRateLimitBackoff(
       ? {}
       : { changeRequestEvents: api.changeRequestEvents }),
     getChangeRequestActivity: wrap("getChangeRequestActivity", api.getChangeRequestActivity),
+    ...(api.getChangeRequestArtifacts === undefined
+      ? {}
+      : {
+          getChangeRequestArtifacts: wrap(
+            "getChangeRequestArtifacts",
+            api.getChangeRequestArtifacts,
+          ),
+        }),
     ...(api.getReviewThreadComments === undefined
       ? {}
       : {
@@ -3625,6 +3638,36 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const artifactsCache = yield* Cache.makeWith(
+    Effect.fn("PullRequestService.artifacts")(function* ([reference, page, headSha]: readonly [
+      string,
+      number,
+      string | undefined,
+    ]) {
+      const ref = refOfCacheKey(reference);
+      const project = yield* requireProject(ref);
+      const read = project.api.getChangeRequestArtifacts;
+      if (!read) {
+        return yield* new PullRequestOperationError({
+          operation: "artifacts",
+          detail: "This host does not support pull request artifacts.",
+        });
+      }
+      return yield* read({
+        cwd: project.project.workspaceRoot,
+        host: project.host,
+        repository: project.repository,
+        number: ref.number,
+        page,
+        headSha,
+      }).pipe(Effect.mapError(toPullRequestError("artifacts")));
+    }),
+    {
+      capacity: 16,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
+    },
+  );
+
   const changeBreakdownCache = yield* Cache.makeWith(
     (key: string) => {
       const ref = refOfCacheKey(key);
@@ -4273,6 +4316,9 @@ export const make = Effect.gen(function* () {
       Cache.get(watchFingerprintCache, refCacheKey(input)),
     ),
     activity: credentialCached(activity),
+    artifacts: credentialCached((input: PullRequestArtifactsInput) =>
+      Cache.get(artifactsCache, [refCacheKey(input), input.page, input.headSha] as const),
+    ),
     changes,
     servesProject,
     addressedProject,

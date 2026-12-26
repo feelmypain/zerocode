@@ -52,6 +52,7 @@ import {
   queryPersistenceKey,
   type QueryAnswerHandler,
 } from "./runtime.ts";
+import { sourceControlClients } from "../sourceControlClients.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import {
@@ -432,6 +433,36 @@ function settleEdit(
     );
   }
 }
+
+export type PullRequestArtifactSelection = {
+  readonly revision: string;
+  readonly page: number;
+  readonly expanded: number | null;
+};
+
+export function pullRequestArtifactPage(
+  target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
+  pr: PullRequestDetail | null,
+  selection: PullRequestArtifactSelection | null,
+) {
+  if (!pr?.capabilities.artifacts) return null;
+  const url = sourceControlClients.get(pr.provider).changeRequestArtifactsUrl?.(pr.url);
+  if (!url) return null;
+  const revision = `${url}:${pr.headSha}`;
+  const current = selection?.revision === revision ? selection : null;
+  return {
+    url,
+    provider: pr.provider,
+    revision,
+    expanded: current?.expanded ?? null,
+    target: {
+      environmentId: target.environmentId,
+      input: { ...target.input, headSha: pr.headSha, page: current?.page ?? 1 },
+    },
+  };
+}
+
+export type PullRequestArtifactPage = NonNullable<ReturnType<typeof pullRequestArtifactPage>>;
 
 function pullRequestReference(input: PullRequestRef): PullRequestRef {
   const { projectId, host, repository, number, expectedAccountId } = input;
@@ -1426,6 +1457,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     previewCard,
     checks,
     activity,
+    artifacts: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:pull-requests:artifacts",
+      tag: WS_METHODS.pullRequestsArtifacts,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsArtifacts, input),
+      staleTimeMs: 60_000,
+    }),
     threadComments: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:thread-comments",
       tag: WS_METHODS.pullRequestsThreadComments,

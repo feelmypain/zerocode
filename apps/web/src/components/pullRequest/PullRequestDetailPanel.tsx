@@ -278,11 +278,13 @@ const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string }> = [
   { value: "guide", label: msg("Guide", { $context: "pull request tab" }) },
   { value: "timeline", label: msg("Timeline", { $context: "pull request tab" }) },
   { value: "code", label: msg("Code", { $context: "pull request tab" }) },
+  { value: "artifacts", label: msg("Artifacts", { $context: "pull request tab" }) },
 ];
 
 // Defer the diff viewer's worker pool until Code is approached.
 const loadCodeTab = () => import("./PullRequestCodeTab");
 const PullRequestCodeTab = lazy(loadCodeTab);
+const PullRequestArtifactsTab = lazy(() => import("./PullRequestArtifactsTab"));
 
 function reportCheckoutCommandError(error: Error) {
   toastManager.add({
@@ -477,8 +479,13 @@ export function PullRequestDetailPanel({
     tabOnPage && state.pageDetailTab?.key === guideKey ? state.pageDetailTab.tab : null,
   );
   const requestedTab = tabOnPage ? (pageTab ?? initialTab) : selectedTab;
+  const hostClient = sourceControlClients.get(detail?.provider);
+  const artifactsUrl = detail?.capabilities.artifacts
+    ? (hostClient.changeRequestArtifactsUrl?.(detail.url) ?? null)
+    : null;
   const isTabAvailable = (value: PullRequestDetailTab) =>
     (value !== "code" || detail === null || detail.capabilities.diff) &&
+    (value !== "artifacts" || detail === null || artifactsUrl !== null) &&
     (value !== "guide" || reviewGuidesEnabled);
   // An unavailable tab falls back without overwriting the saved selection.
   const tab = isTabAvailable(requestedTab) ? requestedTab : "summary";
@@ -672,7 +679,6 @@ export function PullRequestDetailPanel({
     detail === null
       ? null
       : (sourceControlClients.parseChangeRequestUrl(detail.url)?.link.repositoryUrl ?? null);
-  const hostClient = sourceControlClients.get(detail?.provider);
   const openOnHostText = openOnHostLabel(hostClient, resolve);
   const markdownContext = pullRequestMarkdownContext(
     detail?.provider ?? null,
@@ -799,8 +805,10 @@ export function PullRequestDetailPanel({
     setIsInvalidating(false);
     return invalidated._tag === "Success";
   };
+  const refreshArtifacts = useRef<(() => void) | null>(null);
   const refreshFromHost = async () => {
     await refetchFromHost();
+    refreshArtifacts.current?.();
   };
   const timelineAnchor =
     revealAnchor?.kind !== "timeline"
@@ -951,7 +959,7 @@ export function PullRequestDetailPanel({
       toastManager.add({ type: "success", title: m(msg("Branch deleted")) });
     }
     if (pullRequestActionNeedsHostRefresh(action)) {
-      void refreshFromHost();
+      void refetchFromHost();
     } else {
       // The action command already showed the reply in the detail or re-read it.
       activityQuery.refresh();
@@ -1446,7 +1454,11 @@ export function PullRequestDetailPanel({
     detail?.state === "open" ? (detail.workflowApprovalsRequired ?? 0) : 0;
   const freshness = detail === null ? null : resolveBaseFreshness(detail);
   const visibleTabs = resolveFilterOptions(
-    TABS.filter((item) => isTabAvailable(item.value)),
+    TABS.filter(
+      (item) =>
+        // Only some hosts have artifacts, so the tab waits until the detail names one.
+        isTabAvailable(item.value) && (item.value !== "artifacts" || artifactsUrl !== null),
+    ),
     resolve,
   );
   const can = (action: PullRequestAction) =>
@@ -2188,6 +2200,22 @@ export function PullRequestDetailPanel({
           />
         ) : detail ? (
           <PullRequestMarkdownContext value={markdownContext}>
+            {mountedTabs.has("artifacts") && artifactsUrl !== null ? (
+              <Suspense
+                fallback={tab === "artifacts" && <DiffPanelLoadingState label={gt("Loading…")} />}
+              >
+                <PullRequestArtifactsTab
+                  key={`${tabScopeKey}:${shownHeadSha}`}
+                  active={tab === "artifacts"}
+                  refreshRef={refreshArtifacts}
+                  environmentId={environmentId}
+                  reference={reference}
+                  headSha={shownHeadSha}
+                  cwd={detail.workspaceRoot}
+                  host={{ url: artifactsUrl, openLabel: openOnHostText, threadRef }}
+                />
+              </Suspense>
+            ) : null}
             {mountedTabs.has("summary") ? (
               <div className={cn("absolute inset-0", tab !== "summary" && "invisible")}>
                 <PullRequestSummaryTab

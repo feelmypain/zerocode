@@ -291,6 +291,12 @@ PR creation from Git actions continue to use the project's environment.
 For Azure DevOps, use the host website to change comments. Bitbucket does not support reopening a
 declined pull request.
 
+### Artifacts
+
+On GitHub, the **Artifacts** tab shows the reports attached to the commit you are looking at, such as
+a coverage summary. An HTML report opens as source first. Choose **Preview** to run it. It runs
+isolated, without network access.
+
 ### Review guides
 
 Review guides are in beta. Turn on **Review guides** in Settings → Source control & issues to add the

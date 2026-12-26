@@ -6,6 +6,8 @@ import type {
   PullRequestAction,
   PullRequestStackHead,
   PullRequestActor,
+  PullRequestArtifacts,
+  PullRequestArtifactsInput,
   PullRequestReferenceCandidate,
   PullRequestReferenceSigil,
   PullRequestBaseComparison,
@@ -352,6 +354,22 @@ export interface ProviderRepositoryRef {
   readonly host: string;
 }
 
+export type ProviderArtifactsInput = ProviderRepositoryRef &
+  Pick<PullRequestArtifactsInput, "number" | "page" | "headSha">;
+
+export interface ProviderArtifacts {
+  readonly items: ReadonlyArray<
+    PullRequestArtifacts["items"][number] & {
+      readonly type: string;
+      readonly updatedAt: string;
+      readonly body: string;
+      readonly truncated: boolean;
+      readonly html?: string;
+    }
+  >;
+  readonly hasNextPage: boolean;
+}
+
 export interface PullRequestProviderApi {
   readonly withVerifiedCredential?: <A, E, R>(
     /** `repository` lets a host pick the credential that can reach it. */
@@ -487,6 +505,10 @@ export interface PullRequestProviderApi {
   readonly getChangeRequestActivity: (
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestProviderError>;
+
+  readonly getChangeRequestArtifacts?: (
+    input: ProviderArtifactsInput,
+  ) => Effect.Effect<ProviderArtifacts, PullRequestProviderError>;
 
   readonly getReviewThreadComments?: (
     input: ProviderRepositoryRef & {

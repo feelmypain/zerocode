@@ -34,3 +34,15 @@ export function resolveChangeRequestMediaUrl(url: string, changeRequestUrl: stri
     return url;
   }
 }
+
+/** A link in an artifact's text that is relative to its page; null for one the app opens itself. */
+export function resolveRelativeArtifactLink(href: string, artifactUrl: string | undefined) {
+  if (!artifactUrl || !href || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href)) return null;
+  try {
+    const base = new URL(artifactUrl);
+    const link = new URL(href, base);
+    return link.origin === base.origin ? link.href : null;
+  } catch {
+    return null;
+  }
+}
