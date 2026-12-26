@@ -785,6 +785,36 @@ it.effect("reads the project's own repository when the server inherited GIT_DIR"
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("starts a worktree from a branch that shares its name with a tag", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const cwd = yield* makeTmpDir();
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["switch", "-c", "release"]);
+      yield* git(cwd, ["commit", "--allow-empty", "-m", "release work"]);
+      yield* git(cwd, ["switch", initialBranch]);
+      yield* git(cwd, ["tag", "release", initialBranch]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "feature");
+
+      yield* driver.createWorktree({
+        cwd,
+        path: worktreePath,
+        refName: "release",
+        baseRefName: "release",
+        newRefName: "feature",
+      });
+
+      assert.equal(
+        yield* git(worktreePath, ["rev-parse", "HEAD"]),
+        yield* git(cwd, ["rev-parse", "refs/heads/release"]),
+      );
+      assert.equal(yield* driver.readBranchBase(cwd, "feature"), "release");
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("reads a branch whose name starts with a parenthesis as attached", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2084,6 +2114,57 @@ describe("pullCurrentBranch", () => {
         ),
       ),
     ),
+  );
+
+  it.effect("branch refresh leaves untracked work alone when the user's config hides it", () =>
+    Effect.gen(function* () {
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      yield* git(cwd, ["fetch", "origin", initialBranch]);
+      yield* git(cwd, ["config", "status.showUntrackedFiles", "no"]);
+      yield* writeTextFile(cwd, "untracked.txt", "local work");
+
+      const result = yield* driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead });
+
+      assert.isFalse(result.moved);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("branch refresh leaves hidden work in a nested submodule in place", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* makeTmpDir();
+      const middle = yield* makeTmpDir();
+      const leaf = yield* makeTmpDir();
+      yield* initRepoWithCommit(leaf);
+      for (const [repo, sub] of [
+        [middle, leaf],
+        [cwd, middle],
+      ] as const) {
+        yield* initRepoWithCommit(repo);
+        yield* git(repo, ["submodule", "add", NodeURL.pathToFileURL(sub).href, "dep"]);
+        yield* git(repo, ["commit", "-m", "Add dependency"]);
+      }
+      yield* git(cwd, ["submodule", "update", "--init", "--recursive"]);
+      const targetCommit = yield* git(cwd, [
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD",
+        "-m",
+        "Next",
+      ]);
+      const sub = NodePath.join(cwd, "dep");
+      const nested = NodePath.join(sub, "dep");
+      yield* git(sub, ["config", "submodule.dep.ignore", "all"]);
+      yield* git(nested, ["config", "status.showUntrackedFiles", "no"]);
+      yield* writeTextFile(nested, "draft.txt", "local work");
+
+      assert.isFalse((yield* driver.refreshCheckedOutBranch({ cwd, targetCommit })).moved);
+      yield* fs.remove(NodePath.join(nested, "draft.txt"));
+      assert.isTrue((yield* driver.refreshCheckedOutBranch({ cwd, targetCommit })).moved);
+    }).pipe(withGitFileProtocol, Effect.provide(layerTest)),
   );
 
   // A slow smudge filter (LFS) can hold the checkout past 30 seconds; killing it there leaves a
@@ -7760,6 +7841,64 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("creates a worktree while Git is still writing the files of another one", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        // `git worktree add` creates this file and fills it a moment later.
+        const unfinished = ".git/worktrees/unfinished";
+        yield* writeTextFile(cwd, `${unfinished}/gitdir`, path.join(cwd, "unfinished/.git"));
+        yield* writeTextFile(cwd, `${unfinished}/commondir`, "");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let adds = 0;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.map(delegate.spawn(command), (handle) => {
+            const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
+            if (!args.includes("add") || args.includes("-h")) return handle;
+            adds += 1;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: Effect.tap(handle.exitCode, () =>
+                Effect.sync(() =>
+                  NodeFS.writeFileSync(path.join(cwd, unfinished, "commondir"), "../..\n"),
+                ),
+              ),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+        const folder = yield* makeTmpDir("git-worktrees-");
+        const create = (name: string) =>
+          TestClock.withLive(
+            driver.createWorktree({
+              cwd,
+              path: path.join(folder, name),
+              refName: initialBranch,
+              newRefName: `zerocode/${name}`,
+            }),
+          );
+        const { worktree } = yield* create("next");
+        assert.equal(yield* git(worktree.path, ["status", "--porcelain"]), "");
+        assert.equal(adds, 2);
+
+        // A hook that prints the same error and fails must not run again.
+        const hook = path.join(cwd, ".git/hooks/post-checkout");
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/post-checkout",
+          `#!/bin/sh\necho "fatal: failed to read ${unfinished}/commondir: Success" >&2\nexit 128\n`,
+        );
+        yield* fileSystem.chmod(hook, 0o755);
+        yield* Effect.flip(create("hook"));
+        assert.equal(adds, 3);
+      }),
+    );
+
     it.effect("creates parallel worktrees in one repository without racing on its config", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -10574,6 +10713,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             head,
           );
         }),
+    );
+
+    it.effect("republishes a no-upstream branch that was deleted on the remote", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        yield* git(cwd, ["checkout", "--no-track", "-b", "feature/push"]);
+        yield* git(cwd, ["push", "origin", "HEAD:refs/heads/feature/push"]);
+        yield* git(remote, ["--git-dir=.", "branch", "-D", "feature/push"]);
+
+        const pushed = yield* driver.pushCurrentBranch(cwd, null);
+
+        assert.deepInclude(pushed, { status: "pushed", branch: "feature/push" });
+        assert.equal(
+          yield* git(remote, ["--git-dir=.", "rev-parse", "refs/heads/feature/push"]),
+          yield* git(cwd, ["rev-parse", "HEAD"]),
+        );
+      }),
     );
 
     it.effect(

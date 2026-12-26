@@ -713,6 +713,65 @@ it.live(
     ),
 );
 
+it.live("keeps a branch that was there first when a failed layout is removed again", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      const web = yield* repository("shop/web");
+      yield* run(web, "branch", "feature");
+      state.workspaceRoot = shop;
+      // The lock keeps the rollback from removing the checkout, so a later removal retries.
+      yield* fileSystem.writeFileString(
+        path.join(shop, "layout.mjs"),
+        `import { execFileSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+const env = process.env;
+mkdirSync(env.ZEROCODE_WORKTREE_PROJECT_PATH, { recursive: true });
+const checkout = env.ZEROCODE_WORKTREE_PROJECT_PATH + "/web";
+execFileSync("git", ["-C", env.ZEROCODE_PROJECT_ROOT + "/web", "worktree", "add", "-q", "--lock", checkout, env.ZEROCODE_WORKTREE_BRANCH]);
+process.exit(1);
+`,
+      );
+      yield* fileSystem.writeFileString(
+        path.join(shop, "zerocode.json"),
+        JSON.stringify({ worktreeLayout: { create: "node layout.mjs" } }),
+      );
+      yield* approveLayoutCommands;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const plan = yield* taskFolders.plan({ projectId, repositories: [{ path: api }] });
+      let root = "";
+      yield* taskFolders
+        .create({
+          plan: plan!,
+          branch: "feature",
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+          onClaimed: (taskFolder) => Effect.sync(() => void (root = taskFolder.root)),
+        })
+        .pipe(Effect.flip);
+
+      const checkout = (yield* taskFolders.find(root))!.repositories.at(-1)!.worktreePath;
+      yield* run(web, "worktree", "unlock", checkout);
+      yield* taskFolders.remove({
+        root,
+        force: true,
+        forget: true,
+        projectCommands: "permitted",
+        deleteBranch: "feature",
+      });
+
+      assert.isFalse(yield* fileSystem.exists(checkout));
+      assert.deepEqual((yield* run(web, "branch", "--format=%(refname:short)")).split("\n"), [
+        "feature",
+        "main",
+      ]);
+    }),
+  ),
+);
+
 // A project that is itself a linked worktree registers its worktrees in the repository it follows.
 it.live.each([{ linked: false }, { linked: true }])(
   "runs the layout command of a project that tracks no other repository, linked worktree=$linked",
@@ -779,6 +838,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       yield* run(api, "checkout", "-b", "release");
       yield* run(api, "commit", "--allow-empty", "-m", "release work");
       yield* run(api, "checkout", "main");
+      yield* run(api, "tag", "release", "main");
       state.workspaceRoot = path.join(tmp, "shop");
       state.trackedFolders = tracked(api, web);
 
@@ -787,7 +847,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       const head = (cwd: string, ref: string) => run(cwd, "rev-parse", ref);
       assert.equal(
         yield* head(path.join(taskFolder.root, "api"), "HEAD"),
-        yield* head(api, "release"),
+        yield* head(api, "refs/heads/release"),
       );
       assert.equal(
         yield* head(path.join(taskFolder.root, "web"), "HEAD"),
@@ -800,7 +860,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       );
       assert.equal(
         yield* head(path.join(requested!.worktree.path, "api"), "HEAD"),
-        yield* head(api, "release"),
+        yield* head(api, "refs/heads/release"),
       );
 
       // `HEAD` is what a client sends for no base: the local default branch, unpushed work and

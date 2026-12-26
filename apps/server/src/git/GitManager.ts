@@ -4198,6 +4198,12 @@ export const make = Effect.gen(function* () {
     commitMessage?: string,
     filePaths?: readonly string[],
   ) {
+    // Null before the repository's first commit, when no branch exists yet to start from.
+    const readHeadCommit = gitCore.resolveCommit({ cwd, revision: "HEAD" }).pipe(
+      Effect.map((resolved): string | null => resolved.commitSha),
+      Effect.orElseSucceed(() => null),
+    );
+    const headCommit = yield* readHeadCommit;
     const suggestion = yield* resolveCommitAndBranchSuggestion({
       cwd,
       branch,
@@ -4216,10 +4222,33 @@ export const make = Effect.gen(function* () {
 
     const preferredBranch = suggestion.branch ?? sanitizeFeatureBranchName(suggestion.subject);
     const existingBranchNames = yield* gitCore.listLocalBranchNames(cwd);
-    const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
+    const resolvedBranch = resolveAutoFeatureBranchName(
+      headCommit === null && branch !== null
+        ? [...existingBranchNames, branch]
+        : existingBranchNames,
+      preferredBranch,
+    );
 
-    yield* gitCore.createRef({ cwd, refName: resolvedBranch });
-    yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch }));
+    // Another checkout can switch HEAD while the branch name is generated.
+    const checkedOut = yield* gitCore.statusDetailsLocal(cwd);
+    if (checkedOut.branch !== branch || (yield* readHeadCommit) !== headCommit) {
+      return yield* new GitManagerError({
+        operation: "runFeatureBranchStep",
+        cwd,
+        detail: `${branch ?? "The starting commit"} is no longer checked out at ${cwd}. Nothing was changed.`,
+      });
+    }
+    if (headCommit === null) {
+      yield* gitCore.execute({
+        operation: "GitManager.runFeatureBranchStep.unbornCheckout",
+        cwd,
+        args: ["checkout", "-b", resolvedBranch, "--"],
+        timeoutMs: null,
+      });
+    } else {
+      yield* gitCore.createRef({ cwd, refName: resolvedBranch });
+      yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch }));
+    }
 
     return {
       branchStep: { status: "created" as const, name: resolvedBranch },
