@@ -249,8 +249,10 @@ function isSameTerminalLink(
 }
 
 function terminalColumnAtOffset(row: GhosttySnapshot["rowData"][number], offset: number): number {
+  let nextOffset = 0;
   for (let column = 0; column < row.cells.length; column += 1) {
-    const nextOffset = terminalColumnOffset(row, column + 1);
+    const cell = row.cells[column];
+    nextOffset += cell ? terminalCellText(cell).length : 1;
     if (offset < nextOffset) return column;
   }
   return Math.max(0, row.cells.length - 1);
@@ -490,10 +492,11 @@ function ghosttyMouseButton(button: number): number | null {
       return 3;
     case 2:
       return 2;
+    // X11 reserves buttons 4–7 for scrolling; browser Back/Forward are 8 and 9.
     case 3:
-      return 4;
+      return 8;
     case 4:
-      return 5;
+      return 9;
     default:
       return null;
   }
@@ -1177,9 +1180,10 @@ export class GhosttyTerminalSurface {
         return;
       }
     }
-    if (isTerminalCopyShortcut(event) && this.hasSelection()) {
+    const copyShortcut = isTerminalCopyShortcut(event);
+    const selection = copyShortcut ? this.getSelection() : "";
+    if (selection.length > 0) {
       // WebKit can omit copy without DOM selection. Ctrl+Shift+C and Ctrl+Insert need synthesized copy events.
-      const selection = this.getSelection();
       this.primeCopy(selection);
       if (event.shiftKey || event.key.toLowerCase() === "insert") {
         event.preventDefault();
@@ -1216,7 +1220,7 @@ export class GhosttyTerminalSurface {
       primaryModifier &&
       !event.altKey &&
       (mac ? !event.shiftKey : event.shiftKey || event.key.toLowerCase() === "insert");
-    if (copyChord && isTerminalCopyShortcut(event)) {
+    if (copyChord && copyShortcut) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -1329,7 +1333,7 @@ export class GhosttyTerminalSurface {
   }
 
   private readonly onCopyEvent = (event: ClipboardEvent) => {
-    const selection = this.hasSelection() ? this.getSelection() : this.input.value;
+    const selection = this.getSelection() || this.input.value;
     // Menu Copy skips keydown; prime the textarea even without clipboardData for the native action.
     this.primeCopy(selection);
     const result = applyTerminalCopyEvent(selection, event.clipboardData);
@@ -1546,7 +1550,8 @@ export class GhosttyTerminalSurface {
     const anyEventTracking = this.synchronizeMouseTrackingState();
     if (
       this.mouseReportingPointerId === event.pointerId ||
-      shouldReportTerminalMouse(anyEventTracking, event)
+      (!this.canvas.hasPointerCapture(event.pointerId) &&
+        shouldReportTerminalMouse(anyEventTracking, event))
     ) {
       event.preventDefault();
       this.hoverPointer = { x: event.clientX, y: event.clientY };
@@ -2313,6 +2318,8 @@ export class GhosttyTerminalSurface {
       cellWidth: this.metrics.width,
       cellHeight: this.metrics.height,
       paddingLeft: CONTENT_PADDING,
+      cols: this.cols,
+      rows: this.rows,
       paddingRight: CONTENT_PADDING,
       paddingTop: this.originY,
       paddingBottom: Math.max(0, bounds.height - this.originY - this.rows * this.metrics.height),
@@ -2342,8 +2349,8 @@ export class GhosttyTerminalSurface {
     if ((buttons & 1) !== 0) return 1;
     if ((buttons & 4) !== 0) return 3;
     if ((buttons & 2) !== 0) return 2;
-    if ((buttons & 8) !== 0) return 4;
-    if ((buttons & 16) !== 0) return 5;
+    if ((buttons & 8) !== 0) return 8;
+    if ((buttons & 16) !== 0) return 9;
     return null;
   }
 }

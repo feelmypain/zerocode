@@ -302,9 +302,21 @@ describe("GhosttyTerminalSurface visibility", () => {
     Object.assign(document, { execCommand });
     surface.write("SELECTED_OUTPUT");
     surface.selectAll();
+    const format = vi.spyOn(GhosttyTerminalCore.prototype, "selectionText");
     // Russian layout: Cyrillic Es (U+0421) on the physical C key.
     key(surface, "С", "KeyC", { ctrlKey: true, shiftKey: true });
     expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(format).toHaveBeenCalledTimes(1);
+
+    format.mockClear();
+    const setData = vi.fn();
+    surface.input.dispatchEvent(
+      Object.assign(new Event("copy", { cancelable: true }), {
+        clipboardData: { setData },
+      }),
+    );
+    expect(setData).toHaveBeenCalledWith("text/plain", "SELECTED_OUTPUT");
+    expect(format).toHaveBeenCalledTimes(1);
     expect(harness.onData).not.toHaveBeenCalled();
   });
 
@@ -427,6 +439,17 @@ describe("GhosttyTerminalSurface visibility", () => {
     ]);
   });
 
+  it("keeps mouse clicks in the shared grid when the local pane is wider", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.setSharedGrid({ cols: 10, rows: 4 });
+    surface.write("\x1b[?1000h\x1b[?1006h");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 125, 1);
+    harness.pointer("pointerup", 125, 0);
+    expect(harness.onData.mock.calls).toEqual([["\x1b[<0;10;1M"], ["\x1b[<0;10;1m"]]);
+  });
+
   it("reports focus transitions only while DEC 1004 is enabled", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
@@ -535,6 +558,18 @@ describe("GhosttyTerminalSurface visibility", () => {
       expect(harness.onData.mock.calls).toEqual([["echo hi"], ["echo hi"]]);
     },
   );
+
+  it("keeps the selection drag local after releasing Shift in DEC 1003 mode", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("\x1b[?1003h\x1b[?1006hhello world");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 1, true);
+    harness.pointer("pointermove", 37, 1, false);
+    harness.pointer("pointerup", 37, 0, false);
+    expect(harness.onData).not.toHaveBeenCalled();
+    expect(surface.getSelection()).toBe("hello");
+  });
 
   it("keeps a selection through redraws until the selected text changes", async () => {
     const harness = createHarness();
@@ -1022,7 +1057,9 @@ describe("terminalLinkAtPositionWithRange", () => {
       isWrapContinuation: false,
       wrapsToNext: false,
     };
-    expect(terminalLinkAtPositionWithRange([unwrittenTail], 0, 8)?.text).toBe("https://example.com");
+    expect(terminalLinkAtPositionWithRange([unwrittenTail], 0, 8)?.text).toBe(
+      "https://example.com",
+    );
   });
 });
 

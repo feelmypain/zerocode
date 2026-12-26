@@ -786,6 +786,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(zerocode
   }
 }
 
+/* Focus rings are box-shadows, which forced colors removes. Unlayered so it beats layered outline-none. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid;
+  }
+}
+
 @layer components {
   /* AnimatedHeight owns resizing for its contents. Nested collapsibles must
      expose their final layout immediately, otherwise each animation frame
@@ -1798,6 +1805,13 @@ body {
   :where(svg.lucide[stroke-width="2"]) {
     stroke-width: 1.75;
   }
+
+  /* Chromium 151-153 reshapes edited text from a reused prefix, so ligatures
+     like `->` lose their shaft once a space follows. Non-zero word-spacing
+     forces a full reshape; see .composer-tiptap.ProseMirror. */
+  :where(input, textarea) {
+    word-spacing: 0.01px;
+  }
 }
 
 html,
@@ -2370,8 +2384,9 @@ code {
   padding-inline-start: 0;
 }
 
+/* Keep small end padding so overhanging or italic glyphs are not clipped by the scroll viewport. */
 .chat-markdown :is(th, td):last-child {
-  padding-inline-end: 0;
+  padding-inline-end: 0.4em;
 }
 
 .chat-markdown thead th {
@@ -2606,9 +2621,12 @@ code {
   margin: 0;
 }
 
-.composer-tiptap:focus,
-.composer-tiptap .ProseMirror:focus {
-  outline: none;
+/* Forced colors keeps the shared :focus-visible outline, the editor's only focus cue there. */
+@media (forced-colors: none) {
+  .composer-tiptap:focus,
+  .composer-tiptap .ProseMirror:focus {
+    outline: none;
+  }
 }
 
 .composer-tiptap :not(pre) > code {

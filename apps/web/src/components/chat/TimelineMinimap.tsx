@@ -316,12 +316,16 @@ export const TimelineMinimap = memo(function TimelineMinimap({
             className="absolute inset-y-0 left-0 w-full cursor-pointer bg-transparent before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
             onBlur={() => setActiveIndex(null)}
             onClick={(event) => {
-              const nextIndex = resolveActiveIndexFromPointer(event);
+              // Enter, Space and assistive activation carry no pointer position.
+              const fromPointer = event.detail !== 0;
+              const nextIndex = fromPointer
+                ? resolveActiveIndexFromPointer(event)
+                : (resolvedActiveIndex ?? resolvedCurrentIndex ?? 0);
               const selectedItem = nextIndex === null ? null : (items[nextIndex] ?? null);
               if (selectedItem) {
                 onSelect(selectedItem);
               }
-              event.currentTarget.blur();
+              if (fromPointer) event.currentTarget.blur();
             }}
             onFocus={() => setActiveIndex((current) => current ?? resolvedCurrentIndex ?? 0)}
             onKeyDown={(event) => {
@@ -337,11 +341,6 @@ export const TimelineMinimap = memo(function TimelineMinimap({
               } else if (event.key === "End") {
                 event.preventDefault();
                 setActiveIndex(items.length - 1);
-              } else if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                if (activeItem) {
-                  onSelect(activeItem);
-                }
               }
             }}
             onMouseLeave={() => setActiveIndex(null)}

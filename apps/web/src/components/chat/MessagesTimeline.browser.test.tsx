@@ -1094,6 +1094,52 @@ describe("MessagesTimeline messages", () => {
     }
   });
 
+  it("jumps to the minimap message picked with the keyboard", async () => {
+    const props = baseProps();
+    const userIds = ["turn-0", "turn-1", "turn-2", "turn-3"];
+    const session = cdp();
+    await session.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    try {
+      await using screen = await renderTimeline(
+        userIds.flatMap((id) => [
+          message(id, {}, id),
+          message("Reply.\n\n".repeat(120), { role: "assistant" }, `${id}-r`),
+        ]),
+        props,
+      );
+      const viewport = props.listRef.current!.getScrollableNode()!;
+      const turnAtTop = () =>
+        userIds.find((id) => {
+          const row = screen.container.querySelector(`[data-message-id="${id}"]`);
+          if (!row) return false;
+          const offset = row.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+          return offset >= 0 && offset < 100;
+        });
+      const rail = await vi.waitFor(() => {
+        const button = screen.container.querySelector("[data-minimap-strip]")?.closest("button");
+        expect(button).toBeTruthy();
+        return button!;
+      });
+
+      for (const [key, id] of [
+        ["{Enter}", "turn-2"],
+        [" ", "turn-1"],
+      ] as const) {
+        await act(() => rail.focus());
+        await userEvent.keyboard("{Home}");
+        for (let step = 0; step < userIds.indexOf(id); step += 1) {
+          await userEvent.keyboard("{ArrowDown}");
+        }
+        await userEvent.keyboard(key);
+        await vi.waitFor(() => expect(turnAtTop()).toBe(id));
+      }
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", { features: [] });
+    }
+  });
+
   it("preserves XML-like tags and comparisons in user messages as text", async () => {
     const source = [
       'Without reading a file, do you have <global-agent-instructions scope="workspace">',

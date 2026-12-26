@@ -10,6 +10,7 @@ import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@zerocode/c
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@zerocode/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@zerocode/shared/composerTrigger";
+import { resolveEventKeys } from "@zerocode/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
@@ -634,7 +635,7 @@ export default function FileBrowserPanel({
       onKeyDown={(event) => {
         stopFollowingReveal();
         const isModPressed = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-        if (!isModPressed || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f")
+        if (!isModPressed || event.altKey || event.shiftKey || !resolveEventKeys(event).has("f"))
           return;
         event.preventDefault();
         focusSearch();

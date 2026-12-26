@@ -24,7 +24,6 @@ import { type RpcSession } from "@zerocode/client-runtime/rpc";
 import { EnvironmentRegistry } from "@zerocode/client-runtime/connection";
 import { ManagedRelay } from "@zerocode/client-runtime/relay";
 import { layerRemoteHttpClient } from "@zerocode/client-runtime/rpc";
-import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 
 import { readCloudLinkState, unlinkEnvironmentFromCloud } from "./linkEnvironment";
 
@@ -193,7 +192,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  __resetDesktopPrimaryAuthForTests();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
