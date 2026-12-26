@@ -378,6 +378,74 @@ describe("AntigravityAdapterV2 session open", () => {
   );
 });
 
+// The runtime ignores the cwd sent with session/resume.
+describe("AntigravityAdapterV2 thread moved to another checkout", () => {
+  const nativeSessionId = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+  it.effect.each([
+    { recorded: "another checkout", resumes: [nativeSessionId, undefined] },
+    { recorded: "the same checkout", resumes: [nativeSessionId] },
+  ])("opens a session recorded for $recorded", ({ recorded, resumes }) =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "zerocode-agy-move-",
+      });
+      const checkout = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "zerocode-agy-checkout-",
+      });
+      const worktree = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "zerocode-agy-worktree-",
+      });
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fileSystem.makeDirectory(conversations, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(conversations, `${nativeSessionId}.meta`),
+        JSON.stringify({ cwd: recorded === "another checkout" ? checkout : worktree }),
+      );
+      const instanceId = ProviderInstanceId.make("antigravity-move-test");
+      const resumeSessionIds: Array<string | undefined> = [];
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        profileDirectory,
+        makeRuntime: (input) => {
+          resumeSessionIds.push(input.resumeSessionId);
+          return makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: { ZEROCODE_ACP_ANTIGRAVITY: "1" },
+            },
+          }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto));
+        },
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      yield* adapter.openSession({
+        threadId: ThreadId.make("thread-antigravity-move"),
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-move"),
+        initialNativeThreadId: nativeSessionId,
+        modelSelection: { instanceId, model: "gemini-test-low" },
+        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: worktree,
+        }),
+      });
+      assert.deepEqual(resumeSessionIds, resumes);
+    }).pipe(Effect.scoped, Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapterV2 client file system", () => {
   it.effect("serves confined reads and leaves edits to the agent's diff tools", () =>
     Effect.gen(function* () {

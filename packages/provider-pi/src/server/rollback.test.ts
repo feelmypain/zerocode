@@ -59,12 +59,14 @@ const decodeRequest = Schema.decodeUnknownSync(
       type: Schema.String,
       entryId: Schema.optional(Schema.String),
       sessionPath: Schema.optional(Schema.String),
+      since: Schema.optional(Schema.String),
     }),
   ),
 );
 
 it.effect.each([
   "earlier checkpoint",
+  "a listing too large to read over RPC",
   "last checkpoint",
   "uncaptured handoff",
   "command-only handoff",
@@ -91,6 +93,7 @@ it.effect.each([
       entry("steer", "u2", "user", 33),
       entry("a2", "steer", "assistant", 35),
     ];
+    const oversized = scenario === "a listing too large to read over RPC";
     const inherited = scenario === "checkpoint inherited by a prior fork";
     const handoffEntry = entry("u3", inherited ? "a2" : null, "user", 50);
     const newEntries =
@@ -106,14 +109,14 @@ it.effect.each([
       [currentFile, newEntries],
     ]);
     if (repeated) sessions.set(previousForkFile, [...oldEntries, entry("u3", "a2", "user", 50)]);
-    for (const [file, entries] of sessions) {
-      yield* fs.writeFileString(
+    const persist = (file: string, entries: ReadonlyArray<ReturnType<typeof entry>>) =>
+      fs.writeFileString(
         file,
         [{ type: "session", version: 3, cwd: process.cwd() }, ...entries]
           .map((item) => JSON.stringify(item))
           .join("\n") + "\n",
       );
-    }
+    for (const [file, entries] of sessions) yield* persist(file, entries);
 
     const output = yield* Queue.unbounded<Uint8Array>();
     const switchApplied = yield* Deferred.make<void>();
@@ -132,8 +135,13 @@ it.effect.each([
           let data: unknown = {};
           let error: string | undefined;
           if (request.type === "get_state") data = { sessionFile: liveFile };
-          if (request.type === "get_entries")
-            data = { entries, leafId: entries.at(-1)?.id ?? null };
+          if (request.type === "get_entries") {
+            if (oversized && request.since === undefined) error = "Response is too large";
+            data = {
+              entries: entries.slice(entries.findIndex(({ id }) => id === request.since) + 1),
+              leafId: entries.at(-1)?.id ?? null,
+            };
+          }
           if (request.type === "switch_session") {
             if (request.sessionPath !== undefined && sessions.has(request.sessionPath)) {
               liveFile = request.sessionPath;
@@ -151,6 +159,7 @@ it.effect.each([
             else {
               sessionRequests.push({ type: "fork", file: liveFile });
               sessions.set(forkedFile, entries.slice(0, index));
+              if (oversized) yield* persist(forkedFile, entries.slice(0, index));
               liveFile = forkedFile;
               data = { cancelled: false };
             }
@@ -234,7 +243,8 @@ it.effect.each([
         completedAt: time(ordinal * 20),
       }),
     );
-    const shouldFork = scenario === "earlier checkpoint" || scenario === "legacy turns";
+    const shouldFork =
+      scenario === "earlier checkpoint" || scenario === "legacy turns" || oversized;
     const target = turns[shouldFork ? 0 : 1]!;
     const rollback = runtime.rollbackThread({
       providerThread,
