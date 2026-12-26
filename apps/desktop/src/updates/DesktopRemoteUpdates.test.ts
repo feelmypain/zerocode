@@ -142,6 +142,62 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect.each([
+    { current: "1.2.3", cached: "1.2.4", published: "1.2.5" },
+    {
+      current: "1.2.4-nightly.20261001.1",
+      cached: "1.2.4-nightly.20261002.2",
+      published: "1.2.5-nightly.20261003.3",
+    },
+  ])(
+    "replaces a download of $cached that is older than the requested 1.2.5",
+    ({ current, cached, published }) => {
+      const harness = makeHarness({
+        appVersion: current,
+        checkForUpdates: Effect.sync(() =>
+          harness.emit("update-available", { version: published }),
+        ),
+        downloadUpdate: Effect.sync(() =>
+          harness.emit("update-downloaded", { version: published }),
+        ),
+      });
+      return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+        Effect.gen(function* () {
+          harness.emit("update-downloaded", { version: cached });
+          yield* settle;
+          yield* Queue.offer(requests, { ...request("req-newer"), targetVersion: "1.2.5" });
+          yield* settle;
+          yield* TestClock.adjust("1 second");
+          yield* settle;
+          const [prepared] = terminalReports(reports);
+          assert.equal(prepared?.outcome, "ready-to-install");
+          assert.equal(prepared?.state.downloadedVersion, published);
+          assert.equal(harness.downloadCount(), 1);
+        }),
+      );
+    },
+  );
+
+  it.effect("reports a requested version the feed does not have yet", () => {
+    const harness = makeHarness({
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+    });
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* settle;
+        yield* Queue.offer(requests, { ...request("req-missing"), targetVersion: "1.2.5" });
+        yield* settle;
+        yield* TestClock.adjust("1 second");
+        yield* settle;
+        const [report] = terminalReports(reports);
+        assert.equal(report?.outcome, "failed");
+        assert.equal(report?.reason, "The desktop app found no build of 1.2.5.");
+        assert.equal(harness.checkCount(), 1);
+      }),
+    );
+  });
+
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {
     const harness = makeHarness();
 

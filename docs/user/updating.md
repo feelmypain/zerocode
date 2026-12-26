@@ -6,6 +6,11 @@ of the sidebar and **Settings → Environments** offer to update it.
 
 ## Update everything at once
 
+The desktop app checks for updates on its own and downloads them in advance, except on a
+connection that Windows or Linux marks as metered. The download leaves the app and its
+server running. Nothing is installed until you choose to restart, since restarting can
+interrupt work. Nightly builds can download several times a day.
+
 The update button at the bottom of the sidebar updates every connected machine
 in one step. It updates outdated providers, then servers that are behind, then
 the desktop app you are using. Servers move to the

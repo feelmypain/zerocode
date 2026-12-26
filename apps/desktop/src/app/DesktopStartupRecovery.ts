@@ -99,15 +99,11 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
       return {
         text:
           offer.percent === null
-            ? m(msg("Downloading {version}. ZeroCode restarts when the download is done."), {
+            ? m(msg("Downloading {version}."), { version: offer.version })
+            : m(msg("Downloading {version} ({percent}%)."), {
                 version: offer.version,
-              })
-            : m(
-                msg(
-                  "Downloading {version} ({percent}%). ZeroCode restarts when the download is done.",
-                ),
-                { version: offer.version, percent: String(Math.floor(offer.percent / 10) * 10) },
-              ),
+                percent: String(Math.floor(offer.percent / 10) * 10),
+              }),
         action: "",
       };
     case "Reinstall":
