@@ -3184,7 +3184,7 @@ const assertProjectScopedShells = Effect.fn("assertProjectScopedShells")(functio
       yield* projectionStore.getThreadShell(threadId),
     );
   }
-  return { projectId, activeThreadId, forkThreadId, otherThreadId };
+  return { projectId, activeThreadId, forkThreadId, otherThreadId, archivedThreadId };
 });
 
 it.effect("SQL shells read a subagent family and a worktree's threads", () =>
@@ -7241,7 +7241,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
-      const { projectId, activeThreadId, forkThreadId, otherThreadId } =
+      const { projectId, activeThreadId, forkThreadId, otherThreadId, archivedThreadId } =
         yield* assertProjectScopedShells("sql-project-shell");
 
       const [stored] = yield* sql<{ readonly payload_json: string }>`
@@ -7260,6 +7260,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.sameMembers(
         scoped.threads.map((thread) => thread.id),
         [activeThreadId, forkThreadId],
+      );
+      const ordinary = yield* projectionStore.listActiveThreads(projectId);
+      assert.sameMembers(
+        ordinary.map((thread) => thread.id),
+        [activeThreadId, forkThreadId],
+      );
+      const archived = yield* projectionStore.listActiveThreads(projectId, true);
+      assert.deepEqual(
+        archived.map((thread) => thread.id),
+        [archivedThreadId],
       );
     }),
   );

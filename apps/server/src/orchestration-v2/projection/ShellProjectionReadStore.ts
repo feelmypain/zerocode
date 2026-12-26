@@ -1347,6 +1347,7 @@ export function makeShellProjectionReadStore(
 
   const listActiveThreads = Effect.fn("ProjectionStore.listActiveThreads")(function* (
     projectId?: ProjectId,
+    archived?: boolean,
   ) {
     const rows = yield* sql<{
       readonly thread_id: string;
@@ -1383,7 +1384,7 @@ export function makeShellProjectionReadStore(
         json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
       FROM orchestration_v2_projection_threads t
       WHERE t.deleted_at IS NULL
-        AND t.archived_at IS NULL${projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`}
+        AND t.archived_at ${archived ? sql`IS NOT NULL` : sql`IS NULL`}${projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`}
     `;
     return rows.map((row): ActiveThreadListEntry => ({
       id: ThreadId.make(row.thread_id),

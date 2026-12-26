@@ -269,7 +269,7 @@ const CreateThreadsTool = Tool.make("create_threads", {
 
 const ThreadListTool = Tool.make("zerocode_thread_list", {
   description:
-    "List threads newest first. Defaults to your project plus attached subprojects in a Super Project, or pass `projectId` or `allProjects`. Page with `cursor`.",
+    "Threads newest first. Defaults to your project plus a Super Project's subprojects, or pass `projectId` or `allProjects`.",
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,

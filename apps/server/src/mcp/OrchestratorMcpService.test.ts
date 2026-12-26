@@ -5710,6 +5710,10 @@ describe("OrchestratorMcpService thread list", () => {
         { taskId: "sleep-600", kind: "command" as const, awaited: true as const },
       ],
     },
+    {
+      ...shell("thread:a-archived", "project:a", false),
+      archivedAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
+    },
   ];
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorService.pipe(
@@ -5721,7 +5725,9 @@ describe("OrchestratorMcpService thread list", () => {
           listProjectThreads: (input) =>
             Effect.succeed(
               shells.filter(
-                (thread) => input.projectId === undefined || thread.projectId === input.projectId,
+                (thread) =>
+                  (input.projectId === undefined || thread.projectId === input.projectId) &&
+                  (thread.archivedAt !== null) === (input.archived === true),
               ),
             ),
           listActiveShellIndex: () =>
@@ -5735,8 +5741,14 @@ describe("OrchestratorMcpService thread list", () => {
           getShellSnapshot: (options) => {
             const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
             shellRequests.push(threadIds);
+            const requested = shells.filter((thread) => threadIds.includes(thread.id));
+            // As the store does, archived shells come back in `archivedThreads`.
             return Effect.succeed({
-              threads: shells.filter((thread) => threadIds.includes(thread.id)),
+              threads: requested.filter((thread) => thread.archivedAt === null),
+              archivedThreads:
+                options?.location === "active"
+                  ? []
+                  : requested.filter((thread) => thread.archivedAt !== null),
             } as never);
           },
         }),
@@ -5819,6 +5831,20 @@ describe("OrchestratorMcpService thread list", () => {
       }
       assert.equal(listed.failure.code, "invalid_request");
       assert.include(listed.failure.message, "not found");
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("lists archived threads only when asked", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const archived = yield* mcp.listThreads(client, { allProjects: true, archived: true });
+      assert.equal(archived.total, 1);
+      assert.deepStrictEqual(
+        archived.threads.map((thread) => [thread.threadId, thread.archivedAt]),
+        [["thread:a-archived", "2026-01-03T00:00:00.000Z"]],
+      );
+      const active = yield* mcp.listThreads(client, { allProjects: true });
+      assert.isFalse(active.threads.some((thread) => thread.threadId === "thread:a-archived"));
     }).pipe(Effect.provide(service)),
   );
 

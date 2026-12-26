@@ -1047,6 +1047,7 @@ function listItemFromShell(
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
+    ...(shell.archivedAt == null ? {} : { archivedAt: DateTime.formatIso(shell.archivedAt) }),
     itemCount: shell.visibleItemCount,
     createdAt: DateTime.formatIso(shell.createdAt),
     updatedAt: DateTime.formatIso(shell.updatedAt),
@@ -3557,6 +3558,7 @@ const make = Effect.gen(function* () {
       const { parent } = yield* loadCaller(scope, []);
       const listFailure = (error: unknown) =>
         failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
+      const archived = input.archived === true;
       const projectScope =
         !input.allProjects &&
         input.projectId === undefined &&
@@ -3581,7 +3583,8 @@ const make = Effect.gen(function* () {
           ...(projectScope !== null
             ? {
                 projectIds: projectScope.projectIds,
-                ...(projectScope.coordinatorThreadId &&
+                ...(!archived &&
+                projectScope.coordinatorThreadId &&
                 parent?.thread.archivedAt === null &&
                 parent.thread.deletedAt === null
                   ? { coordinator: parent.thread }
@@ -3589,6 +3592,7 @@ const make = Effect.gen(function* () {
               }
             : { projectId: projectId ?? undefined }),
           includeSubagents: input.includeSubagents !== false,
+          archived,
         })
         .pipe(Effect.mapError(listFailure));
       const nowMs = yield* Clock.currentTimeMillis;
@@ -3601,6 +3605,7 @@ const make = Effect.gen(function* () {
       // A live status needs a source the index's mayBeLive covers, so a live-only filter
       // skips building shells for every thread that cannot match.
       const mayBeLiveIds =
+        !archived &&
         statuses !== null &&
         [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status))
           ? new Set(
@@ -3632,10 +3637,14 @@ const make = Effect.gen(function* () {
         threads.length === 0
           ? Effect.succeed([])
           : threadManagement
-              .getShellSnapshot({ location: "active", threadIds: threads.map(({ id }) => id) })
+              .getShellSnapshot({
+                location: archived ? "archive" : "active",
+                threadIds: threads.map(({ id }) => id),
+              })
               .pipe(
                 Effect.map((snapshot) => {
-                  const shellsById = new Map(snapshot.threads.map((shell) => [shell.id, shell]));
+                  const shells = archived ? snapshot.archivedThreads : snapshot.threads;
+                  const shellsById = new Map(shells.map((shell) => [shell.id, shell]));
                   return threads.flatMap(({ id }) => shellsById.get(id) ?? []);
                 }),
                 Effect.mapError(listFailure),

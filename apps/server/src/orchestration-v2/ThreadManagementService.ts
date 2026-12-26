@@ -495,6 +495,8 @@ export interface ThreadManagementServiceShape {
     readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
     readonly coordinator?: ActiveThreadListEntry | undefined;
     readonly includeSubagents: boolean;
+    /** Lists archived threads instead of active ones. */
+    readonly archived?: boolean;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
   readonly sendToThread: (
     input: ThreadManagementSendInput,
@@ -894,14 +896,16 @@ const make = Effect.gen(function* () {
           : undefined;
     const loadRaw =
       scopedProjectIds === undefined
-        ? orchestrator.listActiveThreads(undefined)
+        ? orchestrator.listActiveThreads(undefined, input.archived)
         : scopedProjectIds.length === 0
           ? Effect.succeed([])
           : scopedProjectIds.length === 1
-            ? orchestrator.listActiveThreads(scopedProjectIds[0])
-            : Effect.forEach(scopedProjectIds, (id) => orchestrator.listActiveThreads(id), {
-                concurrency: 4,
-              }).pipe(
+            ? orchestrator.listActiveThreads(scopedProjectIds[0], input.archived)
+            : Effect.forEach(
+                scopedProjectIds,
+                (id) => orchestrator.listActiveThreads(id, input.archived),
+                { concurrency: 4 },
+              ).pipe(
                 Effect.map((lists) => {
                   const byId = new Map<ThreadId, ActiveThreadListEntry>();
                   for (const list of lists) {
