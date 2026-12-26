@@ -69,6 +69,9 @@ then copy. Cmd+A on macOS and Ctrl+Shift+A elsewhere select the same output.
 Ctrl+A still moves to the beginning of shell input on Windows and Linux.
 Jump to latest in the context menu returns to the current output.
 
+The **×** at the top right of the terminal drawer, or `mod+j`, hides the drawer. Its terminals
+keep running; press `mod+j` again to bring it back. The trash button closes a terminal.
+
 While a terminal is focused, use `Cmd+Shift+]` for the next terminal and `Cmd+Shift+[` for
 the previous one on macOS. On Windows and Linux, use `Ctrl+Alt+]` and `Ctrl+Alt+[`. Cycling
 wraps through tabs and split panes in the focused drawer or right panel. Rebind these

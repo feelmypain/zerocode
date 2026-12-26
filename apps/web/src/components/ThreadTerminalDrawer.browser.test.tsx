@@ -12,7 +12,10 @@ import {
   type TerminalSummary,
 } from "@zerocode/contracts";
 import { Cause } from "effect";
-import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@zerocode/shared/keybindings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_KEYBINDINGS,
+} from "@zerocode/shared/keybindings";
 import { Atom, AsyncResult } from "effect/reactivity";
 import type { GhosttyTerminalSurfaceOptions } from "~/terminal/ghostty/surface";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
@@ -259,6 +262,8 @@ function Drawer(props: {
   cwd?: string;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   keybindings?: ResolvedKeybindingsConfig;
+  terminalIds?: string[];
+  onHideTerminal?: () => void;
 }) {
   return (
     <ThreadTerminalDrawer
@@ -266,7 +271,10 @@ function Drawer(props: {
       threadId={props.threadRef.threadId}
       cwd={props.cwd ?? "/repo"}
       height={240}
-      terminalIds={["term-1"]}
+      terminalIds={props.terminalIds ?? ["term-1"]}
+      {...(props.onHideTerminal
+        ? { onHideTerminal: props.onHideTerminal, toggleShortcutLabel: "Ctrl+J" }
+        : {})}
       activeTerminalId="term-1"
       terminalGroups={[{ id: "group-1", terminalIds: ["term-1"] }]}
       activeTerminalGroupId="group-1"
@@ -355,6 +363,26 @@ it("closes an exited terminal on its own thread after navigating to one reusing 
   });
   expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
 });
+
+it.each([{ terminalIds: [] }, { terminalIds: ["term-1"] }, { terminalIds: ["term-1", "term-2"] }])(
+  "hides the drawer without closing its terminals ($terminalIds)",
+  async ({ terminalIds }) => {
+    const { other: threadRef } = setup();
+    const onCloseTerminal = vi.fn();
+    const onHideTerminal = vi.fn();
+    await using screen = await render(
+      <Drawer
+        threadRef={threadRef}
+        terminalIds={terminalIds}
+        onCloseTerminal={onCloseTerminal}
+        onHideTerminal={onHideTerminal}
+      />,
+    );
+    await screen.getByRole("button", { name: "Hide Terminal (Ctrl+J)" }).click();
+    expect(onHideTerminal).toHaveBeenCalledOnce();
+    expect(onCloseTerminal).not.toHaveBeenCalled();
+  },
+);
 
 // Thread navigation defaults have no `!terminalFocus`, so they apply in a focused terminal.
 it("hands thread navigation shortcuts from a focused terminal back to the app", async () => {

@@ -1595,6 +1595,8 @@ export default function ChatView(props: ChatViewProps) {
             activeTerminalOpen={Boolean(route.terminalUiState.terminalOpen)}
             composerHeight={composerReservedHeight}
             launchContext={panels.activeTerminalLaunchContext ?? null}
+            onTerminalOpenChange={panels.setTerminalOpenStable}
+            toggleShortcutLabel={workspace.toggleTerminalShortcutLabel ?? undefined}
             splitShortcutLabel={workspace.splitTerminalShortcutLabel ?? undefined}
             splitVerticalShortcutLabel={workspace.splitTerminalVerticalShortcutLabel ?? undefined}
             newShortcutLabel={workspace.newTerminalShortcutLabel ?? undefined}

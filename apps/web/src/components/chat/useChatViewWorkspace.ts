@@ -619,6 +619,11 @@ export function useChatViewWorkspace(input: ChatViewWorkspaceInput) {
       terminalOpen,
     },
   };
+  const toggleTerminalShortcutLabel = shortcutLabelForCommand(
+    keybindings,
+    "terminal.toggle",
+    terminalShortcutLabelOptions,
+  );
   const splitTerminalShortcutLabel = shortcutLabelForCommand(
     keybindings,
     "terminal.split",
@@ -798,6 +803,7 @@ export function useChatViewWorkspace(input: ChatViewWorkspaceInput) {
     diffAvailable,
     providerSubagentModelLabel,
     providerSubagentEffortLabel,
+    toggleTerminalShortcutLabel,
     splitTerminalShortcutLabel,
     splitTerminalVerticalShortcutLabel,
     newTerminalShortcutLabel,
