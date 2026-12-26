@@ -78,6 +78,14 @@ describe("cloneUrlForProtocol", () => {
     );
   });
 
+  it("reads an Azure address without a project as the project of the same name", () => {
+    for (const end of ["", "/"]) {
+      expect(
+        cloneUrlForProtocol(`https://dev.azure.com/Fabrikam/_git/MyProject${end}`, "ssh"),
+      ).toBe("git@ssh.dev.azure.com:v3/Fabrikam/MyProject/MyProject");
+    }
+  });
+
   it("switches legacy visualstudio.com remotes between Azure's SSH and HTTPS forms", () => {
     expect(
       cloneUrlForProtocol("https://Fabrikam.visualstudio.com/Project1/_git/fab_repo", "ssh"),
@@ -88,6 +96,15 @@ describe("cloneUrlForProtocol", () => {
         "ssh",
       ),
     ).toBe("Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/Project1/fab_repo");
+    expect(
+      cloneUrlForProtocol(
+        "https://Fabrikam.visualstudio.com/DefaultCollection/_git/MyProject",
+        "ssh",
+      ),
+    ).toBe("Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/MyProject/MyProject");
+    expect(cloneUrlForProtocol("https://Fabrikam.visualstudio.com/_git/MyProject", "ssh")).toBe(
+      "Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/MyProject/MyProject",
+    );
     expect(
       cloneUrlForProtocol(
         "Fabrikam@vs-ssh.visualstudio.com:v3/Fabrikam/Project1/fab_repo",
@@ -116,7 +133,6 @@ describe("cloneUrlForProtocol", () => {
 
   it("refuses Azure rewrites when the project is missing or a custom port is set", () => {
     expect(cloneUrlForProtocol("git@ssh.dev.azure.com:v3/Fabrikam/fab_repo", "https")).toBeNull();
-    expect(cloneUrlForProtocol("https://dev.azure.com/Fabrikam/_git/fab_repo", "ssh")).toBeNull();
     expect(
       cloneUrlForProtocol("git@ssh.dev.azure.com:v3/Fabrikam?token/Project1/fab_repo", "https"),
     ).toBeNull();
