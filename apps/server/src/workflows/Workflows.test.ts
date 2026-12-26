@@ -1157,6 +1157,9 @@ it.effect(
 
       // `step.try` hands the failure to the workflow instead of pausing, and runs once by default.
       yield* Ref.set(failures, 1);
+      // A restart takes time. Message ids are a time and a counter that starts again with the
+      // server, so a boot at the very same instant would repeat the id of the last message.
+      yield* TestClock.adjust("1 second");
       yield* boot(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
@@ -2609,7 +2612,10 @@ it.effect("a withdrawn question ends unanswered, and its run goes on and can ask
         );
         // Already gone, so nothing to withdraw; a question that is still open is withdrawn once.
         assert.equal((yield* withdrawer("x2", "wanted"))[0], "not_open");
-        assert.equal(yield* workflows.withdraw(runId, "again", { by: "zerocode CLI" }), "withdrawn");
+        assert.equal(
+          yield* workflows.withdraw(runId, "again", { by: "zerocode CLI" }),
+          "withdrawn",
+        );
         assert.equal(yield* workflows.withdraw(runId, "again", { by: "zerocode CLI" }), "not_open");
         const done = yield* workflows.waitFor(runId, status("completed"));
         assert.equal(done.result, "never");
@@ -3023,7 +3029,10 @@ it.effect(
           yield* agents.started(runId, "land/0");
           const { steps } = yield* workflows.get(runId);
           const { answeredAt, ...answer } = mergeAnswer(steps);
-          assert.deepStrictEqual(answer, { choice: "Merge", answeredBy: "zerocode workflow signal" });
+          assert.deepStrictEqual(answer, {
+            choice: "Merge",
+            answeredBy: "zerocode workflow signal",
+          });
           assert.notEqual(answeredAt, claimed.answeredAt);
         }),
       );

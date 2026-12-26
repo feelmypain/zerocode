@@ -1750,13 +1750,19 @@ it.effect("stops typing long text at the request's deadline and says how far it 
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
       const page = contexts[0]!.page;
-      page.evaluate.mockImplementation(async () => true as never);
+      const handle = (members: object) => ({ [Symbol.asyncDispose]: async () => {}, ...members });
+      const guard = { lost: new Promise<void>(() => {}), ready: () => true, stop: () => false };
+      const field = handle({
+        asElement: () => ({}),
+        evaluateHandle: async () =>
+          handle({ evaluate: async (read: (state: typeof guard) => unknown) => read(guard) }),
+      });
       let now = 1_700_000_000_000;
       const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
       yield* Effect.addFinalizer(() => Effect.sync(() => clock.mockRestore()));
-      // Each piece of keys takes 10 seconds here: over the request's 5, under the 15-second default.
+      // Each key takes 10 seconds here: over the request's 5, under the 15-second default.
       const type = vi.fn(async (_text: string) => void (now += 10_000));
-      Object.assign(page, { keyboard: { type } });
+      Object.assign(page, { keyboard: { type }, evaluateHandle: async () => field });
       const failure = yield* broker
         .invoke<void>({
           scope,
@@ -1767,8 +1773,8 @@ it.effect("stops typing long text at the request's deadline and says how far it 
         })
         .pipe(Effect.flip);
       expect(failure._tag).toBe("PreviewAutomationTimeoutError");
-      expect(failure.message).toMatch(/after 64 of 200 characters/);
-      expect(type.mock.calls).toEqual([["a".repeat(64)]]);
+      expect(failure.message).toMatch(/Sent 1 of 200 /);
+      expect(type.mock.calls).toEqual([["a"]]);
     }),
   ).pipe(Effect.provide(layer)),
 );
