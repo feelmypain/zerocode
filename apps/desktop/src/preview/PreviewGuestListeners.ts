@@ -157,6 +157,15 @@ const isPreviewInputSignal = (value: unknown): value is PreviewInputSignal => {
   );
 };
 
+// A new tab's webview starts on about:blank; going back there shows a blank page under the old URL.
+export const canGoBackInTab = (wc: Electron.WebContents): boolean => {
+  const history = wc.navigationHistory;
+  return (
+    history.canGoBack() &&
+    !(history.getActiveIndex() === 1 && history.getEntryAtIndex(0)?.url === "about:blank")
+  );
+};
+
 export const computeNavStatus = (wc: Electron.WebContents): PreviewNavStatus => {
   const url = wc.getURL();
   const title = wc.getTitle();
@@ -267,7 +276,7 @@ export const makePreviewGuestListeners = (deps: PreviewGuestListenersDeps) => {
     ) {
       if (wc.isDestroyed()) return;
       const computedNavStatus = computeNavStatus(wc);
-      const canGoBack = wc.navigationHistory.canGoBack();
+      const canGoBack = canGoBackInTab(wc);
       const canGoForward = wc.navigationHistory.canGoForward();
       const updatedAt = yield* currentIso;
       const next = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
@@ -594,7 +603,7 @@ export const makePreviewGuestListeners = (deps: PreviewGuestListenersDeps) => {
       runFork(
         attempt({ operation: "mouseNavigate", tabId, webContentsId: wc.id }, () => {
           if (button === "back") {
-            if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+            if (canGoBackInTab(wc)) wc.navigationHistory.goBack();
           } else if (wc.navigationHistory.canGoForward()) {
             wc.navigationHistory.goForward();
           }

@@ -105,6 +105,9 @@ export function resolveEarlyLinuxPasswordStorePreference(
 }
 
 const WAYLAND_COLOR_MANAGER_FEATURE = "WaylandWpColorManagerV1";
+// Electron 44 leaves the signal behind a WebAssembly trap unhandled on Linux, which kills the page
+// (electron/electron#56025, fixed in 46). Without this feature V8 checks bounds in code instead.
+const WASM_TRAP_HANDLER_FEATURE = "WebAssemblyTrapHandler";
 
 const featureListNames = (value: string | null): ReadonlyArray<string> =>
   (value ?? "").split(",").flatMap((entry) => entry.trim().match(/^\*?([^<:]+)/)?.[1] ?? []);
@@ -153,13 +156,22 @@ export function resolveLinuxDisableFeaturesSwitch(input: {
   readonly disableFeatures: string | null;
   readonly readHyprctlVersionJson: () => string;
 }): string | null {
-  if (input.ozonePlatform !== "wayland" || !isHyprlandSession(input.env)) return null;
-  if (featureListNames(input.enableFeatures).includes(WAYLAND_COLOR_MANAGER_FEATURE)) return null;
-  if (featureListNames(input.disableFeatures).includes(WAYLAND_COLOR_MANAGER_FEATURE)) return null;
-  if (!hasBrokenColorManager(input.readHyprctlVersionJson)) return null;
-  return input.disableFeatures === null
-    ? WAYLAND_COLOR_MANAGER_FEATURE
-    : `${input.disableFeatures},${WAYLAND_COLOR_MANAGER_FEATURE}`;
+  const chosen = [
+    ...featureListNames(input.enableFeatures),
+    ...featureListNames(input.disableFeatures),
+  ];
+  const additions: string[] = [];
+  if (!chosen.includes(WASM_TRAP_HANDLER_FEATURE)) additions.push(WASM_TRAP_HANDLER_FEATURE);
+  if (
+    input.ozonePlatform === "wayland" &&
+    isHyprlandSession(input.env) &&
+    !chosen.includes(WAYLAND_COLOR_MANAGER_FEATURE) &&
+    hasBrokenColorManager(input.readHyprctlVersionJson)
+  ) {
+    additions.push(WAYLAND_COLOR_MANAGER_FEATURE);
+  }
+  if (additions.length === 0) return null;
+  return [...(input.disableFeatures ? [input.disableFeatures] : []), ...additions].join(",");
 }
 
 export function resolveEarlyLinuxElectronOptionsFromPreference(input: {

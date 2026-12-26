@@ -50,6 +50,7 @@ import { makePreviewCaptureController } from "./PreviewCaptureHelpers.ts";
 import {
   computeNavStatus,
   isPreviewEditingShortcut,
+  canGoBackInTab,
   makePreviewGuestListeners,
   previewWindowOpenAction,
 } from "./PreviewGuestListeners.ts";
@@ -729,7 +730,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               : pendingUrl === null
                 ? computeNavStatus(wc)
                 : current.navStatus,
-          canGoBack: wc.navigationHistory.canGoBack(),
+          canGoBack: canGoBackInTab(wc),
           canGoForward: wc.navigationHistory.canGoForward(),
           audible: attachedAudible,
           updatedAt: registeredAt,
@@ -986,7 +987,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   const goBack = (tabId: string) =>
     leavePage("goBack", tabId, (wc) => {
-      if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+      if (canGoBackInTab(wc)) wc.navigationHistory.goBack();
     });
   const goForward = (tabId: string) =>
     leavePage("goForward", tabId, (wc) => {

@@ -84,7 +84,25 @@ describe("DesktopEarlyElectronStartup", () => {
           ...brokenHyprland,
           readHyprctlVersionJson: hyprctlVersion(version),
         }),
-        "WaylandWpColorManagerV1",
+        "WebAssemblyTrapHandler,WaylandWpColorManagerV1",
+      );
+    });
+
+    it("disables the WebAssembly trap handler on every Linux session, keeping the user's list", () => {
+      const session = { ...brokenHyprland, env: {}, ozonePlatform: "x11" };
+      assert.equal(resolveLinuxDisableFeaturesSwitch(session), "WebAssemblyTrapHandler");
+      assert.equal(
+        resolveLinuxDisableFeaturesSwitch({ ...session, disableFeatures: "Foo" }),
+        "Foo,WebAssemblyTrapHandler",
+      );
+      assert.isNull(
+        resolveLinuxDisableFeaturesSwitch({
+          ...session,
+          disableFeatures: "WebAssemblyTrapHandler",
+        }),
+      );
+      assert.isNull(
+        resolveLinuxDisableFeaturesSwitch({ ...session, enableFeatures: "WebAssemblyTrapHandler" }),
       );
     });
 
@@ -97,7 +115,7 @@ describe("DesktopEarlyElectronStartup", () => {
     ])("detects Hyprland via $label", ({ env }) => {
       assert.equal(
         resolveLinuxDisableFeaturesSwitch({ ...brokenHyprland, env }),
-        "WaylandWpColorManagerV1",
+        "WebAssemblyTrapHandler,WaylandWpColorManagerV1",
       );
     });
 
@@ -120,13 +138,13 @@ describe("DesktopEarlyElectronStartup", () => {
         enableFeatures: "*WaylandWpColorManagerV1<Study.Group:mode/strict",
       },
     ])("skips the Hyprland probe for $label", (overrides) => {
-      assert.isNull(
-        resolveLinuxDisableFeaturesSwitch({
-          ...brokenHyprland,
-          ...overrides,
-          readHyprctlVersionJson: () => assert.fail("hyprctl should not run"),
-        }),
-      );
+      const features = resolveLinuxDisableFeaturesSwitch({
+        ...brokenHyprland,
+        ...overrides,
+        readHyprctlVersionJson: () => assert.fail("hyprctl should not run"),
+      });
+      const disabledByUser = "disableFeatures" in overrides ? overrides.disableFeatures : undefined;
+      assert.equal(features, [disabledByUser, "WebAssemblyTrapHandler"].filter(Boolean).join(","));
     });
   });
 });
