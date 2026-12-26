@@ -380,7 +380,8 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
         event.type === "provider_thread.updated" &&
         event.providerThread.nativeMetadata?.title === title,
     );
-  const terminal = until((event) => event.type === "turn.terminal").pipe(
+  const untilTerminal = until((event) => event.type === "turn.terminal");
+  const terminal = untilTerminal.pipe(
     Effect.map((seen) => {
       const event = seen.at(-1)!;
       if (event.type !== "turn.terminal") throw new Error("Missing terminal");
@@ -393,6 +394,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
     turnInput,
     until,
     throughMarker,
+    untilTerminal,
     terminal,
     offers,
     offered,
@@ -406,6 +408,25 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
       ),
   };
 });
+
+/** Opens a session with an agent that speaks ACP v1. */
+const acpV1Open = (initializeResult: Record<string, unknown>) =>
+  claudeFrames.open.map((entry) =>
+    entry.type === "emit_inbound" && entry.frame.method === "initialize"
+      ? {
+          ...entry,
+          frame: {
+            ...entry.frame,
+            result: {
+              protocolVersion: 1,
+              agentCapabilities: {},
+              authMethods: [],
+              ...initializeResult,
+            },
+          },
+        }
+      : entry,
+  );
 
 const claudeMarker = (title: string) =>
   claudeFrames.update(CLAUDE_ROOT_SESSION, {
@@ -522,6 +543,94 @@ describe("AcpRegistryAdapterV2", () => {
       const terminal = continued.at(-1)!;
       if (terminal.type !== "turn.terminal") throw new Error("Missing continuation terminal");
       assert.equal(terminal.status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not wake for the late end of tools a steering restart cancelled", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["late", "reused", "reply"]);
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(CLAUDE_ROOT_SESSION, sessionUpdate);
+      const tool = (toolCallId: string, title: string, kind = "other") =>
+        update({ sessionUpdate: "tool_call", toolCallId, title, kind, status: "in_progress" });
+      const toolEnd = (toolCallId: string, status: string) =>
+        update({ sessionUpdate: "tool_call_update", toolCallId, status });
+      const session = yield* openClaudeReplaySession(
+        [
+          ...acpV1Open({
+            agentInfo: { name: "Antigravity ACP Server", version: "1.5.9" },
+            agentCapabilities: { loadSession: true },
+          }),
+          claudeFrames.prompt(1)[0],
+          tool("sched-1", "schedule"),
+          tool("sched-2", "schedule"),
+          tool("sched-3", "sleep", "execute"),
+          claudeMarker("tools started"),
+          {
+            type: "expect_outbound",
+            frame: {
+              kind: "notification",
+              method: "session/cancel",
+              params: { sessionId: CLAUDE_ROOT_SESSION },
+            },
+          },
+          // agy ends a cancelled command before its prompt returns, then again after.
+          toolEnd("sched-3", "failed"),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "cancelled" },
+            },
+          },
+          { ...toolEnd("sched-1", "failed"), label: "late" },
+          toolEnd("sched-2", "completed"),
+          toolEnd("sched-3", "failed"),
+          claudeMarker("late ends received"),
+          { ...tool("sched-1", "fresh tool"), label: "reused" },
+          toolEnd("sched-1", "completed"),
+          claudeMarker("reused tool completed"),
+          {
+            ...update({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Background work finished." },
+            }),
+            label: "reply",
+          },
+          update({ sessionUpdate: "usage_update", used: 100, size: 1000 }),
+          claudeMarker("background reply finished"),
+        ],
+        gate,
+        true,
+        { source: "local", commandPath: "/root/.local/bin/agy", commandArgs: ["acp"] },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const started = yield* session.throughMarker("tools started");
+      const running = started.findLast((event) => event.type === "provider_turn.updated");
+      if (running?.type !== "provider_turn.updated") throw new Error("Missing active turn");
+      yield* session.runtime.interruptTurn({
+        providerThread: session.providerThread,
+        providerTurnId: running.providerTurn.id,
+      });
+      assert.equal((yield* session.terminal).status, "interrupted");
+
+      gate.release("late");
+      yield* session.throughMarker("late ends received");
+      assert.lengthOf(session.offers, 0, "cancelled tools must not trigger a wake");
+
+      gate.release("reused");
+      yield* session.throughMarker("reused tool completed");
+      assert.lengthOf(session.offers, 1, "a new tool with the same id still wakes");
+
+      gate.release("reply");
+      yield* session.throughMarker("background reply finished");
+      yield* session.offers[0]!.dispatchIfCurrent!(Effect.void);
+      yield* session.runtime.startTurn(session.turnInput(2, { continuation: true }));
+      yield* TestClock.adjust("3 seconds");
+      const continued = yield* session.untilTerminal;
+      assert.include(JSON.stringify(continued), "Background work finished.");
+      assert.include(JSON.stringify(continued.at(-1)), '"status":"completed"');
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -3779,6 +3888,42 @@ describe("AcpRegistryAdapterV2", () => {
       assert.equal(queuedTerminal.status, "interrupted");
       assert.isNull(queuedTerminal.failure);
       assert.isFalse(yield* queued.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the reset time when an ACP agent rejects a prompt for exceeding quota", () =>
+    Effect.gen(function* () {
+      const session = yield* openClaudeReplaySession(
+        [
+          ...acpV1Open({}),
+          claudeFrames.prompt(1)[0],
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              error: {
+                code: -32003,
+                message: "Weekly limit reached",
+                data: { resetsAt: "2026-10-09T09:00:00Z" },
+              },
+            },
+          },
+        ],
+        undefined,
+        false,
+        "test-agent",
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const terminal = yield* session.terminal;
+      assert.equal(terminal.status, "failed");
+      assert.deepEqual(terminal.failure, {
+        class: "usage_limit",
+        code: "-32003",
+        message: "Weekly limit reached",
+        retryable: null,
+        resetAt: "2026-10-09T09:00:00.000Z",
+      });
     }).pipe(Effect.provide(layerTest)),
   );
 
