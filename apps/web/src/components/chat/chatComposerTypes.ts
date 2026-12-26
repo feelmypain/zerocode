@@ -74,6 +74,8 @@ export interface ChatComposerHandle {
     expandedCursor: number;
     contextIds: string[];
   };
+  /** The draft the editor shows: another one while a queued message is edited or a question answered. */
+  getAttachmentTargetKey: () => string;
   resetCursorState: (options?: {
     cursor?: number;
     prompt?: string;

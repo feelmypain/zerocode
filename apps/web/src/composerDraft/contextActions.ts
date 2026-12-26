@@ -952,28 +952,40 @@ export function createComposerContextActions(
       }
       await get().syncPersistedAttachments(threadRef, [...persistedById.values()]);
     },
-    clearComposerContent: (threadRef) => {
+    clearComposerContent: (threadRef, options) => {
       const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
-      if (threadKey.length === 0) {
+      const current = get().draftsByThreadKey[threadKey];
+      if (threadKey.length === 0 || !current) {
         return;
       }
+      const nextDraft: ComposerThreadDraftState = {
+        ...current,
+        ...composerDraftContent(createEmptyThreadDraft()),
+      };
       set((state) => {
-        const current = state.draftsByThreadKey[threadKey];
-        if (!current) {
-          return state;
-        }
-        const nextDraft: ComposerThreadDraftState = {
-          ...current,
-          ...composerDraftContent(createEmptyThreadDraft()),
-        };
         const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
         if (shouldRemoveDraft(nextDraft)) {
           delete nextDraftsByThreadKey[threadKey];
         } else {
           nextDraftsByThreadKey[threadKey] = nextDraft;
         }
-        return { draftsByThreadKey: nextDraftsByThreadKey };
+        return {
+          draftsByThreadKey: nextDraftsByThreadKey,
+          ...(options?.keepSavedUntil && {
+            sendingDraftsByThreadKey: {
+              ...state.sendingDraftsByThreadKey,
+              [threadKey]: current,
+            },
+          }),
+        };
       });
+      const release = () =>
+        set((state) => {
+          if (state.sendingDraftsByThreadKey[threadKey] !== current) return state;
+          const { [threadKey]: _released, ...rest } = state.sendingDraftsByThreadKey;
+          return { sendingDraftsByThreadKey: rest };
+        });
+      options?.keepSavedUntil?.then(release, release);
     },
     clearComposerPromptAndImages: (threadRef) => {
       const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";

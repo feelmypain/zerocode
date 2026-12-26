@@ -321,6 +321,7 @@ export function useChatComposerImperativeHandle(input: ChatComposerImperativeHan
       readSnapshot: () => {
         return readComposerSnapshotStable();
       },
+      getAttachmentTargetKey: () => attachmentTargetKey,
       resetCursorState: (options?: {
         cursor?: number;
         prompt?: string;

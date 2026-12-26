@@ -472,6 +472,11 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
+    // After a wait the composer can show a question's answer or a queued message opened for an edit.
+    const composerShowsSentDraft = () =>
+      isCurrentRouteThread() &&
+      (composerRef.current === null ||
+        composerRef.current.getAttachmentTargetKey() === composerTargetKey(composerDraftTarget));
     const holdsOnlyPrompt = () =>
       !draftHasNonPromptContent(composerDraftTarget) &&
       countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0;
@@ -1526,9 +1531,14 @@ export function useComposerSend(input: ComposerSendInput) {
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (createdEphemeralThreadRef) trackSessionEphemeralThread(createdEphemeralThreadRef);
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
-    clearComposerDraftContent(composerDraftTarget);
-    // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
-    if (currentRouteThreadKeyRef.current === routeThreadKey) {
+    const messageSent = Promise.withResolvers<void>();
+    // Nothing of an ephemeral chat is saved.
+    clearComposerDraftContent(
+      composerDraftTarget,
+      isEphemeralThread ? undefined : { keepSavedUntil: messageSent.promise },
+    );
+    // The prompt ref and cursor belong to the draft on screen, which may no longer be this one.
+    if (composerShowsSentDraft()) {
       promptRef.current = "";
       composerRef.current?.resetCursorState();
     }
@@ -1624,6 +1634,7 @@ export function useComposerSend(input: ComposerSendInput) {
           modelSelection: ctxSelectedModelSelection,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
+          waitForSession: true,
         },
       });
       if (compactResult._tag === "Failure") {
@@ -1703,6 +1714,8 @@ export function useComposerSend(input: ComposerSendInput) {
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,
+          waitForSession: true,
+          onSent: messageSent.resolve,
         },
       });
       if (backgroundThreadRef) {
@@ -1792,6 +1805,10 @@ export function useComposerSend(input: ComposerSendInput) {
       if (createdEphemeralThreadRef && readThreadShell(createdEphemeralThreadRef) === null) {
         untrackSessionEphemeralThread(createdEphemeralThreadRef);
       }
+    }
+    // A message can wait while its server is removed, which cleared the drafts of its threads.
+    const serverRemoved = readEnvironmentPresentation(environmentId) === undefined;
+    if (failure !== null && !serverRemoved) {
       if (isLocalDraftThread && draftId && draftThread) {
         restoreFailedDraftThread(
           draftId,
@@ -1850,7 +1867,7 @@ export function useComposerSend(input: ComposerSendInput) {
         );
       } else {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
-        if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        if (composerShowsSentDraft()) {
           promptRef.current = sendSnapshot.draftText;
           composerImagesRef.current = retryComposerImages;
           composerFilesRef.current = composerFilesSnapshot;
@@ -1894,6 +1911,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }
       }
     }
+    messageSent.resolve();
     sendInFlightRef.current = false;
     setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
     if (!turnStartSucceeded) {

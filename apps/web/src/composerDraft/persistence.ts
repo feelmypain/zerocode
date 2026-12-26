@@ -61,6 +61,7 @@ import {
   COMPOSER_DRAFT_STORAGE_KEY,
   COMPOSER_DRAFT_STORAGE_VERSION,
   COMPOSER_PERSIST_DEBOUNCE_MS,
+  composerDraftContent,
   composerDraftHasUserContent,
   type ComposerDraftStoreSet,
   type ComposerDraftStoreState,
@@ -804,6 +805,7 @@ export function partializeComposerDraftStoreState(
           (mappedDraftKeys.has(threadKey) ||
             isDraftThreadPromoting(draftThread) ||
             composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
+            state.sendingDraftsByThreadKey[threadKey] !== undefined ||
             draftThreadHasOpenPreview(draftThread)),
       )
       .map(([threadKey]) => threadKey),
@@ -811,10 +813,22 @@ export function partializeComposerDraftStoreState(
   const persistedDraftsByThreadKey: DeepMutable<
     PersistedComposerDraftStoreState["draftsByThreadKey"]
   > = {};
-  for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
-    if (typeof threadKey !== "string" || threadKey.length === 0) {
+  const draftKeys = new Set([
+    ...Object.keys(state.draftsByThreadKey),
+    ...Object.keys(state.sendingDraftsByThreadKey),
+  ]);
+  for (const threadKey of draftKeys) {
+    if (threadKey.length === 0) {
       continue;
     }
+    const live = state.draftsByThreadKey[threadKey];
+    const sending = state.sendingDraftsByThreadKey[threadKey];
+    // A reload before the message leaves would otherwise lose text the server never got.
+    const draft =
+      sending && !composerDraftHasUserContent(live)
+        ? { ...(live ?? sending), ...composerDraftContent(sending) }
+        : live;
+    if (!draft) continue;
     if (state.draftThreadsByThreadKey[threadKey] !== undefined && !keptSessionKeys.has(threadKey)) {
       continue;
     }
@@ -915,6 +929,8 @@ export function partializeComposerDraftStoreState(
     const { worktreeRepositories, ...persistedDraftThread } = draftThread;
     persistedDraftThreadsByThreadKey[threadKey] = {
       ...persistedDraftThread,
+      // Its first message has not left yet, so a reload restores an unsent draft.
+      ...(state.sendingDraftsByThreadKey[threadKey] !== undefined && { promotedTo: null }),
       ...(worktreeRepositories ? { worktreeRepositories: [...worktreeRepositories] } : {}),
     };
   }
