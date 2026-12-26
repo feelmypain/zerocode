@@ -50,6 +50,25 @@ self-hosted.example.test
   );
 });
 
+it("tells a signed-out user how to sign in instead of repeating the host", () => {
+  const parse = (stdout: string) =>
+    GitLabSourceControlProvider.discovery.parseAuth({
+      exitCode: ChildProcessSpawner.ExitCode(1),
+      stdout,
+      stderr: "",
+    });
+  const auth = parse("gitlab.com\n  ! No token found\n");
+  assert.strictEqual(auth.status, "unauthenticated");
+  assert.deepStrictEqual(
+    auth.detail,
+    Option.some("Run `glab auth login` to authenticate GitLab CLI."),
+  );
+  assert.deepStrictEqual(
+    parse("Something else broke\n").detail,
+    Option.some("Something else broke"),
+  );
+});
+
 it("refines unknown GitLab remotes with mixed-case provider hosts", () => {
   const provider = GitLabSourceControlProvider.discovery.refineUnknownRemote?.({
     cwd: "/repo",

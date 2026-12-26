@@ -1,7 +1,9 @@
 import { afterEach, assert, describe, expect, it, vi } from "@effect/vitest";
 import { VcsProcessExitError } from "@zerocode/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as GitLabCli from "./GitLabCli.ts";
@@ -2435,6 +2437,45 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
       expect(detail.maintainerCanModify).toBe(allowCollaboration);
       expect(detail.viewerCanEditMaintainerEdits).toBe(row.allowed);
+    }),
+  );
+
+  it.effect.each([
+    { canMerge: true, reads: 2, mergeability: "conflicting" },
+    // GitLab can leave it unchecked for someone who cannot merge, so nothing is waited for.
+    { canMerge: false, reads: 1, mergeability: "unknown" },
+  ])("waits for conflicts GitLab is still working out: $canMerge", (row) =>
+    Effect.gen(function* () {
+      let reads = 0;
+      mockedExecute.mockImplementation(({ args }) =>
+        Effect.sync(() => {
+          if (args[1] === "graphql") return labelPermission;
+          reads += 1;
+          return output(
+            mergeRequestJson({
+              user: { can_merge: row.canMerge },
+              ...(reads === 1
+                ? { merge_status: "checking", has_conflicts: false }
+                : { merge_status: "cannot_be_merged", has_conflicts: true }),
+            }),
+          );
+        }),
+      );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const read = yield* cli
+        .getMergeRequestDetail({
+          cwd: "/w",
+          repository: "acme/web",
+          number: 7,
+          downstreamChecks: false,
+          maintainerEdits: false,
+          settleMergeability: true,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("5 seconds");
+      const detail = yield* Fiber.join(read);
+      expect(detail.mergeability).toBe(row.mergeability);
+      expect(reads).toBe(row.reads);
     }),
   );
 
