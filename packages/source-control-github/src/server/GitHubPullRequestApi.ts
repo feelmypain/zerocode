@@ -535,6 +535,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly query?: string | undefined;
       readonly cursor?: ProviderListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
+      /** Whether search covers the repository, asked only when search finds nothing in it. */
+      readonly searchCovers?: Effect.Effect<boolean, GitHubPullRequestApiError> | undefined;
     }) => Effect.Effect<GitHubPullRequestListBatch, GitHubPullRequestApiError>;
 
     readonly searchPullRequests: (input: {
@@ -1368,22 +1370,22 @@ export const make = Effect.gen(function* () {
         ),
       );
 
-  // The last ETag and body of each polled REST read, so an unchanged answer comes back as a
-  // 304, which GitHub does not charge. Keyed by the credential the request is pinned to, so a
-  // validator never revalidates another account's body. A 304 writes the entry back, so one
-  // that is still polled outlives its time to live.
+  // The last ETag and decoded answer of each polled REST read, so an unchanged answer comes
+  // back as a 304, which GitHub does not charge, and is not decoded again. Keyed by the
+  // credential the request is pinned to, so a validator never revalidates another account's
+  // answer. A 304 writes the entry back, so one that is still polled outlives its time to live.
   const validators = yield* Cache.make({
     capacity: 512,
     timeToLive: "1 hour",
     lookup: (_key: string) =>
-      Effect.succeed(Option.none<{ readonly etag: string; readonly body: string }>()),
+      Effect.succeed(Option.none<{ readonly etag: string; readonly value: unknown }>()),
   });
   const revalidatedRestRead = Effect.fn("GitHubPullRequestApi.revalidatedRestRead")(function* <A>(
     input: RestReadInput<A>,
   ) {
     const host = normalizeHost(input.host);
     const { token, fingerprint } = yield* api.credential(host);
-    const key = `${fingerprint}\0${host}\0${input.path}`;
+    const key = `${fingerprint}\0${host}\0${input.operation}\0${input.path}`;
     const previous = yield* Cache.get(validators, key);
     const response = yield* api
       .rest({
@@ -1401,12 +1403,13 @@ export const make = Effect.gen(function* () {
       );
     if (response.status === 304 && Option.isSome(previous)) {
       yield* Cache.set(validators, key, previous);
-      return yield* decodeWith(input.cwd, input.operation, input.decode, previous.value.body);
+      // Each operation has one decoder, and the key includes the operation.
+      return previous.value.value as A;
     }
     const decoded = yield* decodeWith(input.cwd, input.operation, input.decode, response.body);
     const etag = response.headers["etag"]?.trim();
     yield* etag
-      ? Cache.set(validators, key, Option.some({ etag, body: response.body }))
+      ? Cache.set(validators, key, Option.some({ etag, value: decoded }))
       : Cache.invalidate(validators, key);
     return decoded;
   });
@@ -2071,7 +2074,12 @@ export const make = Effect.gen(function* () {
       const listed = read(true).pipe(
         Effect.matchEffect({
           onSuccess: (batch) =>
-            batch.items.length > 0 || !listingServes ? Effect.succeed(batch) : read(false),
+            batch.items.length > 0 || !listingServes
+              ? Effect.succeed(batch)
+              : (input.searchCovers ?? Effect.succeed(false)).pipe(
+                  Effect.orElseSucceed(() => false),
+                  Effect.flatMap((covered) => (covered ? Effect.succeed(batch) : read(false))),
+                ),
           onFailure: (error) =>
             listingServes && isGitHubServerError(error) ? read(false) : Effect.fail(error),
         }),
