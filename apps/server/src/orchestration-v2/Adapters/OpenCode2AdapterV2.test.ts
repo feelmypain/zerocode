@@ -158,6 +158,11 @@ const noOpenRequests: ReadonlyArray<ProviderReplayEntry> = [
   replyData("session.form.list", []),
 ];
 
+const noActiveSessions: ReadonlyArray<ProviderReplayEntry> = [
+  out("session.active"),
+  replyData("session.active", {}),
+];
+
 const withInstructions = (
   entries: ReadonlyArray<ProviderReplayEntry>,
 ): ReadonlyArray<ProviderReplayEntry> => {
@@ -351,6 +356,8 @@ const resumed = (
         out("session.get", { sessionID: SESSION }),
         replyData("session.get", sessionInfo()),
         ...noOpenRequests,
+        // An owned server is asked for subagents left over from before this load.
+        ...(options?.external === true ? [] : noActiveSessions),
         ...(options?.version === "2.2.5" || options?.version === "2.2.6"
           ? [out("rpc.call", "<any>"), reply("rpc.call", { output: null })]
           : []),
@@ -671,6 +678,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         type: "provider.quota",
         message: "Upstream request failed: Insufficient account funds",
         status: 402,
+      },
+    },
+    {
+      name: "an overloaded model service sent as provider.rate-limit",
+      failureClass: "provider_error",
+      error: {
+        type: "provider.rate-limit",
+        message: "The inference service is overloaded. Please try again later.",
+        status: 429,
+        response: { body: JSON.stringify({ error: { type: "server_error" } }) },
       },
     },
     {
@@ -1896,6 +1913,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                   replyData("permission.list", []),
                   out("session.form.list", { sessionID: CHILD }),
                   replyData("session.form.list", []),
+                  ...noActiveSessions,
                   out("shell.list", "<any>"),
                   reply("shell.list", response([shell])),
                   out("shell.get", { id: shell.id }),
@@ -2516,6 +2534,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           replyData("permission.list", []),
           out("session.form.list", { sessionID: OTHER }),
           replyData("session.form.list", []),
+          ...noActiveSessions,
           event("session.execution.started", { sessionID: OTHER }),
           event("session.execution.succeeded", { sessionID: OTHER }),
           out("session.prompt", { sessionID: SESSION, text: "<any>" }),
@@ -3062,6 +3081,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           }),
         ),
         ...noOpenRequests,
+        ...noActiveSessions,
         out("session.update", { sessionID: SESSION, permissions: zerocodeRules }),
         reply("session.update", null),
       ]);
@@ -3082,6 +3102,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         out("session.get", { sessionID: SESSION }),
         replyData("session.get", sessionInfo()),
         ...noOpenRequests,
+        ...noActiveSessions,
         out("session.move", { sessionID: SESSION, directory: "/work/opencode2-feature" }),
         reply("session.move", null),
       ]);
@@ -3995,6 +4016,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         out("session.get", { sessionID: otherId }),
         replyData("session.get", sessionInfo({ id: otherId })),
         ...requests(otherId),
+        ...noActiveSessions,
         out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
         promptAccepted,
         out("session.instructions.entry.put", {
@@ -4094,12 +4116,14 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                 ? Effect.gen(function* () {
                     attempt += 1;
                     yield* Queue.offer(attempts, undefined);
-                    if (attempt === 7) yield* Deferred.await(allowRecovery);
+                    if (attempt === 8) yield* Deferred.await(allowRecovery);
                   })
                 : Effect.void,
           },
         );
         const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        // The first check came from loading the thread.
+        yield* Queue.take(attempts);
         yield* runtime.startTurn(turnInput(thread));
         for (let retry = 0; retry < 6; retry += 1) {
           yield* Queue.take(attempts);
@@ -4143,6 +4167,152 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         assert.equal((yield* Fiber.join(terminal))?.status, "completed");
         assert.deepInclude(prompts[0], { skills: [{ id: "greet" }] });
       }),
+  );
+
+  it.effect("moves a command that starts under an unread steer to the background", () =>
+    Effect.gen(function* () {
+      const steerId = "msg_recorded_steer_background";
+      const shell = toolOf(SESSION, "call-shell");
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.started", { sessionID: SESSION }),
+        out("session.prompt", { sessionID: SESSION, id: steerId, delivery: "steer" }),
+        replyData("session.prompt", {
+          id: steerId,
+          sessionID: SESSION,
+          time: { created: 1790656601500 },
+          type: "user",
+          payload: { text: "follow up" },
+          delivery: "steer",
+        }),
+        event("session.tool.input.started", { ...shell, name: "shell" }),
+        event("session.tool.called", {
+          ...shell,
+          name: "shell",
+          input: { command: "sleep 90" },
+          executed: false,
+        }),
+        event("session.tool.progress", { ...shell, metadata: { shellID: "sh_1" } }),
+        out("session.background", { sessionID: SESSION }),
+        reply("session.background", null),
+        event("session.tool.success", {
+          ...shell,
+          content: [{ type: "text", text: "Done" }],
+          metadata: {},
+          executed: false,
+        }),
+        event("session.inbox.delivered", { sessionID: SESSION, inboxID: steerId }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const input = turnInput(thread);
+      yield* runtime.startTurn(input);
+      yield* runtime.steerTurn({
+        threadId,
+        runId: input.runId,
+        providerThread: thread,
+        providerTurnId: yield* providerTurnId,
+        message: {
+          ...input.message,
+          messageId: MessageId.make("message:opencode2-adapter:steer"),
+          text: "follow up",
+        },
+      });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
+
+  it.effect("ends a turn on Stop when OpenCode dropped it without an event", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.started", { sessionID: SESSION }),
+        out("session.interrupt", { sessionID: SESSION }),
+        reply("session.interrupt", { interrupted: false }),
+        out("session.active"),
+        replyData("session.active", {}),
+      ]);
+      const running = yield* runtime.events.pipe(
+        Stream.filter((event) => event.type === "turn.terminal"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      yield* runtime.interruptTurn({
+        providerThread: thread,
+        providerTurnId: yield* providerTurnId,
+      });
+      const ended = Option.getOrUndefined(yield* Fiber.join(running));
+      assert.equal(ended?.type === "turn.terminal" ? ended.status : undefined, "interrupted");
+    }),
+  );
+
+  it.effect("lets a child left from an expired session carry on without its requests", () =>
+    Effect.gen(function* () {
+      const form = { ...colorForm, sessionID: CHILD };
+      const lookup = [
+        out("session.get", { sessionID: CHILD }),
+        replyData(
+          "session.get",
+          sessionInfo({ id: CHILD, parentID: SESSION, time: { created: -1, updated: -1 } }),
+        ),
+      ];
+      const runtime = yield* openCode2ReplayRuntime([
+        ...opening,
+        out("session.get", { sessionID: SESSION }),
+        replyData("session.get", sessionInfo()),
+        ...noOpenRequests,
+        out("session.active"),
+        replyData("session.active", { [CHILD]: { type: "running" } }),
+        out("permission.list", { sessionID: CHILD }),
+        out("session.form.list", { sessionID: CHILD }),
+        replyData("permission.list", []),
+        replyData("session.form.list", [form]),
+        ...lookup,
+        // The message lets the child continue instead of aborting its step.
+        out("session.form.cancel", { sessionID: CHILD, formID: form.id, message: "<string>" }),
+        reply("session.form.cancel", null),
+      ]);
+      const resumedThread = yield* runtime.resumeThread({
+        providerThread: providerThread(yield* DateTime.now),
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      assert.equal(resumedThread.nativeThreadRef?.nativeId, SESSION);
+    }),
+  );
+
+  it.effect("clears a subagent lost with the server before its parent's turn ends", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...launchedAndRunning,
+        ...reconnected({}, undefined, { content: [], finish: undefined }),
+      ]);
+      const collected = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(withLineage(thread));
+      // A run stops reading provider events at an interrupted terminal, so later updates are lost.
+      const events = [...(yield* Fiber.join(collected))];
+      const ended = events.at(-1);
+      assert.equal(ended?.type === "turn.terminal" ? ended.status : undefined, "interrupted");
+      const listed = events.flatMap((event) =>
+        event.type === "provider_thread.updated" && event.providerThread.id === thread.id
+          ? [event.providerThread.pendingBackgroundTasks ?? []]
+          : [],
+      );
+      assert.isTrue(listed.some((tasks) => tasks.length === 1));
+      assert.lengthOf(listed.at(-1) ?? [], 0);
+      const lost = events
+        .flatMap((event) => (event.type === "subagent.updated" ? [event.subagent] : []))
+        .at(-1);
+      assert.equal(lost?.status, "interrupted");
+    }),
   );
 
   it.effect("sends a $skill named in a message that steers the running turn", () =>
@@ -4474,35 +4644,47 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("keeps a background child's question open past its parent's turn end", () =>
-    Effect.gen(function* () {
-      const form = { ...colorForm, sessionID: CHILD };
-      const { runtime, thread } = yield* resumed([
-        ...launchedAndRunning,
-        event("form.created", { form }),
-        event("session.execution.succeeded", { sessionID: SESSION }),
-      ]);
-      const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
-      const ended = yield* runtime.events.pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "turn.terminal" ||
-            (event.type === "provider_turn.updated" && event.providerTurn.status === "completed"),
-        ),
-        Stream.take(2),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      yield* runtime.startTurn(withLineage(thread));
-      const request = yield* Fiber.join(requested);
-      assert.equal(request?.nativeRequestRef?.nativeId, form.id);
-      for (const terminal of yield* Fiber.join(ended)) {
-        assert.deepEqual(
-          "retainedRuntimeRequestIds" in terminal ? terminal.retainedRuntimeRequestIds : undefined,
-          [request!.id],
+  it.effect.each(["completed", "failed"] as const)(
+    "keeps a background child's question open past its parent's %s turn",
+    (status) =>
+      Effect.gen(function* () {
+        const form = { ...colorForm, sessionID: CHILD };
+        const { runtime, thread } = yield* resumed([
+          ...launchedAndRunning,
+          event("form.created", { form }),
+          status === "completed"
+            ? event("session.execution.succeeded", { sessionID: SESSION })
+            : event("session.execution.failed", {
+                sessionID: SESSION,
+                error: { type: "provider", message: "failed" },
+              }),
+        ]);
+        const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+        const ended = yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn.terminal" ||
+              (event.type === "provider_turn.updated" && event.providerTurn.status === status),
+          ),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkScoped,
         );
-      }
-    }),
+        yield* runtime.startTurn(withLineage(thread));
+        const request = yield* Fiber.join(requested);
+        assert.equal(request?.nativeRequestRef?.nativeId, form.id);
+        for (const terminal of yield* Fiber.join(ended)) {
+          if (terminal.type === "turn.terminal" && terminal.status === "failed") {
+            assert.isTrue(terminal.childTurnsContinue);
+          }
+          assert.deepEqual(
+            "retainedRuntimeRequestIds" in terminal
+              ? terminal.retainedRuntimeRequestIds
+              : undefined,
+            [request!.id],
+          );
+        }
+      }),
   );
 
   // A cancel without a message aborts the asking session's step, so the child would never report.
@@ -5919,6 +6101,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           }),
         ),
         ...noOpenRequests,
+        ...noActiveSessions,
         out("mcp.add", {
           server,
           "location[directory]": WORK,
@@ -6290,6 +6473,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         out("session.get", { sessionID: SESSION }),
         replyData("session.get", sessionInfo()),
         ...noOpenRequests,
+        ...noActiveSessions,
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
         event("session.execution.succeeded", { sessionID: SESSION }),
@@ -6924,6 +7108,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         replyData("permission.list", []),
         out("session.form.list", { sessionID: OTHER }),
         replyData("session.form.list", []),
+        ...noActiveSessions,
         ...promptInto(SESSION, "msg_recorded_turn_a"),
         ...steerInto(SESSION, "msg_recorded_steer_a"),
         out("session.instructions.entry.put", {
@@ -7002,6 +7187,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         replyData("permission.list", []),
         out("session.form.list", { sessionID: OTHER }),
         replyData("session.form.list", []),
+        ...noActiveSessions,
         ...promptInto(SESSION, "msg_recorded_turn_a"),
         out("session.instructions.entry.put", {
           sessionID: OTHER,
@@ -7336,6 +7522,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               out("session.get", { sessionID: SESSION }),
               replyData("session.get", sessionInfo()),
               ...noOpenRequests,
+              ...noActiveSessions,
               out("message.list", "<any>"),
               reply("message.list", {
                 data: [
@@ -8416,6 +8603,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           replyData("permission.list", []),
           out("session.form.list", { sessionID: OTHER }),
           replyData("session.form.list", []),
+          ...noActiveSessions,
           ...backgroundLaunch(CHILD),
           event("session.execution.succeeded", { sessionID: SESSION }),
           event("session.execution.succeeded", { sessionID: CHILD }),
@@ -8723,6 +8911,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           out("session.get", { sessionID: SESSION }),
           replyData("session.get", sessionInfo()),
           ...noOpenRequests,
+          ...noActiveSessions,
           out("rpc.call", {
             rpcID: "opencode.goal",
             method: "get",

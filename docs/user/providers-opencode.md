@@ -11,6 +11,10 @@ ZeroCode supports OpenCode 2.0.18 and newer. It detects the version on its own, 
 the same provider settings work for OpenCode 1.x and 2.x. OpenCode 1.x shows
 **Limited support** in its provider settings.
 
+When you steer an active turn in OpenCode 2, ZeroCode asks OpenCode to move a
+running shell command or script to the background. OpenCode can then read your
+message while the work continues. Queuing a message leaves the work in the foreground.
+
 OpenCode 2 is a separate package, `@opencode/cli`. To move from 1.x, install it
 yourself, for example `npm install -g @opencode/cli`. Then refresh provider status.
 ZeroCode's update button updates whichever package you have installed. It never

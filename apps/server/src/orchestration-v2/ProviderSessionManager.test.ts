@@ -226,6 +226,7 @@ const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
 interface TestProviderRuntimeState {
   readonly openCount: number;
   readonly closeCount: number;
+  readonly retireCount: number;
   readonly interruptCount: number;
   readonly resumeCount: number;
   readonly unloadedNativeThreadIds: ReadonlyArray<string>;
@@ -238,6 +239,7 @@ interface TestProviderRuntimeState {
 const emptyState: TestProviderRuntimeState = {
   openCount: 0,
   closeCount: 0,
+  retireCount: 0,
   interruptCount: 0,
   resumeCount: 0,
   unloadedNativeThreadIds: [],
@@ -606,6 +608,10 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             : {
                 hasPendingBackgroundWorkForThread: () => options.hasPendingBackgroundWorkForThread!,
               }),
+          retireProcess: Ref.update(state, (current) => ({
+            ...current,
+            retireCount: current.retireCount + 1,
+          })),
           ensureThread: () => unimplemented("ensureThread unused in test"),
           resumeThread: (threadInput) =>
             Ref.update(state, (current) => ({
@@ -1899,13 +1905,16 @@ it.effect(
             providerSessionId,
             ownProviderThreadIds: [providerThreadOf(own).id],
             throughRunOrdinal: 1,
+            retireProcess: true,
             reason: "manual_shutdown",
           });
 
         assert.isFalse(yield* release(stopping));
         assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).retireCount, 0);
         assert.isTrue(yield* release(sibling));
         assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).retireCount, 1);
 
         // A turn that starts on a runtime released meanwhile fails instead of running on it.
         const startOnReleasedRuntime = Effect.gen(function* () {
