@@ -283,7 +283,8 @@ function remarkBreakAroundImageLines() {
   return (tree: Root) => {
     const visit = (node: Root | RootContent) => {
       if (node.type === "paragraph") breakLinesAroundImages(node);
-      else if ("children" in node) node.children.forEach(visit);
+      else if (node.type !== "heading" && node.type !== "table" && "children" in node)
+        node.children.forEach(visit);
     };
     visit(tree);
   };
@@ -301,7 +302,7 @@ type MarkdownAstNode = {
 
 function remarkKeepAutolinkSuffixes(): Transformer<Root> {
   return (tree, file) => {
-    const source = String(file);
+    const source = String(file).replace(/^\uFEFF/, "");
     const visit = (node: Root | RootContent) => {
       if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
       for (let index = 0; index < node.children.length; index++) {
@@ -575,6 +576,7 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
 function remarkPreserveCodeMeta() {
   return (tree: MarkdownAstNode) => {
     const visit = (node: MarkdownAstNode) => {
+      if (node.type === "paragraph" || node.type === "heading" || node.type === "table") return;
       if (node.type === "code" && typeof node.meta === "string" && node.meta.trim().length > 0) {
         node.data = {
           ...node.data,
@@ -644,10 +646,12 @@ export function remarkAssistantInsights(this: Processor) {
     let rewritten = 0;
     const lines = source.split(/(?<=\n)|(?<=\r)(?!\n)/u).map((line, index) => {
       const value = line.replace(/[\r\n]+$/u, "");
-      const blocked = protectedRanges.some(
-        (range) =>
-          original >= range.start && original < range.end && (indent === undefined || range.code),
-      );
+      const blocked =
+        value.includes("───") &&
+        protectedRanges.some(
+          (range) =>
+            original >= range.start && original < range.end && (indent === undefined || range.code),
+        );
       const opening =
         indent === undefined && !blocked
           ? /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u.exec(value)

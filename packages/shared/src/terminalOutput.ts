@@ -493,7 +493,8 @@ class Terminal {
   }
 
   moveTo(row: number, col: number): void {
-    this.row = Math.max(0, Math.min(this.lines.length - 1, row));
+    this.row = Math.max(0, Math.min(LIVE_LINES - 1, row));
+    while (this.lines.length <= this.row) this.lines.push([]);
     // A huge column (ESC[999999999C) would otherwise pad a line past any string limit.
     this.col = Math.max(0, Math.min(2 * TERMINAL_OUTPUT_TAIL_CHARS, col));
   }
@@ -530,13 +531,41 @@ class Terminal {
         return this.moveTo(this.row - count, 0);
       case "G":
         return this.moveTo(this.row, count - 1);
+      case "d":
+        return this.moveTo(count - 1, this.col);
       case "H":
       case "f":
         // Rows count from the top of the window: there is no fixed screen height.
         return this.moveTo(count - 1, Math.max(1, numbers[1] || 1) - 1);
+      case "b": {
+        // REP repeats the cell left of the cursor (two columns for a wide glyph). A cell may hold many
+        // combining marks, so the copies are capped at about maxChars UTF-16 units, like ICH.
+        const cell = (start: number) =>
+          sliceLine(this.lines[this.row]!, Math.max(0, start), this.col)
+            .map((run) => run.text)
+            .join("");
+        const wide = cell(this.col - 2);
+        const character = wide !== "" && characterWidth(wide) === 2 ? wide : cell(this.col - 1);
+        const copies = Math.min(count, Math.ceil(this.maxChars / character.length));
+        if (character !== "") this.write(character.repeat(copies));
+        return;
+      }
+      case "X": {
+        const line = this.lines[this.row]!;
+        const width = Math.min(count, lineWidth(line) - this.col);
+        if (width > 0) this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "");
+        return;
+      }
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
+      case "M": {
+        // Rows below move up and blank rows refill the bottom, keeping the window's height.
+        const deleted = this.lines.splice(this.row, count).length;
+        this.lines.push(...Array.from({ length: deleted }, () => []));
+        this.col = 0;
+        return;
+      }
       case "J": {
         const mode = numbers[0] ?? 0;
         if (mode === 0) {
@@ -556,6 +585,33 @@ class Terminal {
         }
         return;
       }
+      case "S":
+      case "T": {
+        // Only the single-parameter forms scroll; a five-parameter CSI T is mouse tracking.
+        if (numbers.length > 1) return;
+        const rows = Math.min(count, LIVE_LINES);
+        if (final === "S") this.lines.splice(0, rows);
+        else {
+          this.lines.unshift(...Array.from({ length: rows }, () => []));
+          this.lines.length = Math.min(this.lines.length, LIVE_LINES);
+        }
+        // Blanks below the cursor need not materialize. Neither scroll moves the cursor or
+        // appends the displaced rows to scrollback.
+        while (this.lines.length > this.row + 1 && this.lines.at(-1)!.length === 0)
+          this.lines.pop();
+        this.moveTo(this.row, this.col);
+        return;
+      }
+      case "L":
+        // Lines pushed past the live window fall off, as they do below a screen's bottom.
+        this.lines.splice(
+          this.row,
+          0,
+          ...Array.from({ length: Math.min(count, LIVE_LINES) }, () => []),
+        );
+        this.lines.length = Math.min(this.lines.length, LIVE_LINES);
+        this.col = 0;
+        return;
       case "s":
         this.saved = { row: this.row, col: this.col };
         return;

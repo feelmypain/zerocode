@@ -20,17 +20,14 @@ const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
 );
 
 export function sanitizeBranchFragment(raw: string): string {
-  const normalized = foldLatinDiacritics(raw)
-    .trim()
-    .toLowerCase()
-    .replace(/['"`]/g, "")
-    .replace(/^[./\s_-]+|[./\s_-]+$/g, "");
+  const normalized = foldLatinDiacritics(raw).trim().toLowerCase().replace(/['"`]/g, "");
 
   const branchFragment = normalized
     .replace(/[^a-z0-9/_-]+/g, "-")
     .replace(/\/+/g, "/")
     .replace(/-+/g, "-")
-    .replace(/^[./_-]+|[./_-]+$/g, "")
+    // Anchoring on the preceding character keeps long inner separator runs linear.
+    .replace(/^[/_-]+|([^/_-])[/_-]+$/g, "$1")
     .slice(0, 64)
     .replace(/[./_-]+$/g, "");
 
@@ -44,7 +41,7 @@ export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOpti
   const prefix = naming.prefix
     .split("/")
     .map((part) =>
-      part
+      foldLatinDiacritics(part)
         .replace(/[^a-zA-Z0-9_-]+/g, "-")
         .replace(/-+/g, "-")
         .replace(/^-+|-+$/g, ""),
@@ -61,6 +58,17 @@ export function sanitizeFeatureBranchName(raw: string): string {
 
 const AUTO_FEATURE_BRANCH_FALLBACK = "feature/update";
 
+// `base-N` is taken by any ref nested under it, so index those parents once instead of rescanning per suffix.
+function nestedRefParentsUnder(refNames: ReadonlySet<string>, base: string): Set<string> {
+  const parents = new Set<string>();
+  for (const refName of refNames) {
+    if (!refName.startsWith(base)) continue;
+    const slash = refName.indexOf("/", base.length);
+    if (slash !== -1) parents.add(refName.slice(0, slash));
+  }
+  return parents;
+}
+
 export function resolveAutoFeatureBranchName(
   existingBranchNames: readonly string[],
   preferredBranch?: string,
@@ -69,20 +77,17 @@ export function resolveAutoFeatureBranchName(
   const resolvedBase = sanitizeFeatureBranchName(
     preferred && preferred.length > 0 ? preferred : AUTO_FEATURE_BRANCH_FALLBACK,
   );
-  const existingNames = existingBranchNames.map((refName) => refName.toLowerCase());
-  const existingRefs = new Set(existingNames);
+  const existingRefs = new Set(existingBranchNames.map((refName) => refName.toLowerCase()));
   const parts = resolvedBase.split("/");
   let resolved = "";
 
   for (const [index, part] of parts.entries()) {
     const base = resolved ? `${resolved}/${part}` : part;
+    const nestedParents =
+      index === parts.length - 1 ? nestedRefParentsUnder(existingRefs, base) : undefined;
     let candidate = base;
     let suffix = 2;
-    while (
-      existingRefs.has(candidate) ||
-      (index === parts.length - 1 &&
-        existingNames.some((refName) => refName.startsWith(`${candidate}/`)))
-    ) {
+    while (existingRefs.has(candidate) || nestedParents?.has(candidate)) {
       candidate = `${base}-${suffix}`;
       suffix += 1;
     }
@@ -244,7 +249,8 @@ function parseGitConfigValue(raw: string): string {
   for (let index = 0; index < raw.length; index += 1) {
     const char = raw[index]!;
     if (char === "\\" && index + 1 < raw.length) {
-      out += raw[index + 1];
+      const escape = raw[index + 1]!;
+      out += escape === "t" ? "\t" : escape === "n" ? "\n" : escape === "b" ? "\b" : escape;
       index += 1;
       continue;
     }
@@ -279,13 +285,13 @@ export function isBareGitConfig(configText: string): boolean {
   for (const rawLine of gitConfigLines(configText)) {
     let line = rawLine.trim();
     // Git accepts the first setting on the section header's own line.
-    const header = /^\[\s*([^\]]*?)\s*\](.*)$/.exec(line);
+    const header = /^\[\s*([^\]]*?)\s*\](.*)$/s.exec(line);
     if (header !== null) {
       inCore = header[1]!.toLowerCase() === "core";
       line = header[2]!.trim();
     }
     if (!inCore) continue;
-    const match = /^bare\s*(?:=(.*)|[#;].*)?$/i.exec(line);
+    const match = /^bare\s*(?:=(.*)|[#;].*)?$/is.exec(line);
     if (match === null) continue;
     const value = match[1] === undefined ? "true" : parseGitConfigValue(match[1]).toLowerCase();
     bare = isTrueGitConfigValue(value);

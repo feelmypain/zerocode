@@ -18,6 +18,14 @@ describe("mediaFileReference", () => {
 });
 
 describe("mediaReferenceFileName", () => {
+  it("names a URL by the part after its last encoded slash", () => {
+    const url =
+      "https://firebasestorage.googleapis.com/v0/b/my-app/o/uploads%2F2026%2Fdemo%20clip.png?alt=media";
+    expect(mediaReferenceFileName({ kind: "url", url })).toBe("demo clip.png");
+  });
+});
+
+describe("mediaReferenceFileName", () => {
   it.each([
     [{ kind: "file", path: "/tmp/take\\one%20.mp4" }, "take\\one%20.mp4"],
     [{ kind: "url", url: "//cdn.example/clip%20one%2Emp4?sig=a+b#t=2" }, "clip one.mp4"],
