@@ -16,6 +16,7 @@ import {
 } from "@zerocode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -28,6 +29,7 @@ import type { ThreadStructureVisibleTurnItem } from "./models.ts";
 import {
   createEnvironmentThreadDetailAtoms,
   deriveWorkspaceMutationId,
+  resolveLatestForkTarget,
   sameThreadStructure,
 } from "./threadDetail.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
@@ -161,6 +163,113 @@ describe("lastVisitedAtAtom", () => {
     unmountQuiet();
     unmountVisit();
     registry.dispose();
+  });
+});
+
+describe("latestForkTargetAtom", () => {
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: v2ThreadId };
+  const replied = withItem({ ...assistant, status: "completed", streaming: false });
+
+  function setup(data: OrchestrationV2ThreadProjection, historyCursor: string | null) {
+    const stateOf = (projection: OrchestrationV2ThreadProjection, cursor: string | null) =>
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some(projection),
+        history: {
+          ...EMPTY_ENVIRONMENT_THREAD_STATE.history,
+          historyCursor: cursor,
+          hasMoreHistory: cursor !== null,
+        },
+      });
+    const stateAtom = Atom.make(stateOf(data, historyCursor));
+    const targetAtom = createEnvironmentThreadDetailAtoms(() => stateAtom).latestForkTargetAtom(
+      ref,
+    );
+    const registry = AtomRegistry.make();
+    registry.mount(targetAtom);
+    const loads: string[] = [];
+    const resolve = (
+      page: OrchestrationV2ThreadProjection,
+      nextCursor: string | null,
+      result: "loaded" | "noop" = "loaded",
+    ) =>
+      resolveLatestForkTarget(registry, targetAtom, {
+        label: "load",
+        run: (_registry: unknown, request: { readonly input: { readonly threadId: string } }) =>
+          Effect.sync(() => {
+            loads.push(request.input.threadId);
+            registry.set(stateAtom, stateOf(page, nextCursor));
+            return { _tag: result };
+          }),
+      } as never);
+    return {
+      loads,
+      read: () => registry.get(targetAtom),
+      resolve,
+      [Symbol.dispose]: () => registry.dispose(),
+    };
+  }
+
+  it("names the last completed reply and skips the one still being written", () => {
+    using thread = setup(
+      {
+        ...replied,
+        visibleTurnItems: [
+          ...replied.visibleTurnItems,
+          ...withItem({
+            ...assistant,
+            id: TurnItemId.make("item-running"),
+            runId: RunId.make("run-2"),
+            ordinal: 2,
+          }).visibleTurnItems,
+        ],
+      },
+      null,
+    );
+    expect(thread.read()).toEqual({ sourceThreadId: v2ThreadId, runId: "run-1" });
+  });
+
+  it("skips what a running turn already said", () => {
+    const interim = withItem({
+      ...assistant,
+      id: TurnItemId.make("item-interim"),
+      runId: RunId.make("run-2"),
+      ordinal: 2,
+      status: "completed",
+      streaming: false,
+    }).visibleTurnItems;
+    const run = (id: string, status: OrchestrationV2Run["status"]) =>
+      ({ id: RunId.make(id), status }) as OrchestrationV2Run;
+    const runs = [run("run-1", "completed"), run("run-2", "running")];
+    using thread = setup(
+      { ...replied, runs, visibleTurnItems: [...replied.visibleTurnItems, ...interim] },
+      null,
+    );
+    expect(thread.read()).toEqual({ sourceThreadId: v2ThreadId, runId: "run-1" });
+
+    using firstTurn = setup({ ...replied, runs, visibleTurnItems: interim }, null);
+    expect(firstTurn.read()).toBeNull();
+  });
+
+  it("has nothing to fork before the first reply completes", () => {
+    using thread = setup(withItem(assistant), null);
+    expect(thread.read()).toBeNull();
+  });
+
+  it("loads earlier history until a completed reply is there", async () => {
+    using thread = setup(withItem(assistant), "page-1");
+    expect(await thread.resolve(replied, null)).toEqual({
+      sourceThreadId: v2ThreadId,
+      runId: "run-1",
+    });
+    expect(thread.loads).toEqual([v2ThreadId]);
+  });
+
+  it("gives up when history stops moving", async () => {
+    using thread = setup(withItem(assistant), "page-1");
+    expect(await thread.resolve(withItem(assistant), "page-1")).toBeNull();
+    expect(await thread.resolve(withItem(assistant), "page-2", "noop")).toBeNull();
+    expect(thread.loads).toHaveLength(2);
   });
 });
 

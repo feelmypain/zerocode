@@ -75,6 +75,7 @@ interface ChatComposerBodyProps {
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly forkAvailable: boolean;
   readonly resetHistoryAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -180,6 +181,7 @@ export function ChatComposerBody(props: ChatComposerBodyProps) {
     sideChatAvailable,
     sideChatDisabledReason,
     freshSessionAvailable,
+    forkAvailable,
     resetHistoryAvailable,
     compactSlashCommandAvailable,
     selectedProvider,
@@ -300,6 +302,7 @@ export function ChatComposerBody(props: ChatComposerBodyProps) {
             sideChatAvailable={sideChatAvailable}
             sideChatDisabledReason={sideChatDisabledReason}
             freshSessionAvailable={freshSessionAvailable}
+            forkAvailable={forkAvailable}
             resetHistoryAvailable={resetHistoryAvailable}
             compactSlashCommandAvailable={compactSlashCommandAvailable}
             selectedProvider={selectedProvider}

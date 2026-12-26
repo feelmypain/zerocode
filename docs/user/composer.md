@@ -310,8 +310,11 @@ After you add or change skills, plugins, or MCP servers, use **Restart agent
 session** in the command palette on web and desktop. The conversation continues,
 and your next message starts the agent again with the new setup.
 
-Provider commands must start the message to run. ZeroCode commands such as
-`/model` and skill mentions work on any line.
+Provider commands must start the message to run. `/model` and skill mentions
+work on any line.
+
+Send `/fork` on its own, or pick it from the slash menu on web and desktop, to open a
+new thread with the conversation up to the last completed agent reply.
 
 Send `/compact` in an existing conversation to reduce context usage when the
 provider supports it.

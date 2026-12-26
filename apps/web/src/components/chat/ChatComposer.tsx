@@ -131,6 +131,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable,
     sideChatDisabledReason,
     onFreshSession,
+    onForkLatest,
     onResetHistory,
     onToggleEphemeral,
     environmentUnavailable,
@@ -743,10 +744,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     clearComposerMenuHighlight,
     setIsComposerModelPickerOpen,
     onFreshSession,
+    onForkLatest,
     onResetHistory,
     sideChatDisabledReason,
     onUsageLimitsCommand,
     promptRef,
+    composerDraftTargetKeyRef,
+    composerMountedRef,
     promptHistoryPositionRef,
     composerEditorRef,
     composerMenuItemsRef,
@@ -933,6 +937,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     usageLimits: onUsageLimitsCommand !== undefined,
     codexFeedback: selectedProvider === "codex" && multipleModelSelections === null,
     freshSession: onFreshSession !== undefined,
+    fork:
+      !isEditingQueuedMessage && pendingApprovals.length === 0 && pendingUserInputs.length === 0,
     resetHistory: onResetHistory !== undefined,
   });
 
@@ -1370,6 +1376,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               sideChatAvailable={sideChatAvailable === true}
               sideChatDisabledReason={sideChatDisabledReason ?? null}
               freshSessionAvailable={onFreshSession !== undefined}
+              forkAvailable={onForkLatest !== undefined}
               resetHistoryAvailable={onResetHistory !== undefined}
               compactSlashCommandAvailable={compactSlashCommandAvailable}
               selectedProvider={selectedProvider}

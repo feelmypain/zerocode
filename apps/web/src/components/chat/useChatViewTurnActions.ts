@@ -1,5 +1,5 @@
 import type { ThreadStructure } from "@zerocode/client-runtime/state/shell";
-import type { PreviewAnnotationPayload } from "@zerocode/contracts";
+import type { PreviewAnnotationPayload, ScopedThreadRef } from "@zerocode/contracts";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -11,6 +11,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { useComposerResume } from "./useComposerResume";
 import { useComposerSelection } from "./useComposerSelection";
 import { useComposerSend } from "./useComposerSend";
+import { useForkLatest } from "./useForkLatest";
 import { useTimelineRewind } from "./useTimelineRewind";
 import type { useWorktreeSetup } from "./useWorktreeSetup";
 
@@ -18,7 +19,9 @@ interface ChatViewTurnActionsInput {
   readonly rewind: Parameters<typeof useTimelineRewind>[0];
   readonly selection: Parameters<typeof useComposerSelection>[0];
   readonly resume: Parameters<typeof useComposerResume>[0];
-  readonly send: Parameters<typeof useComposerSend>[0];
+  readonly send: Omit<Parameters<typeof useComposerSend>[0], "onForkLatest">;
+  /** Null while the thread cannot be forked or another request owns the composer. */
+  readonly forkThreadRef: ScopedThreadRef | null;
   readonly routeThreadKey: string;
   readonly draftId: DraftId | null;
   readonly serverProjection: ThreadStructure | null;
@@ -48,6 +51,7 @@ export function useChatViewTurnActions(input: ChatViewTurnActionsInput) {
     selection,
     resume,
     send,
+    forkThreadRef,
     routeThreadKey,
     draftId,
     serverProjection,
@@ -79,6 +83,12 @@ export function useChatViewTurnActions(input: ChatViewTurnActionsInput) {
 
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
     useTimelineRewind(rewind);
+  const onForkLatest = useForkLatest({
+    threadRef: forkThreadRef,
+    routeThreadKey,
+    currentRouteThreadKeyRef: rewind.currentRouteThreadKeyRef,
+    onForkFromRun: onForkFromRunStable,
+  });
 
   const onCompactContext = () => {
     if (compactDisabled) return;
@@ -96,7 +106,7 @@ export function useChatViewTurnActions(input: ChatViewTurnActionsInput) {
   } = useComposerSelection(selection);
 
   const { onResume, isResuming } = useComposerResume(resume);
-  const { onSend, captureDetachedSend } = useComposerSend(send);
+  const { onSend, captureDetachedSend } = useComposerSend({ ...send, onForkLatest });
 
   const onWorktreeSetupWorkLocally = () => {
     if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {
@@ -192,6 +202,7 @@ export function useChatViewTurnActions(input: ChatViewTurnActionsInput) {
   return {
     onConfirmRevertStable,
     onForkFromRunStable,
+    onForkLatest,
     onRevertTimelineTurnStable,
     onComposerCompactContextStable,
     getModelDisabledReason,

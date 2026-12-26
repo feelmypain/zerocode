@@ -727,6 +727,15 @@ export default function ChatView(props: ChatViewProps) {
       persistThreadSettingsForNextTurn: coreActions.persistThreadSettingsForNextTurn,
       linkCheckoutPullRequest: workspace.linkCheckoutPullRequest,
     },
+    forkThreadRef:
+      !embedded &&
+      route.canOperateThread &&
+      !workspace.activeEnvironmentUnavailable &&
+      timeline.activePendingApproval === null &&
+      timeline.pendingUserInputs.length === 0 &&
+      !route.queuedRunEdit.isEditing
+        ? route.routeThreadDetailRef
+        : null,
     routeThreadKey: route.routeThreadKey,
     draftId,
     serverProjection: route.serverProjection,
@@ -1106,6 +1115,7 @@ export default function ChatView(props: ChatViewProps) {
     onToggleKeepFullHistory: toggleKeepFullHistoryStable,
     sideChatAvailable: panels.sideChat.available,
     sideChatDisabledReason: panels.sideChatDisabledReason,
+    onForkLatest: turnActions.onForkLatest,
     onFreshSession: freshSessionCommandAvailable ? armFreshSessionStable : undefined,
     onResetHistory:
       resetHistoryCommandAvailable && !route.isSubagentThread

@@ -190,6 +190,10 @@ export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
 }
 
+export function isForkComposerCommand(text: string): boolean {
+  return text.trim().toLowerCase() === "/fork";
+}
+
 /** `/reset` as the whole message clears visible thread history and resets the provider session. */
 export function isResetComposerCommand(text: string): boolean {
   return /^\/reset\s*$/i.test(text.trim());

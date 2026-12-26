@@ -2,15 +2,20 @@ import {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2TurnItem,
+  type OrchestrationV2RunStatus,
   type OrchestrationV2ThreadProjection,
   type ScopedThreadRef,
   type TurnItemId,
 } from "@zerocode/contracts";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
+import { runAtomCommand } from "./runtime.ts";
+import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import {
+  canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
   type ThreadQueueWorkflowState,
@@ -44,6 +49,15 @@ import {
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionMeta } from "./orchestrationV2Projection.ts";
 
+const NO_FORK = Atom.make(null);
+/** The server refuses to fork from these runs, though their first messages can be complete. */
+const UNFORKABLE_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus> = new Set([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "rolled_back",
+]);
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
   [],
 );
@@ -701,6 +715,47 @@ export function createEnvironmentThreadDetailAtoms<E>(
     ),
   );
 
+  const latestForkTargetAtomFamily = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) => {
+      const runs = get(quietThreadAtomFamily(key))?.projection.runs ?? [];
+      const unforkableRunIds = new Set(
+        runs.filter((run) => UNFORKABLE_RUN_STATUSES.has(run.status)).map((run) => run.id),
+      );
+      const projectedItem = get(quietVisibleTurnItemsAtomFamily(key)).findLast(
+        ({ item }) =>
+          item.type === "assistant_message" &&
+          item.status === "completed" &&
+          (item.runId === null || !unforkableRunIds.has(item.runId)),
+      );
+      if (!projectedItem) {
+        const { hasMoreHistory, historyCursor: cursor } = get(historyAtomFamily(key));
+        return hasMoreHistory && cursor !== null
+          ? { cursor, environmentId, input: { threadId } }
+          : null;
+      }
+      if (projectedItem.item.runId === null) return null;
+      // An inherited reply belongs to the original thread, including its provider session.
+      const { sourceThreadId, item } = projectedItem;
+      const source = get(
+        quietThreadAtomFamily(threadKey({ environmentId, threadId: sourceThreadId })),
+      )?.projection;
+      const provider = source?.providerThreads.find(
+        (thread) => thread.id === item.providerThreadId,
+      );
+      const capabilities = source?.providerSessions.find(
+        (session) => session.id === provider?.providerSessionId,
+      )?.capabilities;
+      return canForkProjectedAssistantItem({ projectedItem, capabilities })
+        ? { sourceThreadId, runId: projectedItem.item.runId }
+        : null;
+    }).pipe(
+      Atom.withEquality(Equal.equals),
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-latest-fork-target:${key}`),
+    );
+  });
+
   const workspaceMutationIdAtomFamily = Atom.family((key: string) =>
     Atom.make((get) =>
       deriveWorkspaceMutationId(
@@ -725,6 +780,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
       checkpointSummariesAtomFamily(threadKey(ref)),
     stateAtom: (ref: ScopedThreadRef) => threadStateValueAtomFamily(threadKey(ref)),
     threadAtom: (ref: ScopedThreadRef) => threadAtomFamily(threadKey(ref)),
+    latestForkTargetAtom: (ref: ScopedThreadRef | null) =>
+      ref === null ? NO_FORK : latestForkTargetAtomFamily(threadKey(ref)),
     quietThreadAtom: (ref: ScopedThreadRef) => quietThreadAtomFamily(threadKey(ref)),
     visibleTurnItemsAtom: (ref: ScopedThreadRef) => visibleTurnItemsAtomFamily(threadKey(ref)),
     quietVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>
@@ -738,4 +795,20 @@ export function createEnvironmentThreadDetailAtoms<E>(
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),
     historyAtom: (ref: ScopedThreadRef) => historyAtomFamily(threadKey(ref)),
   };
+}
+
+export async function resolveLatestForkTarget(
+  registry: AtomRegistry.AtomRegistry,
+  atom: ReturnType<ReturnType<typeof createEnvironmentThreadDetailAtoms>["latestForkTargetAtom"]>,
+  loadEarlier: ReturnType<typeof createThreadEnvironmentAtoms>["loadEarlierHistory"],
+) {
+  let target = registry.get(atom);
+  while (target?.cursor !== undefined) {
+    const { cursor, environmentId, input } = target;
+    const result = await runAtomCommand(registry, loadEarlier, { environmentId, input });
+    if (result._tag !== "Success" || result.value._tag !== "loaded") return null;
+    target = registry.get(atom);
+    if (target?.cursor === cursor) return null;
+  }
+  return target;
 }

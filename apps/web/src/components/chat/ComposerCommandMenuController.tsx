@@ -46,6 +46,7 @@ interface ComposerCommandMenuControllerProps {
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly forkAvailable: boolean;
   readonly resetHistoryAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -85,6 +86,7 @@ export function ComposerCommandMenuController({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  forkAvailable,
   resetHistoryAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
@@ -120,6 +122,7 @@ export function ComposerCommandMenuController({
     sideChatAvailable,
     sideChatDisabledReason,
     freshSessionAvailable,
+    forkAvailable,
     resetHistoryAvailable,
     compactSlashCommandAvailable,
     selectedProvider,

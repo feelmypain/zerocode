@@ -1,4 +1,5 @@
 import { formatComposerModelMention } from "@zerocode/client-runtime/composer-model-mentions";
+import type { ForkLatest } from "@zerocode/client-runtime/state/composer-dispatch";
 import type {
   EnvironmentContextRecord,
   EnvironmentId,
@@ -93,10 +94,13 @@ interface ChatComposerPromptChangeInput {
   readonly clearComposerMenuHighlight: () => void;
   readonly setIsComposerModelPickerOpen: Dispatch<SetStateAction<boolean>>;
   readonly onFreshSession: (() => void) | undefined;
+  readonly onForkLatest: ForkLatest | undefined;
   readonly onResetHistory: (() => void) | undefined;
   readonly sideChatDisabledReason: string | null | undefined;
   readonly onUsageLimitsCommand: (() => void) | undefined;
   readonly promptRef: RefObject<string>;
+  readonly composerDraftTargetKeyRef: RefObject<string>;
+  readonly composerMountedRef: RefObject<boolean>;
   readonly promptHistoryPositionRef: RefObject<{
     targetKey: string;
     position: ComposerPromptHistoryPosition;
@@ -138,10 +142,13 @@ export function useChatComposerPromptChange(input: ChatComposerPromptChangeInput
     clearComposerMenuHighlight,
     setIsComposerModelPickerOpen,
     onFreshSession,
+    onForkLatest,
     onResetHistory,
     sideChatDisabledReason,
     onUsageLimitsCommand,
     promptRef,
+    composerDraftTargetKeyRef,
+    composerMountedRef,
     promptHistoryPositionRef,
     composerEditorRef,
     composerMenuItemsRef,
@@ -500,6 +507,20 @@ export function useChatComposerPromptChange(input: ChatComposerPromptChangeInput
           clearComposerMenuHighlight();
           onFreshSession?.();
         }
+        return;
+      }
+      if (item.command === "fork") {
+        void onForkLatest?.(() => {
+          if (
+            !composerMountedRef.current ||
+            composerDraftTargetKeyRef.current !== composerDraftTargetKey ||
+            promptRef.current !== snapshot.value
+          )
+            return false;
+          const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "");
+          if (applied) clearComposerMenuHighlight();
+          return applied;
+        });
         return;
       }
       if (item.command === "reset") {

@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@zerocode/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
   isClearComposerCommand,
+  isForkComposerCommand,
   isResetComposerCommand,
   parseSideChatCommand,
 } from "@zerocode/shared/composerTrigger";
@@ -121,7 +122,11 @@ import {
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
-import { type ComposerDispatchMode } from "@zerocode/client-runtime/state/composer-dispatch";
+import {
+  FORK_UNAVAILABLE,
+  type ComposerDispatchMode,
+  type ForkLatest,
+} from "@zerocode/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
@@ -257,6 +262,7 @@ interface ComposerSendInput {
   readonly keepFullHistory: boolean;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
+  readonly onForkLatest: ForkLatest | undefined;
   /** `/reset` opens confirmation to clear all messages and start a fresh session. */
   readonly onResetHistory?: (() => void) | undefined;
   readonly resumeCompactionTokens: number | null;
@@ -357,6 +363,7 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable,
+    onForkLatest,
     onResetHistory,
     resumeCompactionTokens,
     usageLimitsKey,
@@ -464,11 +471,36 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
 
+    const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
+    const holdsOnlyPrompt = () =>
+      !draftHasNonPromptContent(composerDraftTarget) &&
+      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0;
+    if (
+      !directAnnotation &&
+      !queuedRunEdit.isEditing &&
+      !activePendingUserInput &&
+      pendingApprovals.length === 0 &&
+      isForkComposerCommand(promptAtSend) &&
+      holdsOnlyPrompt()
+    ) {
+      if (!isCurrentRouteThread() || !onForkLatest) {
+        toastManager.add({ type: "info", title: m(FORK_UNAVAILABLE) });
+        return;
+      }
+      await onForkLatest(() => {
+        if (promptRef.current !== promptAtSend || !holdsOnlyPrompt()) return false;
+        setComposerDraftPrompt(composerDraftTarget, "");
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+        return true;
+      });
+      return;
+    }
+
     // Read before any wait; the composer on screen may belong to another thread after it.
     let sendCtx = detachedOverride
       ? detachedOverride.sendContext
       : composerRef.current?.getSendContext();
-    const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
     // `/side` beats an open question and a plan follow-up, which would send the text to main.
     const sideChatCommand =
       sendCtx && !directAnnotation && !queuedRunEdit.isEditing
