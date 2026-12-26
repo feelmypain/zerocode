@@ -79,6 +79,7 @@ import { PanelLayoutControls, type PanelLayoutControlsProps } from "./chat/Panel
 import { type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
+import type { TimelineTurnNavigation } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
@@ -153,6 +154,7 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelPopoverAnchorRef = useRef<HTMLElement | null>(null);
   const legendListRef = useRef<LegendListRef | null>(null);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
+  const turnNavigationRef = useRef<TimelineTurnNavigation>(null);
   const conversationArea = workspaceAreaProps("conversation", 1, gt("Conversation"));
   const backgroundThread = use(BackgroundThreadContext);
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
@@ -577,6 +579,7 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     branchToolbarRef,
     queuedRunsControlRef,
+    turnNavigationRef,
     terminalShortcuts: panels.terminalShortcuts,
     rightPanelShortcuts: panels.rightPanelShortcuts,
     threadLifecycleShortcuts: lifecycle.shortcuts,
@@ -1290,6 +1293,7 @@ export default function ChatView(props: ChatViewProps) {
               <div className="relative z-[1] flex min-h-0 flex-1 flex-col">
                 <WorkspaceMutationIdContext value={workspace.workspaceMutationId}>
                   <ThreadTimeline
+                    turnNavigationRef={turnNavigationRef}
                     pendingApprovals={timeline.pendingApprovals}
                     heldApprovalRequestIds={timeline.heldApprovalRequestIds}
                     respondingRequestIds={timeline.respondingRequestIds}

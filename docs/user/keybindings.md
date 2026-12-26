@@ -179,6 +179,9 @@ shortcut; assign one in **Settings → Keybindings**.
 `thread.regenerateTitle` generates a new title for the focused thread, like
 **Regenerate title** in the thread menu. It has no default shortcut.
 
+`thread.previousTurn` and `thread.nextTurn` jump to the previous or next prompt in the
+open thread, like the arrows beside the minimap. They have no default shortcut.
+
 `thread.toggleRead` marks the focused thread's latest result unread, or read again.
 It has no default shortcut.
 

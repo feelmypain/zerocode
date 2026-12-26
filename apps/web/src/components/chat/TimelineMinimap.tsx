@@ -26,12 +26,15 @@ interface TimelineMinimapHandlers {
   readonly onRefresh: () => void;
   readonly onGutter: (sideGutter: number) => void;
   readonly onHeaderSize: (headerSize: number) => void;
+  readonly onStep: (direction: "previous" | "next") => boolean;
 }
 
 interface TimelineMinimapController {
   readonly scheduleRefresh: () => void;
   readonly updateGutter: (sideGutter: number) => void;
   readonly updateHeaderSize: (headerSize: number) => void;
+  /** Selects the neighbouring turn like the arrows; false when there is none that way. */
+  readonly step: (direction: "previous" | "next") => boolean;
   readonly attach: (handlers: TimelineMinimapHandlers) => () => void;
 }
 
@@ -55,6 +58,7 @@ export function createTimelineMinimapController(): TimelineMinimapController {
       lastHeaderSize = headerSize;
       handlers?.onHeaderSize(headerSize);
     },
+    step: (direction) => handlers?.onStep(direction) ?? false,
     attach: (nextHandlers) => {
       handlers = nextHandlers;
       nextHandlers.onHeaderSize(lastHeaderSize);
@@ -198,12 +202,26 @@ export const TimelineMinimap = memo(function TimelineMinimap({
     scheduleRefresh();
   });
 
+  const resolvedCurrentIndex =
+    currentIndex !== null && currentIndex >= 0 && currentIndex < items.length ? currentIndex : null;
+  const previousItem =
+    resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex - 1] ?? null);
+  const nextItem =
+    resolvedCurrentIndex === null || atEnd ? null : (items[resolvedCurrentIndex + 1] ?? null);
+
+  const step = useStableCallback((direction: "previous" | "next") => {
+    const item = direction === "previous" ? previousItem : nextItem;
+    if (item) onSelect(item);
+    return item !== null;
+  });
+
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- subscribes the minimap to imperative timeline scroll and layout notifications without re-rendering the timeline
   useLayoutEffect(() => {
     const detach = controller.attach({
       onRefresh: scheduleRefresh,
       onGutter: applyGutter,
       onHeaderSize: applyHeaderSize,
+      onStep: step,
     });
     return () => {
       detach();
@@ -212,7 +230,7 @@ export const TimelineMinimap = memo(function TimelineMinimap({
         refreshFrameRef.current = null;
       }
     };
-  }, [applyGutter, applyHeaderSize, controller, scheduleRefresh]);
+  }, [applyGutter, applyHeaderSize, controller, scheduleRefresh, step]);
 
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
   useLayoutEffect(() => {
@@ -232,13 +250,6 @@ export const TimelineMinimap = memo(function TimelineMinimap({
     resolvedActiveIndex === null
       ? 0
       : resolveTimelineMinimapTopPercent(resolvedActiveIndex, items.length);
-  const resolvedCurrentIndex =
-    currentIndex !== null && currentIndex >= 0 && currentIndex < items.length ? currentIndex : null;
-  const previousItem =
-    resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex - 1] ?? null);
-  const nextItem =
-    resolvedCurrentIndex === null || atEnd ? null : (items[resolvedCurrentIndex + 1] ?? null);
-
   const resolveActiveIndexFromPointer = (event: MouseEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     return resolveTimelineMinimapIndexFromPointer({

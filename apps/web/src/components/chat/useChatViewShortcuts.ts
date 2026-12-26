@@ -21,6 +21,7 @@ import type { PendingUserInput } from "../../session-logic";
 import type { SessionPhase } from "../../types";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import type { ChatComposerHandle } from "./ChatComposer";
+import type { TimelineTurnNavigation } from "./MessagesTimeline";
 import { useOpenFavoriteEditorShortcut } from "./OpenInPickerShortcut";
 import type { QueuedRunsControlHandle } from "./QueuedRunsControl";
 import { closeThreadFind, openThreadFind } from "./threadFindStore";
@@ -72,6 +73,7 @@ interface ChatViewShortcutsInput {
   readonly composerRef: RefObject<ChatComposerHandle | null>;
   readonly branchToolbarRef: RefObject<BranchToolbarHandle | null>;
   readonly queuedRunsControlRef: RefObject<QueuedRunsControlHandle | null>;
+  readonly turnNavigationRef: RefObject<TimelineTurnNavigation | null>;
   readonly terminalShortcuts: ChatShortcutCommands;
   readonly rightPanelShortcuts: ChatShortcutCommands;
   readonly threadLifecycleShortcuts: ChatShortcutCommands;
@@ -123,6 +125,7 @@ export function useChatViewShortcuts(input: ChatViewShortcutsInput) {
     composerRef,
     branchToolbarRef,
     queuedRunsControlRef,
+    turnNavigationRef,
     terminalShortcuts,
     rightPanelShortcuts,
     threadLifecycleShortcuts,
@@ -182,6 +185,10 @@ export function useChatViewShortcuts(input: ChatViewShortcutsInput) {
       "thread.copyReference": ({ event }) => {
         if (!event.repeat) copyActiveThreadReference();
       },
+      "thread.previousTurn": ({ event }) =>
+        !event.isComposing && turnNavigationRef.current?.step("previous") === true,
+      "thread.nextTurn": ({ event }) =>
+        !event.isComposing && turnNavigationRef.current?.step("next") === true,
       "chat.find": () => {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;

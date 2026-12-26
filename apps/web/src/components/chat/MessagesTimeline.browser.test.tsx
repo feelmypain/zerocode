@@ -35,7 +35,7 @@ import "~/index.css";
 
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
-import { MessagesTimeline } from "./MessagesTimeline";
+import { MessagesTimeline, type TimelineTurnNavigation } from "./MessagesTimeline";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
@@ -1051,7 +1051,8 @@ describe("MessagesTimeline messages", () => {
   });
 
   it("steps the minimap's next turn past two adjacent user messages", async () => {
-    const props = baseProps();
+    const turnNavigationRef = createRef<TimelineTurnNavigation>();
+    const props = { ...baseProps(), turnNavigationRef };
     const reply = (id: string) => message("Reply.\n\n".repeat(120), { role: "assistant" }, id);
     const userIds = ["turn-0", "turn-1", "turn-2", "pair-a", "pair-b", "turn-3", "turn-4"];
     const entries = [
@@ -1089,6 +1090,16 @@ describe("MessagesTimeline messages", () => {
           expect(turnAtTop(), "turn at the top after Next turn").toBe(id);
         });
       }
+
+      // The keyboard shortcut steps the same way, and passes when there is no turn left.
+      await vi.waitFor(() =>
+        expect((screen.button("Next turn") as HTMLButtonElement).disabled).toBe(true),
+      );
+      expect(turnNavigationRef.current!.step("next")).toBe(false);
+      await act(() => {
+        expect(turnNavigationRef.current!.step("previous")).toBe(true);
+      });
+      await vi.waitFor(() => expect(turnAtTop()).toBe("turn-3"));
     } finally {
       await session.send("Emulation.setEmulatedMedia", { features: [] });
     }
