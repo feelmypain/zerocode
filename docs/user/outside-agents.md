@@ -39,6 +39,9 @@ When ZeroCode Connect serves the environment, the copied URL is its ZeroCode Con
 address, which agents can reach from anywhere. Otherwise it uses the route this
 device is connected over, so an agent on the same device can reach it.
 
+On a machine without a screen, run `zerocode mcp url` to print the running server's
+URL. `zerocode mcp url --json` also says whether it uses ZeroCode Connect.
+
 - **An agent on your own computers** can use `localhost` on the host, ZeroCode
   Connect, or any `https` address, such as
   [Tailscale HTTPS](./remote-access.md#tailscale-https). Signing in sends the
@@ -99,7 +102,8 @@ ZeroCode.
 - Tools that default to the caller's own project or thread need an explicit
   `projectId` or `threadId`.
 - To list threads across projects, call `zerocode_thread_list` with
-  `allProjects: true`, or use `zerocode_thread_search`.
+  `allProjects: true`, or use `zerocode_thread_search`. Archived threads are listed
+  only with `archived: true`.
 
 ## Claude Code
 
@@ -166,6 +170,7 @@ without a sign-in:
 id=$(zerocode thread start . "Find why the tests are slow")
 zerocode thread send "$id" "Now fix it" --wait
 zerocode thread show "$id"
+zerocode thread settle "$id"
 zerocode thread list
 ```
 
@@ -182,6 +187,10 @@ To choose the model, pass `--provider <instance-id> --model <slug>`. Add
 `--option reasoningEffort=high`, while Claude uses `--option effort=high`.
 Option ids and allowed values depend on the provider and model; use those
 reported by `orchestrator_capabilities`. `true` and `false` set on/off options.
+
+`zerocode thread settle` moves a finished thread out of the active list, as
+Settle does in the app. A new message brings it back, or run
+`zerocode thread unsettle`.
 
 `--wait` prints the agent's reply. It exits 1 when the run fails or stops, and
 2 when the agent waits for an answer you give in the app. Add `--json` for a

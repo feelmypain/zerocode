@@ -10,6 +10,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -208,6 +209,11 @@ describe("ConnectReachability stale connector recovery", () => {
         // Reaching the endpoint resets the wait, and a 530 for a broken DNS record is left alone.
         status = 200;
         expect(yield* reachability.check).toMatchObject({ status: "reachable" });
+        expect(Option.getOrNull(yield* Stream.runHead(reachability.tunnelChanges))).toEqual({
+          pid: connected.pid,
+          hostname: connected.hostname,
+          unreachable: false,
+        });
         status = 530;
         body = { cloudflareError: 1016 };
         expect(yield* reachability.check).toMatchObject({ cause: "dns_failed" });

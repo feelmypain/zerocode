@@ -16,12 +16,14 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { RuntimeConnectTunnel } from "../serverRuntimeState.ts";
 import { CLOUD_ENDPOINT_RUNTIME_CONFIG } from "./config.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 
@@ -243,11 +245,15 @@ const canOpenTcp = (host: string, port: number) =>
     return Effect.sync(() => socket.destroy());
   });
 
+const isRuntimeConnectTunnel = Schema.is(RuntimeConnectTunnel);
+
 export class ConnectReachability extends Context.Service<
   ConnectReachability,
   {
     /** Runs a check now. The server also runs one when the tunnel's readiness changes. */
     readonly check: Effect.Effect<EnvironmentConnectReachability>;
+    /** The tunnel's public address as of the last check, then each later one. */
+    readonly tunnelChanges: Stream.Stream<typeof RuntimeConnectTunnel.Type | null>;
     readonly latest: Effect.Effect<Option.Option<EnvironmentConnectReachability>>;
   }
 >()("zerocode/cloud/ConnectReachability") {}
@@ -257,8 +263,12 @@ const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const httpClient = yield* HttpClient.HttpClient;
   // `order` ranks checks by start, so a slow older one cannot replace a newer result.
-  const latestRef = yield* Ref.make(
-    Option.none<{ readonly order: number; readonly result: EnvironmentConnectReachability }>(),
+  const latestRef = yield* SubscriptionRef.make(
+    Option.none<{
+      readonly order: number;
+      readonly result: EnvironmentConnectReachability;
+      readonly connector: ReachabilityFacts["connector"];
+    }>(),
   );
   const checkCounter = yield* Ref.make(0);
   // Checks update this as they finish, even when a newer check already did. A dead streak
@@ -372,7 +382,7 @@ const make = Effect.gen(function* () {
   });
 
   const isLatest = (order: number) =>
-    Ref.get(latestRef).pipe(
+    SubscriptionRef.get(latestRef).pipe(
       Effect.map((latest) => Option.isNone(latest) || latest.value.order <= order),
     );
 
@@ -439,10 +449,10 @@ const make = Effect.gen(function* () {
     if (result.status === "reachable") {
       yield* Ref.update(lastHealthyOrder, (healthy) => Math.max(healthy, order));
     }
-    const previous = yield* Ref.modify(latestRef, (current) =>
+    const previous = yield* SubscriptionRef.modify(latestRef, (current) =>
       Option.isSome(current) && current.value.order > order
         ? [null, current]
-        : [current, Option.some({ order, result })],
+        : [current, Option.some({ order, result, connector: facts.connector })],
     );
     if (previous === null) return result;
     const started = yield* restartDeadConnector(facts, result, order);
@@ -494,7 +504,19 @@ const make = Effect.gen(function* () {
 
   return ConnectReachability.of({
     check,
-    latest: Ref.get(latestRef).pipe(Effect.map(Option.map(({ result }) => result))),
+    tunnelChanges: SubscriptionRef.changes(latestRef).pipe(
+      Stream.map((latest) => {
+        if (Option.isNone(latest)) return null;
+        const { connector, result } = latest.value;
+        const address = {
+          pid: connector?.pid,
+          hostname: connector?.hostname,
+          unreachable: result.status === "unreachable",
+        };
+        return isRuntimeConnectTunnel(address) ? address : null;
+      }),
+    ),
+    latest: SubscriptionRef.get(latestRef).pipe(Effect.map(Option.map(({ result }) => result))),
   });
 });
 

@@ -249,7 +249,10 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
-import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
+import {
+  makePersistedServerRuntimeState,
+  type RuntimeConnectTunnel,
+} from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
@@ -1050,11 +1053,17 @@ const layerMakeServer = Layer.unwrap(
           serviceManaged: launcher.managed,
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
         });
-        const publishRuntimeState = (quickTunnelUrl: string | null) =>
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        type PublicAddresses = {
+          readonly quickTunnelUrl: string | null;
+          readonly connectTunnel: typeof RuntimeConnectTunnel.Type | null;
+        };
+        const publishRuntimeState = ({ quickTunnelUrl, connectTunnel }: PublicAddresses) =>
           ownership
             .publish({
               ...baseState,
               ...(quickTunnelUrl !== null ? { quickTunnelUrl } : {}),
+              ...(connectTunnel !== null ? { connectTunnel } : {}),
             })
             .pipe(
               Effect.catchCause((cause) =>
@@ -1063,14 +1072,25 @@ const layerMakeServer = Layer.unwrap(
             );
         const initialQuickTunnel = yield* quickTunnel.getState();
         const initialUrl = initialQuickTunnel.status === "running" ? initialQuickTunnel.url : null;
-        yield* publishRuntimeState(initialUrl);
-        yield* Stream.concat(
+        yield* publishRuntimeState({ quickTunnelUrl: initialUrl, connectTunnel: null });
+        const quickTunnelUrls = Stream.concat(
           Stream.make(initialUrl),
           quickTunnel.changes.pipe(
             Stream.map((state) => (state.status === "running" ? state.url : null)),
           ),
+        );
+        yield* Stream.zipLatestWith(
+          quickTunnelUrls,
+          reachability.tunnelChanges,
+          (quickTunnelUrl, connectTunnel): PublicAddresses => ({ quickTunnelUrl, connectTunnel }),
         ).pipe(
-          Stream.changes,
+          Stream.changesWith(
+            (left, right) =>
+              left.quickTunnelUrl === right.quickTunnelUrl &&
+              left.connectTunnel?.pid === right.connectTunnel?.pid &&
+              left.connectTunnel?.hostname === right.connectTunnel?.hostname &&
+              left.connectTunnel?.unreachable === right.connectTunnel?.unreachable,
+          ),
           Stream.drop(1),
           Stream.runForEach(publishRuntimeState),
           Effect.forkScoped,

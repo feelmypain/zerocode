@@ -181,6 +181,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
           ConnectReachability.ConnectReachability,
           ConnectReachability.ConnectReachability.of({
             check: Effect.die("unused"),
+            tunnelChanges: Stream.empty,
             latest: harness.latestReachability ?? Effect.succeedNone,
           }),
         ),

@@ -64,6 +64,26 @@ saved totals first, then updates them when Cursor's API responds.
 If recent work is missing or a new model shows no cost, refresh to rescan session history and
 update model pricing.
 
+## Read usage from the command line
+
+Run these commands on the machine that hosts your ZeroCode server. Each prints one JSON object for
+the server that is running there. To choose another local server, pass `--base-dir` or set
+`ZEROCODE_HOME`.
+
+```sh
+zerocode usage limits
+zerocode usage tokens
+zerocode usage cost --since 2026-09-01 --until 2026-09-26
+```
+
+`limits` prints the limits the server last read: what is left, when each window resets, and when
+each account was checked. An account that appears twice is counted once. HTTP quota sources are under
+`quotaSources`, and failed readings under `notices`. It never refreshes providers or spends a reset.
+
+`tokens` and `cost` print daily totals by model. Both dates are included and default to today in UTC.
+Costs estimate what the same usage would cost at API rates; `unpricedRecords` counts requests to
+models without a known price.
+
 ## Set custom model prices
 
 On web or desktop, open the environment dropdown on **Usage**, then choose **Model prices** to add,
