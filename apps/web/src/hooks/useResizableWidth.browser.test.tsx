@@ -82,4 +82,28 @@ describe("useResizableWidth", () => {
       else localStorage.setItem(STORAGE_KEY, previous);
     }
   });
+
+  it("keeps panels that share a width together, even when the browser cannot store it", async () => {
+    const previous = localStorage.getItem(STORAGE_KEY);
+    localStorage.removeItem(STORAGE_KEY);
+    try {
+      await using first = await render(<Panel defaultWidth={320} />, { router: false });
+      await using second = await render(<Panel defaultWidth={320} />, { router: false });
+      using _error = vi.spyOn(console, "error").mockImplementation(() => {});
+      {
+        using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new DOMException("full", "QuotaExceededError");
+        });
+        await act(() => first.container.querySelector("button")!.click());
+      }
+      expect([first.container.textContent, second.container.textContent]).toEqual(["350", "350"]);
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+
+      await act(() => second.container.querySelector("button")!.click());
+      expect(localStorage.getItem(STORAGE_KEY)).toBe("350");
+    } finally {
+      if (previous === null) localStorage.removeItem(STORAGE_KEY);
+      else localStorage.setItem(STORAGE_KEY, previous);
+    }
+  });
 });

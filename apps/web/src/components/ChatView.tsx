@@ -1613,6 +1613,7 @@ export default function ChatView(props: ChatViewProps) {
           activeThreadKey={workspace.activeThreadKey}
           rightPanelOpen={panels.rightPanelOpen}
           rightPanelMaximized={panels.rightPanelMaximized}
+          sharedPanelWidth={route.settings.sharedPanelWidth}
           onToggleMaximized={panels.toggleRightPanelMaximizedStable}
           panelToggleControls={panelToggleControls}
           panelProps={{

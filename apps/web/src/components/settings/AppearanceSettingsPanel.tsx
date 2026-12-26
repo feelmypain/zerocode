@@ -423,6 +423,7 @@ export function AppearanceSettingsPanel() {
             // Environment identification's search result lands on this section.
             "appearance-interface",
             searchableSetting("composer-context").id,
+            searchableSetting("shared-panel-width").id,
           ]}
         >
           <SettingsRow
@@ -544,6 +545,31 @@ export function AppearanceSettingsPanel() {
                   updateSettings({ persistComposerContextStrip: Boolean(checked) })
                 }
                 aria-label={gt("Keep composer context visible in active threads")}
+              />
+            }
+          />
+          <SettingsRow
+            {...searchableSetting("shared-panel-width")}
+            description={gt(
+              "Use one right panel width in every thread. When off, each thread keeps its own width.",
+            )}
+            resetAction={
+              settings.sharedPanelWidth !== DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth ? (
+                <SettingResetButton
+                  ariaLabel={gt("Reset shared panel width to default")}
+                  onClick={() =>
+                    updateSettings({ sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={settings.sharedPanelWidth}
+                onCheckedChange={(checked) =>
+                  updateSettings({ sharedPanelWidth: Boolean(checked) })
+                }
+                aria-label={gt("Use the same right panel width in every thread")}
               />
             }
           />

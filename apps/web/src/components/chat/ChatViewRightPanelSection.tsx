@@ -10,6 +10,7 @@ interface ChatViewRightPanelSectionProps {
   readonly activeThreadKey: string | null;
   readonly rightPanelOpen: boolean;
   readonly rightPanelMaximized: boolean;
+  readonly sharedPanelWidth: boolean;
   readonly onToggleMaximized: () => void;
   readonly panelToggleControls: ReactNode;
   readonly panelProps: Omit<
@@ -25,6 +26,7 @@ export function ChatViewRightPanelSection(props: ChatViewRightPanelSectionProps)
     activeThreadKey,
     rightPanelOpen,
     rightPanelMaximized,
+    sharedPanelWidth,
     onToggleMaximized,
     panelToggleControls,
     panelProps,
@@ -34,7 +36,9 @@ export function ChatViewRightPanelSection(props: ChatViewRightPanelSectionProps)
   return (
     <ChatRightPanel
       {...panelProps}
-      widthStorageKey={`zerocode:preview-panel-width:${activeThreadKey}`}
+      widthStorageKey={
+        sharedPanelWidth ? undefined : `zerocode:preview-panel-width:${activeThreadKey}`
+      }
       open={rightPanelOpen}
       maximized={rightPanelMaximized}
       layoutControls={
