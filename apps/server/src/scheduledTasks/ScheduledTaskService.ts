@@ -87,6 +87,10 @@ export const scheduledTaskIdForCommand = (commandId: CommandId) =>
   ScheduledTaskId.make(`scheduled-task:${commandId}`);
 const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime, trigger: string) =>
   `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
+const directRunCommandIds = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime) =>
+  ["scheduled", "manual"].map(
+    (trigger) => `scheduled-task:${directRunFireKey(taskId, startedAt, trigger)}`,
+  );
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
@@ -341,11 +345,17 @@ const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 function nextRunAt(
   task: Pick<ScheduledTask, "enabled" | "schedule">,
   from: DateTime.DateTime,
+  intervalDueAt?: string | null,
 ): string | null {
   if (!task.enabled) return null;
   // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
   try {
-    const next = nextScheduledRunAt(task.schedule, from);
+    // An interval keeps the cadence of the slot that was due.
+    const dueAt =
+      task.schedule.type === "interval" && intervalDueAt != null
+        ? Option.getOrUndefined(DateTime.make(intervalDueAt))
+        : undefined;
+    const next = nextScheduledRunAt(task.schedule, from, dueAt);
     return next !== null && Number.isFinite(DateTime.toEpochMillis(next)) ? iso(next) : null;
   } catch {
     return null;
@@ -359,6 +369,7 @@ function nextRunAt(
 function nextRunAfterRun(
   task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
   now: DateTime.DateTime,
+  intervalDueAt?: string | null,
 ): string | null {
   const startedAt =
     task.schedule.type === "once" && task.lastRunAt !== null
@@ -367,6 +378,7 @@ function nextRunAfterRun(
   return nextRunAt(
     task,
     Option.getOrElse(startedAt, () => now),
+    intervalDueAt,
   );
 }
 
@@ -838,6 +850,7 @@ export const layer = Layer.effect(
         task: ScheduledTask,
         startedAtIso: string,
         message: string,
+        keepCadence: boolean,
         pendingDeliveryId?: string,
       ) {
         const now = yield* localNow;
@@ -848,7 +861,7 @@ export const layer = Layer.effect(
           UPDATE scheduled_tasks
           SET last_run_status = 'failed',
               last_run_error = ${message},
-              next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now)},
+              next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
               updated_at = ${iso(now)},
               run_count = run_count + CASE WHEN EXISTS (
                 SELECT 1 FROM scheduled_task_webhook_pending
@@ -858,7 +871,7 @@ export const layer = Layer.effect(
         `;
         yield* notifyChanged;
       },
-      (effect, task, _startedAtIso, _message, _pendingDeliveryId) =>
+      (effect, task, _startedAtIso, _message, _keepCadence, _pendingDeliveryId) =>
         effect.pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not release stuck schedule task run", {
@@ -1185,6 +1198,7 @@ export const layer = Layer.effect(
             nextRunAt: nextRunAt(
               scheduleSource,
               scheduleSource.schedule.type === "once" ? startedAt : completedAt,
+              trigger === "scheduled" ? scheduleSource.nextRunAt : null,
             ),
             lastRunStatus,
             lastRunError,
@@ -1248,7 +1262,17 @@ export const layer = Layer.effect(
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
       }).pipe(
         Effect.onError((cause) =>
-          releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId),
+          // Only a server stop interrupts a timed run. It stays running so startup
+          // recovery checks its receipt, as after a crash, and resends an unsent prompt.
+          trigger === "scheduled" && Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : releaseStuckRun(
+                task,
+                startedAtIso,
+                errorMessage(cause),
+                trigger === "scheduled",
+                webhook?.deliveryId,
+              ),
         ),
       );
 
@@ -1283,7 +1307,7 @@ export const layer = Layer.effect(
       reason = "missed",
       runError?: string,
     ) {
-      const next = nextRunAt(task, now);
+      const next = nextRunAt(task, now, task.nextRunAt);
       yield* Effect.logInfo("Skipping schedule task run", {
         taskId: task.id,
         reason,
@@ -1387,33 +1411,56 @@ export const layer = Layer.effect(
               const startedAt =
                 row.last_run_at === null ? Option.none() : DateTime.make(row.last_run_at);
               const next = nextRunAfterRun(task, now);
-              // A one-time run counts from its start, so an interrupted one has no next run.
-              // Its dispatch is committed with an accepted receipt; without one, run it again.
+              // A one-time run counts from its start, so an interrupted one has no next run. A
+              // recurring one keeps its slot stored until it completes, so a slot in the past is
+              // still due. A dispatch is committed with an accepted receipt; without one, run it
+              // again. The due check skips a fixed-time slot that is too late by then.
+              const storedNext =
+                task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
               const runAt =
-                next === null && task.enabled && task.schedule.type === "once"
-                  ? DateTime.make(task.schedule.runAt)
-                  : Option.none();
-              const retry =
-                Option.isSome(runAt) &&
-                Option.isSome(startedAt) &&
-                (yield* sql`
-                  SELECT 1 FROM orchestration_command_receipts
-                  WHERE status = 'accepted' AND command_id IN ${sql.in(
-                    ["scheduled", "manual"].map(
-                      (trigger) =>
-                        `scheduled-task:${directRunFireKey(task.id, startedAt.value, trigger)}`,
-                    ),
-                  )}
-                `.pipe(
-                  NodeSqliteClient.readOnly,
-                  Effect.map((rows) => rows.length === 0),
-                  Effect.orElseSucceed(() => false),
-                ));
+                task.enabled && task.schedule.type === "once"
+                  ? next === null
+                    ? DateTime.make(task.schedule.runAt)
+                    : Option.none()
+                  : task.enabled &&
+                      Option.isSome(storedNext) &&
+                      DateTime.isLessThanOrEqualTo(storedNext.value, now)
+                    ? storedNext
+                    : Option.none();
+              const runCommandIds = Option.isSome(startedAt)
+                ? directRunCommandIds(task.id, startedAt.value)
+                : [];
+              const accepted =
+                runCommandIds.length === 0
+                  ? null
+                  : yield* sql<{ readonly command_id: string }>`
+                      SELECT command_id FROM orchestration_command_receipts
+                      WHERE status = 'accepted' AND command_id IN ${sql.in(runCommandIds)}
+                    `.pipe(
+                      NodeSqliteClient.readOnly,
+                      Effect.map((rows) => rows.map((row) => row.command_id)),
+                      Effect.orElseSucceed(() => null),
+                    );
+              const retry = Option.isSome(runAt) && accepted !== null && accepted.length === 0;
+              // A dispatched scheduled run keeps the cadence of its slot, as when it finishes. A
+              // slot still ahead, such as one saved by an edit during the run, is kept as well.
+              const keepCadence =
+                accepted?.some((id) => id.endsWith(":scheduled")) === true ||
+                (Option.isSome(storedNext) && DateTime.isGreaterThan(storedNext.value, now));
               yield* sql`
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
                     last_run_error = 'Run was interrupted by a server restart.',
-                    next_run_at = ${retry && Option.isSome(runAt) ? iso(runAt.value) : next},
+                    next_run_at = ${retry && Option.isSome(runAt) ? iso(runAt.value) : keepCadence ? nextRunAfterRun(task, now, task.nextRunAt) : next},
+                    thread_id = CASE
+                      WHEN thread_id IS NULL AND thread_mode != 'new_thread' AND ${runCommandIds.length > 0 ? 1 : 0} = 1
+                      THEN (
+                        SELECT t.thread_id FROM orchestration_command_receipts r
+                        JOIN orchestration_v2_projection_threads t ON t.thread_id = r.aggregate_id
+                        WHERE r.command_id IN ${sql.in(runCommandIds.length > 0 ? runCommandIds : [""])}
+                          AND r.status = 'accepted' AND r.command_type = 'thread.create'
+                          AND t.project_id = scheduled_tasks.project_id AND t.deleted_at IS NULL
+                      ) ELSE thread_id END,
                     updated_at = ${iso(now)},
                     run_count = run_count + CASE WHEN ${retry ? 1 : 0} = 1 THEN 0 WHEN EXISTS (
                       SELECT 1 FROM scheduled_task_webhook_pending
