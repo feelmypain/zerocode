@@ -8,11 +8,13 @@ import {
   ProjectReadFileResult,
   ThreadId,
   type AuthSessionState,
+  type ReviewDiffPreviewInput,
   type ScopedProjectRef,
   WS_METHODS,
 } from "@zerocode/contracts";
 import { vi } from "vite-plus/test";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -29,6 +31,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import type { EnvironmentProject } from "./models.ts";
 import { createProjectEnvironmentAtoms } from "./projectCommands.ts";
+import { createReviewEnvironmentAtoms } from "./review.ts";
 
 const decodeReadFileInput = Schema.decodeUnknownSync(ProjectReadFileInput);
 const decodeReadFileResult = Schema.decodeUnknownSync(ProjectReadFileResult);
@@ -48,6 +51,7 @@ const PROJECT = {
 
 const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
   const metadataRequests: string[][] = [];
+  const diffReads = new Map<string, number>();
   const file = { byteLength: 5 };
   const readResponse = {
     wait: Effect.void as Effect.Effect<void, ProjectReadFileError>,
@@ -79,10 +83,16 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
                   : { relativePath: "foo", byteLength, contents: "old", truncated: false },
               );
             }),
-          [WS_METHODS.projectsWriteFile]: () =>
+          [WS_METHODS.projectsWriteFile]: (input: { relativePath: string }) =>
             Effect.sync(() => {
               file.byteLength = 10;
-              return { relativePath: "foo" };
+              return { relativePath: input.relativePath.replace(/^\.\//, "") };
+            }),
+          [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+            Effect.sync(() => {
+              const key = `${input.cwd}@${input.commitSha ?? "working-tree"}`;
+              diffReads.set(key, (diffReads.get(key) ?? 0) + 1);
+              return { cwd: input.cwd, generatedAt: DateTime.makeUnsafe(0), sources: [] };
             }),
           [WS_METHODS.filesystemGetMetadata]: (input: { paths: string[] }) =>
             Effect.sync(() => {
@@ -143,8 +153,49 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
   const openScratch = Effect.exit(
     commands.openScratch.run(registry, { environmentId: ENVIRONMENT_ID, input: {} }),
   );
-  return { registry, storedProject, openScratch, commands, metadataRequests, readResponse };
+  const review = createReviewEnvironmentAtoms(runtime);
+  return {
+    registry,
+    storedProject,
+    openScratch,
+    commands,
+    review,
+    diffReads,
+    metadataRequests,
+    readResponse,
+  };
 });
+
+it.effect("saving a file refreshes uncommitted diffs of the repositories that contain it", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness();
+    const previews = [
+      { cwd: "/workspace/nested" },
+      { cwd: "/workspace/nested", commitSha: "abc123" },
+      { cwd: "/elsewhere" },
+    ].map((input) => h.review.diffPreview({ environmentId: ENVIRONMENT_ID, input }));
+    const settle = Effect.forEach(previews, (preview) =>
+      // getResult resumes inside the query's listener and only unsubscribes once this yields.
+      AtomRegistry.getResult(h.registry, preview, { suspendOnWaiting: true }).pipe(
+        Effect.tap(() => Effect.yieldNow),
+      ),
+    );
+    for (const preview of previews) h.registry.mount(preview);
+    yield* settle;
+
+    yield* h.commands.writeFile.run(h.registry, {
+      environmentId: ENVIRONMENT_ID,
+      input: { cwd: "/workspace", relativePath: "nested/src/a.ts", contents: "saved" },
+    });
+    yield* settle;
+
+    expect(Object.fromEntries(h.diffReads)).toEqual({
+      "/workspace/nested@working-tree": 2,
+      "/workspace/nested@abc123": 1,
+      "/elsewhere@working-tree": 1,
+    });
+  }),
+);
 
 describe("writeFile metadata", () => {
   it.effect("retires a saved overlay after an equal read succeeds, preserving newer drafts", () =>

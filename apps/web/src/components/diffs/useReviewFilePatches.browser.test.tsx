@@ -8,7 +8,10 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 
 type PatchAtom = Atom.Writable<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>;
-const state = vi.hoisted(() => ({ patches: new Map<string, PatchAtom>() }));
+const state = vi.hoisted(() => ({
+  patches: new Map<string, PatchAtom>(),
+  cached: new Map<string, ReviewDiffPreviewSource>(),
+}));
 vi.mock("~/state/review", () => ({
   reviewEnvironment: {
     diffFilePatch: (target: {
@@ -17,8 +20,9 @@ vi.mock("~/state/review", () => ({
       const key = JSON.stringify([target.input.cacheKey, target.input.request.file.path]);
       let atom = state.patches.get(key);
       if (!atom) {
+        const cached = state.cached.get(target.input.request.file.path);
         atom = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewSource, Error>>(
-          AsyncResult.initial(),
+          cached ? AsyncResult.success(cached) : AsyncResult.initial(),
         );
         state.patches.set(key, atom);
       }
@@ -44,7 +48,7 @@ function source(paths: string[], hash: string): ReviewDiffPreviewSource {
   };
 }
 
-function Probe({ source }: { source: ReviewDiffPreviewSource }) {
+function Probe({ source, restore }: { source: ReviewDiffPreviewSource; restore?: boolean }) {
   const files = useReviewFilePatches({
     environmentId: EnvironmentId.make("environment"),
     cwd: "/project",
@@ -55,6 +59,18 @@ function Probe({ source }: { source: ReviewDiffPreviewSource }) {
     previewInput: { cwd: "/project", metadataOnly: true },
     preview: null,
   });
+  if (restore) {
+    // Like a post-render scroll restore whose position is beyond the patches loaded so far.
+    return (
+      <output
+        ref={(node) => {
+          if (node && files.remainingFileCount > 0) files.loadNextFiles("restore");
+        }}
+      >
+        Pending files: {files.remainingFileCount}
+      </output>
+    );
+  }
   return (
     <>
       <button onClick={() => files.requestFile("f.txt")}>Open f</button>
