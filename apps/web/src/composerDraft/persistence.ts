@@ -188,6 +188,9 @@ export const composerDebouncedStorage = createDeferredStorage<StorageValue<Compo
       composerDraftBaseStorage.setItem(name, text);
       if (composerDraftPendingWrite?.text === text)
         composerDraftLastWrite = composerDraftPendingWrite;
+      if (typeof window !== "undefined") {
+        void window.desktopBridge?.flushLocalStorage?.().catch(() => undefined);
+      }
     },
     removeItem: (name) => {
       composerDraftBaseStorage.removeItem(name);
