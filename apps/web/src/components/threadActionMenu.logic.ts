@@ -149,6 +149,13 @@ export interface ThreadActionMenuState {
   readonly superProjectProjectsCollapsed?: boolean;
 }
 
+/** A stopped run never reads as unread, so marking it unread would do nothing. */
+export function canMarkLatestRunUnread(
+  run: { readonly status: string; readonly completedAt?: string | null } | null | undefined,
+): boolean {
+  return run?.completedAt != null && run.status !== "interrupted" && run.status !== "cancelled";
+}
+
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![

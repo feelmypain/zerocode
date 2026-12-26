@@ -13,6 +13,9 @@ import { page } from "vite-plus/test/browser";
 const state = vi.hoisted(() => ({
   childThreadInputs: [] as EnvironmentThreadShell[],
   switchRef: (async () => undefined) as (input: unknown) => Promise<unknown>,
+  threadShell: null as EnvironmentThreadShell | null,
+  markUnread: vi.fn(),
+  markVisited: vi.fn(),
 }));
 
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -33,13 +36,14 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
 
 vi.mock(import("../../hooks/useThreadActions"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useThreadActions: (() => ({})) as never,
-  useAcknowledgeThreadWoke: (() => () => undefined) as never,
+  useThreadActions: (() => ({ markThreadUnread: state.markUnread })) as never,
+  useMarkThreadVisited: (() => state.markVisited) as never,
 }));
 
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   useChildThreadInputs: (() => state.childThreadInputs) as never,
+  readThreadShell: (() => state.threadShell) as never,
 }));
 
 import { render } from "../../../test/render";
@@ -50,6 +54,9 @@ const environmentId = EnvironmentId.make("environment:test");
 function setup() {
   state.childThreadInputs = [];
   state.switchRef = async () => undefined;
+  state.threadShell = null;
+  state.markUnread.mockReset();
+  state.markVisited.mockReset();
 }
 
 function threadInput(threadId: string, branch: string) {
@@ -108,6 +115,7 @@ function RestoreBranchHarness(props: {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly refreshGitStatus: () => void;
   readonly focusComposer: () => void;
+  readonly onToggleRead?: (handled: boolean | void) => void;
   readonly activeThreadShell?: EnvironmentThreadShell | null;
   readonly serverConfig?: Parameters<typeof useThreadLifecycle>[0]["serverConfig"];
 }) {
@@ -154,6 +162,18 @@ function RestoreBranchHarness(props: {
         onClick={lifecycle.handleSwitchCheckoutToThreadStable}
       >
         {lifecycle.isRestoringThreadBranch ? "Restoring..." : "Restore branch"}
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          props.onToggleRead?.(
+            lifecycle.shortcuts["thread.toggleRead"]({
+              event: new KeyboardEvent("keydown"),
+            } as never),
+          )
+        }
+      >
+        Toggle read
       </button>
     </>
   );
@@ -325,4 +345,44 @@ it.each([
       .element(screen.getByRole("button", { name: "Clear", exact: true }))
       .not.toBeInTheDocument();
   }
+});
+
+it("toggles the latest result between read and unread, unless the run was stopped", async () => {
+  setup();
+  const thread = threadInput("thread:read", "main");
+  const shell = (status: string, lastVisitedAt: string | null) =>
+    ({
+      lastVisitedAt,
+      updatedAt: "2026-08-07T15:00:02.000Z",
+      runtime: null,
+      latestRun: { status, completedAt: "2026-08-07T15:00:00.000Z" },
+    }) as unknown as EnvironmentThreadShell;
+  const onToggleRead = vi.fn();
+  await using _screen = await render(
+    <RestoreBranchHarness
+      thread={thread}
+      currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+      refreshGitStatus={() => undefined}
+      focusComposer={() => undefined}
+      onToggleRead={onToggleRead}
+    />,
+  );
+  const toggle = page.getByRole("button", { name: "Toggle read" });
+
+  state.threadShell = shell("completed", "2026-08-07T16:00:00.000Z");
+  await toggle.click();
+  expect(state.markUnread).toHaveBeenCalledExactlyOnceWith(thread.activeThreadRef);
+
+  state.threadShell = shell("completed", "2026-08-07T14:00:00.000Z");
+  await toggle.click();
+  // The later of the two times, so the visit covers everything the thread shows.
+  expect(state.markVisited).toHaveBeenCalledExactlyOnceWith(
+    thread.activeThreadRef,
+    "2026-08-07T15:00:02.000Z",
+  );
+
+  state.threadShell = shell("interrupted", "2026-08-07T16:00:00.000Z");
+  await toggle.click();
+  expect(onToggleRead).toHaveBeenLastCalledWith(false);
+  expect(state.markUnread).toHaveBeenCalledOnce();
 });

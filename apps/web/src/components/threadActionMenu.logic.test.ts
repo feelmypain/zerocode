@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import {
+  buildThreadActionMenuItems,
+  canMarkLatestRunUnread,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -25,6 +29,16 @@ const baseState: ThreadActionMenuState = {
     { id: "hour", label: "In 1 hour", whenLabel: "3:00 PM", snoozedUntil: "2026-08-07T15:00:00Z" },
   ],
 };
+
+it.each([
+  ["completed", true],
+  ["failed", true],
+  ["interrupted", false],
+  ["cancelled", false],
+])("offers Mark unread for a %s run: %s", (status, expected) => {
+  expect(canMarkLatestRunUnread({ status, completedAt: "2026-08-07T15:00:00Z" })).toBe(expected);
+  expect(canMarkLatestRunUnread({ status, completedAt: null })).toBe(false);
+});
 
 describe("buildThreadActionMenuItems", () => {
   it.each([false, true])(
