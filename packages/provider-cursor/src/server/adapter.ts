@@ -40,6 +40,7 @@ import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -627,7 +628,7 @@ function nestedLsDirectory(rawNode: unknown): CursorLsDirectoryNode {
 
 export function nestedToolCallFromEnvelope(
   envelope: Record<string, unknown>,
-): { readonly callId: string; readonly toolCall: ToolCall } | undefined {
+): { readonly callId: string | undefined; readonly toolCall: ToolCall } | undefined {
   const callId = typeof envelope.toolCallId === "string" ? envelope.toolCallId : undefined;
   const wrapperEntry = Object.entries(envelope).find(([key]) => key.endsWith("ToolCall"));
   if (wrapperEntry === undefined) {
@@ -639,8 +640,6 @@ export function nestedToolCallFromEnvelope(
     return undefined;
   }
   const args = unknownRecord(call.args) ?? {};
-  const fallbackCallId = `nested-${wrapperName}`;
-  const nestedCallId = callId ?? fallbackCallId;
 
   switch (wrapperName) {
     case "readToolCall": {
@@ -652,7 +651,7 @@ export function nestedToolCallFromEnvelope(
             ? success.path
             : "<unknown path>";
       return {
-        callId: nestedCallId,
+        callId,
         toolCall: {
           type: "read",
           args: { path },
@@ -666,7 +665,7 @@ export function nestedToolCallFromEnvelope(
     }
     case "globToolCall":
       return {
-        callId: nestedCallId,
+        callId,
         toolCall: {
           type: "glob",
           args: {
@@ -687,7 +686,7 @@ export function nestedToolCallFromEnvelope(
       };
     case "grepToolCall":
       return {
-        callId: nestedCallId,
+        callId,
         toolCall: {
           type: "grep",
           args: {
@@ -716,7 +715,7 @@ export function nestedToolCallFromEnvelope(
             ? permissionDenied.command
             : "<unknown command>";
       return {
-        callId: nestedCallId,
+        callId,
         toolCall: {
           type: "shell",
           args: { command },
@@ -732,7 +731,7 @@ export function nestedToolCallFromEnvelope(
     }
     case "lsToolCall":
       return {
-        callId: nestedCallId,
+        callId,
         toolCall: {
           type: "ls",
           args: { path: typeof args.path === "string" ? args.path : "" },
@@ -743,7 +742,7 @@ export function nestedToolCallFromEnvelope(
       };
     case "readLintsToolCall":
       return {
-        callId: nestedCallId,
+        callId,
         toolCall: {
           type: "readLints",
           args: {
@@ -777,7 +776,7 @@ export function nestedToolCallFromEnvelope(
       };
     case "mcpToolCall":
       return {
-        callId: nestedCallId,
+        callId,
         toolCall: {
           type: "mcp",
           args,
@@ -793,7 +792,7 @@ export function nestedToolCallFromEnvelope(
     default: {
       const type = wrapperName.slice(0, -"ToolCall".length);
       return {
-        callId: nestedCallId,
+        callId,
         toolCall: {
           type,
           args,
@@ -806,7 +805,7 @@ export function nestedToolCallFromEnvelope(
 
 function toolCallsFromConversationSteps(
   steps: ReadonlyArray<unknown>,
-): ReadonlyArray<{ readonly callId: string; readonly toolCall: ToolCall }> {
+): ReadonlyArray<{ readonly callId: string | undefined; readonly toolCall: ToolCall }> {
   return steps.flatMap((step) => {
     const record = unknownRecord(step);
     if (record?.type === "toolCall") {
@@ -814,7 +813,7 @@ function toolCallsFromConversationSteps(
       return typeof message?.type === "string"
         ? [
             {
-              callId: typeof record.callId === "string" ? record.callId : `nested-${message.type}`,
+              callId: typeof record.callId === "string" ? record.callId : undefined,
               toolCall: message as ToolCall,
             },
           ]
@@ -930,9 +929,49 @@ interface ActiveCursorTurn {
   finalized: boolean;
   /** The agent's latest turn ended and no new work has started since. */
   turnEnded: boolean;
+  /** The open step's latest output is answer text, with no tool call after it. */
+  stepAnswered: boolean;
+  /** Steps completed since the agent finished its answer, that answer included. */
+  answerPasses: number;
+  /** ZeroCode is cancelling the run because it kept repeating a finished answer. */
+  repeatStopped: boolean;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
   /** What Cursor billed for this run, summed over its turn-ended updates. */
   usage: CursorTurnUsage | undefined;
+}
+
+// When the stream drops before turn-ended, Cursor's SDK resumes the finished turn from its
+// checkpoint, and each resume that saves one resets the SDK's own retry limit. One resume may
+// still deliver turn-ended; a second means the run is looping. Stop hooks and background
+// subagents only continue a run after turn-ended, so they never count as passes.
+const MAX_CURSOR_ANSWER_PASSES = 2;
+
+/** Tracks passes over a finished answer; true once an update starts one pass too many. */
+function startsRepeatedCursorAnswer(context: ActiveCursorTurn, update: InteractionUpdate): boolean {
+  switch (update.type) {
+    case "step-started":
+      context.stepAnswered = false;
+      return context.answerPasses >= MAX_CURSOR_ANSWER_PASSES;
+    case "text-delta":
+      context.stepAnswered = true;
+      return false;
+    case "step-completed":
+      if (context.stepAnswered || context.answerPasses > 0) context.answerPasses += 1;
+      return false;
+    case "turn-ended":
+    case "user-message-appended":
+    case "partial-tool-call":
+    case "tool-call-started":
+    case "tool-call-delta":
+    case "tool-call-completed":
+    case "summary-started":
+    case "summary-completed":
+      context.stepAnswered = false;
+      context.answerPasses = 0;
+      return false;
+    default:
+      return false;
+  }
 }
 
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
@@ -2149,7 +2188,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             const savedTools = toolCallsFromConversationSteps(result?.conversationSteps ?? []);
             for (const tool of subagent.tools.values()) {
               const saved = savedTools.find(
-                (nestedTool) => `${nativeItemId}:child-tool:${nestedTool.callId}` === tool.callId,
+                (nestedTool) =>
+                  nestedTool.callId !== undefined &&
+                  `${nativeItemId}:child-tool:${nestedTool.callId}` === tool.callId,
               );
               if (saved !== undefined) {
                 tool.toolCall = saved.toolCall;
@@ -2162,10 +2203,16 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             }
             subagent.tools.clear();
             for (const [index, nestedTool] of savedTools.entries()) {
-              if (subagent.liveToolCallIds.has(nestedTool.callId)) {
+              if (
+                nestedTool.callId !== undefined &&
+                subagent.liveToolCallIds.has(nestedTool.callId)
+              ) {
                 continue;
               }
-              const callId = `${nativeItemId}:child-tool:${nestedTool.callId || index + 1}`;
+              // Ordinals get their own path so they cannot collide with a real Cursor call ID like "1".
+              const callId = nestedTool.callId
+                ? `${nativeItemId}:child-tool:${nestedTool.callId}`
+                : `${nativeItemId}:saved-child-tool:${index + 1}`;
               const startedAt = task.startedAt ?? now;
               const active: ActiveCursorToolCall = {
                 callId,
@@ -2440,6 +2487,37 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           return typeof value.data === "string" ? value.data : "";
         };
 
+        const stopRepeatingRun = Effect.fnUntraced(function* (context: ActiveCursorTurn) {
+          context.repeatStopped = true;
+          const details = {
+            providerSessionId: input.providerSessionId,
+            providerThreadId: context.input.providerThread.id,
+            providerTurnId: context.providerTurnId,
+          };
+          yield* Effect.logWarning("orchestration-v2.cursor-run-repeated-answer", details);
+          // Forked because the run's result queues behind the update being handled here.
+          yield* context.run.cancel.pipe(
+            Effect.andThen(Deferred.await(context.completed)),
+            Effect.timeoutOption("10 seconds"),
+            Effect.catch((cause) =>
+              Effect.logWarning("orchestration-v2.cursor-repeated-answer-cancel-failed", {
+                ...details,
+                cause,
+              }),
+            ),
+            // Does nothing when the cancelled run already settled the turn.
+            Effect.andThen(
+              Effect.suspend(() =>
+                finalizeTurn({
+                  context,
+                  status: context.interrupted ? "interrupted" : "completed",
+                }),
+              ),
+            ),
+            Effect.forkIn(sessionScope, { startImmediately: true }),
+          );
+        });
+
         const handleInteractionUpdate = Effect.fnUntraced(function* (
           context: ActiveCursorTurn,
           update: InteractionUpdate,
@@ -2462,6 +2540,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             update.type === "tool-call-delta"
           ) {
             context.turnEnded = false;
+          }
+          if (context.repeatStopped) return;
+          if (startsRepeatedCursorAnswer(context, update)) {
+            yield* stopRepeatingRun(context);
+            return;
           }
           switch (update.type) {
             case "text-delta":
@@ -2789,6 +2872,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           if (context.interrupted) {
             return "interrupted";
           }
+          if (context.repeatStopped) {
+            return "completed";
+          }
           switch (result.status) {
             case "finished":
               return "completed";
@@ -2881,7 +2967,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               threadId: openInput.threadId,
               providerSessionId: input.providerSessionId,
             })
-            .pipe(Effect.mapError(classifyCursorModelRejection(openInput.modelSelection)));
+            .pipe(
+              // The SDK session lives until this session closes it, not until the caller's scope ends.
+              Scope.provide(sessionScope),
+              Effect.mapError(classifyCursorModelRejection(openInput.modelSelection)),
+            );
           const next = {
             nativeThreadId: sdkSession.agentId,
             storeCwd,
@@ -3191,6 +3281,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               interrupted: false,
               finalized: false,
               turnEnded: false,
+              stepAnswered: false,
+              answerPasses: 0,
+              repeatStopped: false,
               session: agent.session,
               usage: undefined,
             };
@@ -3280,8 +3373,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   if (context !== null) {
                     yield* finalizeTurn({
                       context,
-                      status: context.interrupted ? "interrupted" : "failed",
-                      ...(context.interrupted
+                      status: context.interrupted
+                        ? "interrupted"
+                        : context.repeatStopped
+                          ? "completed"
+                          : "failed",
+                      ...(context.interrupted || context.repeatStopped
                         ? {}
                         : {
                             failure: makeProviderFailure({
@@ -3490,6 +3587,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   detail: "Cursor steer requires non-empty text.",
                 });
               }
+              // The agent answers a steer with new steps in the same run.
+              context.answerPasses = 0;
               const outcome =
                 context.run.steer === undefined
                   ? "revert_to_followup"
