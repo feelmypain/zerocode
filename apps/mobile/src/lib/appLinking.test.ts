@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { NavigationState } from "@react-navigation/native";
 import {
@@ -6,8 +6,42 @@ import {
   findStackRoute,
   restoreDraftLinkState,
   shouldHandleAppLink,
+  takeCachedAndroidNotificationPath,
   updateLinkedRoute,
 } from "./appLinking";
+
+describe("takeCachedAndroidNotificationPath", () => {
+  function cachedLinking(url: string | null) {
+    const linking = {
+      url,
+      getLinkingURL: () => linking.url,
+      clearInitialURL: vi.fn(() => {
+        linking.url = null;
+      }),
+    };
+    return linking;
+  }
+
+  it("opens a notification tap that arrived before navigation was ready, once", () => {
+    const linking = cachedLinking("zerocode-preview://threads/env-1/thread-1");
+
+    expect(takeCachedAndroidNotificationPath(linking)).toBe("/threads/env-1/thread-1");
+    expect(takeCachedAndroidNotificationPath(linking)).toBeUndefined();
+    expect(linking.clearInitialURL).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves other cached links and a newer cached tap alone", () => {
+    const other = cachedLinking("zerocode://pair?pairingUrl=x");
+    expect(takeCachedAndroidNotificationPath(other)).toBeUndefined();
+
+    const newer = cachedLinking("zerocode://threads/env-1/thread-2");
+    expect(
+      takeCachedAndroidNotificationPath(newer, "zerocode://threads/env-1/thread-1"),
+    ).toBeUndefined();
+    expect(other.clearInitialURL).not.toHaveBeenCalled();
+    expect(newer.clearInitialURL).not.toHaveBeenCalled();
+  });
+});
 
 describe("shouldHandleAppLink", () => {
   it.each(["zerocode://", "zerocode:///", "zerocode-dev://", "zerocode-preview://"])(

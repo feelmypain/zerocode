@@ -946,6 +946,17 @@ describe("synchronized mobile model visibility", () => {
     ).toEqual(["hidden", "first", "second", "custom"]);
   });
 
+  it("keeps a hidden model out of new-thread selections", () => {
+    const remembered = { instanceId: provider, model: "hidden" };
+    const visible = { instanceId: provider, model: "first" };
+    const custom = { instanceId: provider, model: "custom" };
+
+    expect(resolveDefaultableModelSelection(config, visible, null)).toEqual(visible);
+    expect(resolveSelectableModelSelection(config, custom, null)).toEqual(custom);
+    expect(resolveDefaultableModelSelection(config, remembered, null)).toBeNull();
+    expect(resolveSelectableModelSelection(config, remembered, null)).toBeNull();
+  });
+
   it("exposes hidden built-ins for management without offering custom visibility controls", () => {
     const options = buildModelOptions(
       config,

@@ -56,7 +56,11 @@ import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
-import { shouldHandleAppLink, restoreDraftLinkState } from "./lib/appLinking";
+import {
+  shouldHandleAppLink,
+  restoreDraftLinkState,
+  takeCachedAndroidNotificationPath,
+} from "./lib/appLinking";
 import { deleteOldDownloads } from "./lib/attachmentDownload";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
@@ -149,7 +153,21 @@ const appLinking = {
   ],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
-  getInitialURL: async () => (await Linking.getInitialURL()) ?? (await launchWorkspaceURL()),
+  ...(Platform.OS === "android" && {
+    subscribe(listener: (url: string) => void) {
+      const subscription = Linking.addEventListener("url", ({ url }) => {
+        if (rootNavigationRef.isReady()) takeCachedAndroidNotificationPath(Linking, url);
+        listener(url);
+      });
+      return () => subscription.remove();
+    },
+  }),
+  getInitialURL: async () => {
+    const url = await Linking.getInitialURL();
+    // The launch link is cached too; once navigation is ready it must not open again.
+    if (url && Platform.OS === "android") takeCachedAndroidNotificationPath(Linking, url);
+    return url ?? (await launchWorkspaceURL());
+  },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
@@ -196,6 +214,11 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
 function handleNavigationReady(): void {
   handleNavigationStateChange(rootNavigationRef.getRootState());
   flushRootNavigationQueue();
+  if (Platform.OS === "android") {
+    // Expo caches a tap even when the URL event arrives before navigation mounts.
+    const path = takeCachedAndroidNotificationPath(Linking);
+    if (path) linkToAppPath(path);
+  }
   void deleteOldDownloads();
 }
 

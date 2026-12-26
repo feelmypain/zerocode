@@ -114,6 +114,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("response streaming", { $context: "settings search keyword" }),
     msg("preview browser", { $context: "settings search keyword" }),
     msg("browser access", { $context: "settings search keyword" }),
+    msg("suggest next prompt", { $context: "settings search keyword" }),
+    msg("autocomplete", { $context: "settings search keyword" }),
     msg("auto-settle", { $context: "settings search keyword" }),
     msg("settle", { $context: "settings search keyword" }),
     msg("snooze", { $context: "settings search keyword" }),

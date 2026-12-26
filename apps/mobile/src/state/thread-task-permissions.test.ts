@@ -58,6 +58,7 @@ const state = vi.hoisted(() => ({
   >,
   approve: vi.fn(),
   answer: vi.fn(),
+  dismiss: vi.fn(),
   feedback: vi.fn(),
   updateSettings: vi.fn(),
   question: {
@@ -149,7 +150,10 @@ vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
   return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
 });
-vi.mock("./entities", () => ({ useServerConfigs: () => new Map() }));
+vi.mock("./entities", () => ({
+  useServerConfigs: () => new Map(),
+  useEnvironmentServerConfig: () => null,
+}));
 vi.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),
@@ -183,6 +187,7 @@ vi.mock("./threads", async () => {
     threadEnvironment: {
       respondToApproval: state.approve,
       respondToUserInput: state.answer,
+      dismissUserInput: state.dismiss,
       uploadFeedback: state.feedback,
     },
   };
@@ -286,6 +291,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.approve.mockResolvedValue(AsyncResult.success(undefined));
   state.answer.mockResolvedValue(AsyncResult.success(undefined));
+  state.dismiss.mockResolvedValue(AsyncResult.success(undefined));
   state.feedback.mockResolvedValue(AsyncResult.success({ feedbackId: "feedback" }));
 });
 
@@ -641,6 +647,65 @@ describe("mobile task permissions", () => {
   });
 });
 
+it.each([
+  { closed: "cancelled", status: "cancelled" },
+  { closed: "expired", status: "expired" },
+  { closed: "dismissed", status: "resolved" },
+] as const)(
+  "returns a typed answer to the thread draft when its question is $closed",
+  async ({ closed, status }) => {
+    const requestId = RuntimeRequestId.make(`unsent-${closed}`);
+    const environmentId = EnvironmentId.make("secondary");
+    const threadId = ThreadId.make("thread");
+    state.draft.text = "";
+    state.pendingRequests = {
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: "2026-09-05T00:00:00.000Z",
+          responseCapability: "live",
+          dismissible: true,
+          questions: [state.question],
+        },
+      ],
+    };
+    const typed = "A long answer I typed but did not send";
+    useSelectedThreadRequests().onChangeUserInputCustomAnswer(requestId, state.question.id, typed);
+
+    if (closed === "dismissed") {
+      state.grantedEnvironments.add(environmentId);
+      await useSelectedThreadRequests().onDismissUserInput();
+      expect(state.dismiss).toHaveBeenCalledOnce();
+    }
+    const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+    announce([{ id: requestId, status: "pending" }]);
+    expect(state.draft.text).toBe("");
+    announce([{ id: requestId, status }]);
+
+    expect(state.draft.text).toBe(typed);
+  },
+);
+
+it("moves a typed answer to the thread draft when a suggested one replaces it", () => {
+  const requestId = RuntimeRequestId.make("displaced");
+  state.pendingRequests = {
+    approvals: [],
+    userInputs: [
+      {
+        requestId,
+        createdAt: "2026-09-05T00:00:00.000Z",
+        responseCapability: "live",
+        dismissible: true,
+        questions: [state.question],
+      },
+    ],
+  };
+  useSelectedThreadRequests().onChangeUserInputCustomAnswer(requestId, state.question.id, "Rust");
+  useSelectedThreadRequests().onSelectUserInputOption(requestId, state.question, "TypeScript");
+  expect(state.draft.text).toBe("Keep my draft\n\nRust");
+});
+
 it.each(["cancelled", "expired"] as const)(
   "returns unsent attachments to the thread composer when a question is %s",
   (status) => {
@@ -677,7 +742,7 @@ it.each(["cancelled", "expired"] as const)(
       threadId,
     )([
       { id: unanswered, status },
-      { id: answered, status: "resolved" },
+      { id: answered, status: "resolved", answers: { language: "TypeScript" } },
     ]);
     expect(state.appendAttachments).toHaveBeenCalledWith(
       "secondary:thread",

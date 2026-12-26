@@ -86,13 +86,24 @@ describe("presentConnectionDiagnosis", () => {
         cause: new TypeError("Failed to fetch"),
       }),
     );
-    expect(diagnose(backoff(failure))?.headline).toBe("This device can't reach ZeroCode Connect");
-    expect(results(backoff(failure))).toEqual([
+    const state = backoff(failure);
+    expect(diagnose(state)?.headline).toBe("This device can't reach ZeroCode Connect");
+    expect(results(state)).toEqual([
       "device:ok",
       "relay:failed",
       "tunnel:unchecked",
       "server:unchecked",
     ]);
+  });
+
+  it("counts retries only while the connection retries on its own", () => {
+    const state = backoff(unavailable("tunnel_down"));
+    expect(diagnose(state)?.retryAttempt).toBe(3);
+    expect(
+      diagnose({ ...state, phase: "connecting", attempt: 4, retryAt: null })?.retryAttempt,
+    ).toBe(4);
+    expect(diagnose({ ...state, phase: "offline", retryAt: null })?.retryAttempt).toBeNull();
+    expect(diagnose({ ...state, phase: "blocked", retryAt: null })?.retryAttempt).toBeNull();
   });
 
   it("does not blame this device's network when ZeroCode Connect answered with an error", () => {

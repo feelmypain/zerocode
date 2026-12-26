@@ -150,7 +150,7 @@ it("clears attachment drafts for requests the thread resolved, wherever they wer
     threadId,
   )([
     { id: pending, status: "pending" },
-    { id: resolved, status: "resolved" },
+    { id: resolved, status: "resolved", answers: { first: "Sent" } },
   ]);
 
   expect(store.getComposerDraft(keep)?.prompt).toBe("Answer context");
@@ -256,7 +256,7 @@ it.each(["cancelled", "expired"] as const)(
       threadId,
     )([
       { id: unanswered, status },
-      { id: answered, status: "resolved" },
+      { id: answered, status: "resolved", answers: { first: "Sent" } },
     ]);
 
     expect(getPreparingComposerImages(target).map(({ id }) => id)).toEqual([
