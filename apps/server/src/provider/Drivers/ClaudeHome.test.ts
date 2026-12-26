@@ -79,13 +79,23 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     );
   });
 
+  // Claude Code tells MCP servers that it shows their apps only with this set.
+  it.effect("launches Claude Code as an MCP Apps host", () =>
+    Effect.gen(function* () {
+      const environment = yield* mergeClaudeProcessEnvironment({ homePath: "" }, undefined, {});
+      expect(environment.CLAUDE_CODE_MCP_APPS_HOST).toBe("1");
+    }),
+  );
+
   it.effect(
     "drops the launching Claude session and Electron's run-as-Node flag, and labels processes zerocode unless overridden",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-claude-home-" });
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "zerocode-claude-home-",
+        });
         const host = {
           CLAUDE_CODE_ENTRYPOINT: "claude-desktop",
           CLAUDECODE: "1",
@@ -102,10 +112,12 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
 
         expect(yield* mergeClaudeProcessEnvironment({ homePath }, undefined, host)).toEqual({
           CLAUDE_CODE_ENTRYPOINT: "zerocode",
+          CLAUDE_CODE_MCP_APPS_HOST: "1",
           KEEP: "1",
         });
         expect(yield* mergeClaudeProcessEnvironment({ homePath }, instance, host)).toEqual({
           CLAUDE_CODE_ENTRYPOINT: "instance",
+          CLAUDE_CODE_MCP_APPS_HOST: "1",
           CLAUDE_EFFORT: "low",
           KEEP: "1",
         });

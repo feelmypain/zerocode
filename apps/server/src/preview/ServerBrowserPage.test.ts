@@ -1002,23 +1002,35 @@ describe("server browser type", () => {
   const stalledPage = (focusAnswer: () => Promise<unknown>, typed: string[]) =>
     ({
       locator: () => ({ last: () => ({ count: () => new Promise<number>(() => {}) }) }),
-      evaluate: focusAnswer,
+      evaluateHandle: focusAnswer,
+      frames: () => [{}],
       keyboard: { type: async (text: string) => void typed.push(text) },
     }) as unknown as Page;
+
+  const handle = (members: object) => ({ [Symbol.asyncDispose]: async () => {}, ...members });
+  // A focused field whose typing guard never sees the focus leave.
+  const focusedField = () => {
+    const guard = { lost: new Promise<void>(() => {}), ready: () => true, stop: () => false };
+    return handle({
+      asElement: () => ({}),
+      evaluateHandle: async () =>
+        handle({ evaluate: async (read: (state: typeof guard) => unknown) => read(guard) }),
+    });
+  };
 
   it("types into the focused field when Playwright's utility world never answers", async () => {
     vi.useFakeTimers();
     try {
       const typed: string[] = [];
       let outcome: unknown = "pending";
-      const page = stalledPage(async () => true, typed);
+      const page = stalledPage(async () => focusedField(), typed);
       void ServerBrowserPage.type(page, { text: "hello", timeoutMs: 300 }).then(
         () => (outcome = "typed"),
         (error: unknown) => (outcome = error),
       );
       await vi.advanceTimersByTimeAsync(300);
       expect(outcome).toBe("typed");
-      expect(typed).toEqual(["hello"]);
+      expect(typed.join("")).toBe("hello");
     } finally {
       vi.useRealTimers();
     }
@@ -1044,7 +1056,10 @@ describe("server browser type", () => {
       // A target whose element is found but whose page then stops answering.
       const fill = vi.fn(async () => {});
       const hung = {
-        locator: () => ({ evaluate: () => new Promise(() => {}), fill }),
+        locator: () => ({
+          evaluateHandle: async () =>
+            handle({ asElement: () => ({ fill }), evaluate: () => new Promise(() => {}) }),
+        }),
         keyboard: { type: async (text: string) => void typed.push(text) },
       } as unknown as Page;
       void ServerBrowserPage.type(hung, {

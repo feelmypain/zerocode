@@ -409,13 +409,14 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     }),
   );
 
-  it.effect("fails at once when the release host cannot be reached", () =>
+  it.effect("gives up after its retries when the release host cannot be reached", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "zerocode-pinned-offline-" });
+      const requested = yield* Deferred.make<void>();
       let requests = 0;
-      const error = yield* ensurePinnedRuntimeInstalled({
+      const install = yield* ensurePinnedRuntimeInstalled({
         baseDir,
         version,
         fs,
@@ -424,17 +425,25 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         arch: "x64",
         httpClient: HttpClient.make((request) => {
           requests += 1;
-          return Effect.fail(
-            new HttpClientError.HttpClientError({
-              reason: new HttpClientError.TransportError({ request }),
-            }),
+          Deferred.doneUnsafe(requested, Effect.void);
+          // On the test clock, so one adjust follows every retry wait.
+          return Effect.sleep("1 second").pipe(
+            Effect.andThen(
+              Effect.fail(
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({ request }),
+                }),
+              ),
+            ),
           );
         }),
         runner: extractingRunner(fs, path),
         validate: () => Effect.die("must not validate without a download"),
-      }).pipe(Effect.flip);
-      assert.instanceOf(error, PinnedRuntimeInstallError);
-      assert.equal(requests, 1);
+      }).pipe(Effect.flip, Effect.forkScoped);
+      yield* Deferred.await(requested);
+      yield* TestClock.adjust(Duration.minutes(1));
+      assert.instanceOf(yield* Fiber.join(install), PinnedRuntimeInstallError);
+      assert.equal(requests, 4);
     }),
   );
 

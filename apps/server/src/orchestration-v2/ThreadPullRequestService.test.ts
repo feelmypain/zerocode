@@ -88,6 +88,23 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     };
   };
 
+  const runCompletedEvent = (threadId: ThreadId) =>
+    ({
+      type: "run.updated",
+      threadId,
+      payload: { status: "completed", requestedAt: NOW, checkpointId: null },
+    }) as OrchestrationV2DomainEvent;
+  // Checkpoint capture commits after the run and repeats the run's update with its checkpoint.
+  const captureEvents = (threadId: ThreadId) =>
+    [
+      { type: "checkpoint.captured", threadId, payload: { status: "ready" } },
+      {
+        type: "run.updated",
+        threadId,
+        payload: { status: "completed", requestedAt: NOW, checkpointId: "checkpoint-1" },
+      },
+    ] as Array<OrchestrationV2DomainEvent>;
+
   it.effect("does not sweep branch pull requests while no client is connected", () =>
     Effect.gen(function* () {
       // Polling active branches without a connected client wastes GitHub requests.
@@ -165,13 +182,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         yield* Deferred.succeed(activation, undefined);
 
         // A finished turn still discovers the pull request for its branch.
-        yield* Queue.offer(domainEvents, {
-          type: "checkpoint.captured",
-          threadId: thread.id,
-        } as OrchestrationV2DomainEvent);
+        yield* Queue.offer(domainEvents, runCompletedEvent(thread.id));
         yield* Deferred.await(turnLookup);
         yield* service.drain;
         const lookupsBeforeIdle = lookups.length;
+
+        // The checkpoint of that turn asks the host nothing new.
+        yield* Queue.offerAll(domainEvents, captureEvents(thread.id));
 
         yield* TestClock.adjust("10 minutes");
         yield* service.drain;
@@ -272,19 +289,19 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         createdAt: "2026-08-01T00:00:00.000Z",
         updatedAt: "2026-08-01T00:00:00.000Z",
       };
-      // A turn end commits its checkpoints and the run's end together. The queued
-      // non-refresh request ahead of them must still become a refresh when they join it.
+      // The queued non-refresh request ahead of the turn's end must still become a refresh
+      // when that joins it.
       const turnEnd = [
         { type: "thread.metadata-updated", threadId: thread.id, payload: thread },
-        { type: "checkpoint.captured", threadId: thread.id },
-        { type: "checkpoint.captured", threadId: thread.id },
-        { type: "run.updated", threadId: thread.id, payload: { status: "completed" } },
-        { type: "checkpoint.captured", threadId: otherThread.id },
-        { type: "run.updated", threadId: otherThread.id, payload: { status: "completed" } },
+        runCompletedEvent(thread.id),
+        ...captureEvents(thread.id),
+        runCompletedEvent(otherThread.id),
+        ...captureEvents(otherThread.id),
       ] as Array<OrchestrationV2DomainEvent>;
       // Arrives during the thread's own lookup, which may already have read the old host state.
+      // A rollback marks the thread's checkpoints stale.
       const duringLookup = [
-        { type: "checkpoint.captured", threadId: thread.id },
+        { type: "checkpoint.captured", threadId: thread.id, payload: { status: "stale" } },
         { type: "thread.metadata-updated", threadId: thread.id, payload: thread },
       ] as unknown as Array<OrchestrationV2DomainEvent>;
       const activation = yield* Deferred.make<void>();
@@ -628,11 +645,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             yield* service.drain;
             expect(lookups).toEqual([]);
 
-            const turnEnd = {
-              type: "checkpoint.captured",
+            // The first capture that finds a changed repository records its scope.
+            yield* Queue.offer(domainEvents, {
+              type: "checkpoint-scope.created",
               threadId: thread.id,
-            } as OrchestrationV2DomainEvent;
-            yield* Queue.offer(domainEvents, turnEnd);
+              payload: { repositoryPath: "/workspace/wrapper/api" },
+            } as OrchestrationV2DomainEvent);
             yield* Queue.take(lookedUp);
             yield* service.drain;
 
@@ -665,7 +683,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                 },
               ],
             };
-            yield* Queue.offer(domainEvents, turnEnd);
+            yield* Queue.offer(domainEvents, runCompletedEvent(thread.id));
             yield* Queue.take(lookedUp);
             yield* service.drain;
             expect(dispatched).toHaveLength(1);
@@ -785,10 +803,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const sweepLookups = lookups.map((lookup) => lookup.branch).toSorted();
 
         // The child's own turn still discovers its pull request.
-        yield* Queue.offer(domainEvents, {
-          type: "checkpoint.captured",
-          threadId: child.id,
-        } as OrchestrationV2DomainEvent);
+        yield* Queue.offer(domainEvents, runCompletedEvent(child.id));
         yield* Deferred.await(childLookup);
         yield* service.drain;
 

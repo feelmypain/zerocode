@@ -274,9 +274,9 @@ describe("ACP Registry probe", () => {
   });
 
   it.each(["config option", "session model state"] as const)(
-    "retains the current model beyond the catalog cap from %s",
+    "keeps every model a large catalog advertises from %s",
     (source) => {
-      const models = Array.from({ length: 257 }, (_, index) => ({
+      const models = Array.from({ length: 435 }, (_, index) => ({
         modelId: `model-${index}`,
         name: `Model ${index}`,
       }));
@@ -293,20 +293,18 @@ describe("ACP Registry probe", () => {
                     name: "Model",
                     category: "model",
                     type: "select",
-                    currentValue: "model-256",
+                    currentValue: "model-434",
                     options: models.map(({ modelId, name }) => ({ value: modelId, name })),
                   },
                 ],
               }
-            : { models: { currentModelId: "model-256", availableModels: models } }),
+            : { models: { currentModelId: "model-434", availableModels: models } }),
         },
         modelConfigId: source === "config option" ? "model" : undefined,
       } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult);
 
-      expect(result.models).toHaveLength(256);
-      expect(result.models[0]?.id).toBe("model-0");
-      expect(result.models.at(-1)?.id).toBe("model-256");
-      expect(result.currentModelId).toBe("model-256");
+      expect(result.models.map((model) => model.id)).toEqual(models.map(({ modelId }) => modelId));
+      expect(result.currentModelId).toBe("model-434");
     },
   );
 
