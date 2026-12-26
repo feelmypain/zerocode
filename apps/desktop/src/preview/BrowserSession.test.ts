@@ -44,7 +44,13 @@ const { getMediaAccessStatus, askForMediaAccess } = vi.hoisted(() => ({
 }));
 
 const electronApp = vi.hoisted(() => ({ userAgentFallback: "" }));
-const defaultSession = vi.hoisted(() => ({ setUserAgent: vi.fn() }));
+const defaultSession = vi.hoisted(() => {
+  const setUserAgent = vi.fn<(userAgent: string) => void>();
+  return {
+    setUserAgent,
+    getUserAgent: () => setUserAgent.mock.lastCall?.[0] ?? electronApp.userAgentFallback,
+  };
+});
 
 vi.mock("electron", () => ({
   app: {
@@ -289,6 +295,18 @@ describe("BrowserSession", () => {
           },
         );
         assert.deepStrictEqual(response, {});
+        // Google's full sign-in flow rejects this browser after the email step; its lite flow does not.
+        listener(
+          {
+            url: "https://accounts.google.com/v3/signin/identifier",
+            resourceType: "xhr",
+            requestHeaders: { "User-Agent": chromeUserAgent },
+          },
+          (next: unknown) => {
+            response = next;
+          },
+        );
+        assert.deepStrictEqual(response, { requestHeaders: { "User-Agent": nativeUserAgent } });
       }
     }).pipe(Effect.provide(layer)),
   );
