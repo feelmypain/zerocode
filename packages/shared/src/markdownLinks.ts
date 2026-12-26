@@ -1,3 +1,4 @@
+import { decodeString } from "micromark-util-decode-string";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isNetworkPath,
@@ -537,31 +538,94 @@ function markdownLinkDestinationScanner(markdown: string) {
 
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
-export function extractMarkdownLinkHrefs(markdown: string): string[] {
-  if (!markdown.includes("](")) return [];
-  const hrefs: string[] = [];
+function visitMarkdownLinks(
+  markdown: string,
+  visit: (link: { href: string; start: number; labelEnd: number; end: number }) => void,
+): void {
+  if (!markdown.includes("](")) return;
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const bracket = /[[\]\\]|\n[ \t\r]*\n/g;
-  let openBrackets = 0;
+  let openBrackets: number[] = [];
   for (let match = bracket.exec(markdown); match; match = bracket.exec(markdown)) {
     if (match[0] === "\\") {
       bracket.lastIndex = match.index + 2;
     } else if (match[0].startsWith("\n")) {
-      openBrackets = 0;
+      openBrackets = [];
     } else if (match[0] === "[") {
-      openBrackets += 1;
-    } else if (openBrackets > 0) {
-      openBrackets -= 1;
+      openBrackets.push(match.index);
+    } else if (openBrackets.length > 0) {
+      const start = openBrackets.pop()!;
       const destination = scanDestination(match.index + 1);
       if (!destination) continue;
       // A link cannot contain a link, so the brackets still open around it become text.
-      openBrackets = 0;
+      openBrackets = [];
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd).trim();
-      if (href) hrefs.push(href);
+      if (href) visit({ href, start, labelEnd: match.index, end: destination.end });
     }
   }
+}
+
+export function extractMarkdownLinkHrefs(markdown: string): string[] {
+  const hrefs: string[] = [];
+  visitMarkdownLinks(markdown, ({ href }) => hrefs.push(href));
   return hrefs;
+}
+
+/**
+ * Math parsers can pair a dollar in a filename (`routes/$id.tsx`) with one in the destination or
+ * in later text. Escapes only links whose label names their file, and maps parser offsets back to
+ * the authored Markdown.
+ */
+export function escapeFileLinkDollars(
+  text: string,
+  mathRanges: (linkStarts: Set<number>) => ReadonlyArray<{ start: number; end: number }>,
+) {
+  if (!text.includes("$")) return null;
+  let source = "";
+  let cursor = 0;
+  // An entity, because a backslash in a Windows destination becomes a path separator.
+  const dollar = "&#36;";
+  const linkStarts = new Set<number>();
+  let needsEscape = false;
+  let delimiters: Set<number> | undefined;
+  const offsets: number[] = [];
+  visitMarkdownLinks(text, ({ href, start, labelEnd, end }) => {
+    if (text[start - 1] === "!") return;
+    const label = text.slice(start + 1, labelEnd);
+    if (!label.includes("$") || label.includes("`")) return;
+    if (!isMarkdownFileLinkLabel(label, href)) {
+      const decoded = decodeString(href);
+      if (decoded === href || !isMarkdownFileLinkLabel(label, decoded)) return;
+    }
+    // A literal link inside math or raw HTML has no math delimiter of its own.
+    delimiters ??= new Set(mathRanges(linkStarts).flatMap(({ start, end }) => [start, end - 1]));
+    const markers = delimiters;
+    const dollars = Array.from(
+      text.slice(start + 1, end).matchAll(/(?<!\\)(?:\\\\)*\$/g),
+      (match) => start + match.index + match[0].length,
+    );
+    // Reparse can move an earlier closing dollar into a previously intact link.
+    if (dollars.some((index) => markers.has(index))) needsEscape = true;
+    else if (!linkStarts.has(start)) return;
+    for (const index of dollars) {
+      source += text.slice(cursor, index) + dollar;
+      offsets.push(source.length);
+      cursor = index + 1;
+    }
+  });
+  if (!needsEscape) return null;
+  const toOriginal = (offset: number) => {
+    let lo = 0;
+    let hi = offsets.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (offsets[mid]! <= offset) lo = mid + 1;
+      else hi = mid;
+    }
+    return offset - lo * (dollar.length - 1);
+  };
+  return { source: source + text.slice(cursor), toOriginal };
 }
 
 export function resolveMarkdownFileLinkTarget(

@@ -5,6 +5,8 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { unified } from "unified";
 
+import { escapeFileLinkDollars } from "./markdownLinks.ts";
+
 const mathParser = unified()
   .use(remarkParse)
   .use(remarkGfm)
@@ -12,11 +14,29 @@ const mathParser = unified()
   .freeze();
 
 export function parseMarkdownWithMath(source: string) {
-  return mathParser.parse(source);
+  // Remark's offsets leave out a byte order mark.
+  const text = source.startsWith("\uFEFF") ? source.slice(1) : source;
+  const original = mathParser.parse(text);
+  const escaped = escapeFileLinkDollars(text, (links) => markdownMathRanges(text, original, links));
+  if (!escaped) return original;
+  const tree = mathParser.parse(escaped.source);
+  const restore = (node: Root | Root["children"][number]) => {
+    if (node.position) {
+      for (const point of [node.position.start, node.position.end]) {
+        if (point.offset === undefined) continue;
+        const start = point.offset - point.column + 1;
+        point.offset = escaped.toOriginal(point.offset);
+        point.column = point.offset - escaped.toOriginal(start) + 1;
+      }
+    }
+    if ("children" in node) node.children.forEach(restore);
+  };
+  restore(tree);
+  return tree;
 }
 
 /** Closed, parser-owned formulas with authored source for editors. */
-export function markdownMathRanges(source: string, tree?: Root) {
+export function markdownMathRanges(source: string, tree?: Root, linkStarts?: Set<number>) {
   const ranges: Array<{
     start: number;
     end: number;
@@ -28,6 +48,9 @@ export function markdownMathRanges(source: string, tree?: Root) {
   if (!mayContainMath(source)) return ranges;
   const visit = (node: Root | Root["children"][number], inTable = false) => {
     const table = inTable || node.type === "tableCell";
+    if (node.type === "link" && node.position?.start.offset !== undefined) {
+      linkStarts?.add(node.position.start.offset);
+    }
     if (
       node.type === "math" ||
       node.type === "inlineMath" ||

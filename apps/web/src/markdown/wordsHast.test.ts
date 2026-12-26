@@ -237,6 +237,22 @@ describe("wordsHast", () => {
     expect([sliced(link), sliced(pre!)]).toEqual(["[a](./a.ts)", "```sh\nls\n```"]);
   });
 
+  it("keeps file links with dollar signs as links next to formulas", () => {
+    const markdown =
+      "Edit [routes/$id.tsx](/r/routes/$id.tsx) and [a/$b.ts](/r/a/$b.ts), then $z$ is math.";
+    const slices: string[] = [];
+    const visit = (node: Root | Element) => {
+      for (const child of node.children) {
+        if (child.type !== "element") continue;
+        if (child.tagName === "a" || child.tagName === "svg") {
+          slices.push(markdown.slice(child.position!.start.offset, child.position!.end.offset));
+        } else visit(child);
+      }
+    };
+    visit(wordsHast(markdown, { ...ASSISTANT, math: true }));
+    expect(slices).toEqual(["[routes/$id.tsx](/r/routes/$id.tsx)", "[a/$b.ts](/r/a/$b.ts)", "$z$"]);
+  });
+
   it("shows raw HTML as its text when asked", () => {
     expect(wordsHtml("a <b>x</b> and <https://a.dev>", { escapeHtml: true })).toBe(
       '<p dir="ltr">a &#x3C;b>x&#x3C;/b> and <a href="https://a.dev">https://a.dev</a></p>',
