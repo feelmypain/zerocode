@@ -8580,6 +8580,255 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   // regression: #34549 a model change sent with a steer was shown but never applied to the turn.
+  it.effect("continues when Claude aborts for a steer that waited behind a held result", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const attemptId = RunAttemptId.make("attempt-steer-behind-steer");
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId,
+        text: "Run the slow build.",
+        attachments: [],
+      });
+      yield* harness.runtime.startTurn(input);
+      for (const id of ["message-first", "message-second"]) {
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(id),
+            text: `Steer ${id}`,
+            attachments: [],
+          },
+        });
+      }
+      const started = (index: number, uuid: string) =>
+        claudeSdkFrame({
+          type: "command_lifecycle",
+          command_uuid: harness.promptUuid(index),
+          state: "started",
+          uuid,
+          session_id: WAKE_NATIVE_SESSION,
+        });
+      const result = (index: number, uuid: string, text: string, terminalReason?: string) =>
+        claudeSdkFrame({
+          ...makeResultFrame({ uuid, result: text }),
+          ...(terminalReason === undefined ? {} : { terminal_reason: terminalReason }),
+          user_message_uuid: harness.promptUuid(index),
+        });
+      for (const frame of [
+        result(0, "00000000-0000-4000-8000-000000002601", "Built."),
+        started(1, "00000000-0000-4000-8000-000000002602"),
+        result(1, "00000000-0000-4000-8000-000000002603", "", "aborted_streaming"),
+        started(2, "00000000-0000-4000-8000-000000002604"),
+        makeAssistantTextFrame({
+          uuid: "00000000-0000-4000-8000-000000002605",
+          text: "Second steer reply.",
+        }),
+        result(2, "00000000-0000-4000-8000-000000002606", "Second steer reply."),
+      ]) {
+        yield* harness.offerAndWait(frame);
+      }
+      yield* harness.awaitTerminal(1);
+      assert.equal(harness.terminalEvents()[0]?.status, "completed");
+      assert.isTrue(
+        harness.events.some(
+          (event) =>
+            event.type === "message.updated" && event.message.text === "Second steer reply.",
+        ),
+      );
+      assert.deepEqual(
+        harness.events.flatMap((event) =>
+          event.type === "steer.updated" ? [[event.messageId, event.status]] : [],
+        ),
+        [
+          ["message-first", "pending"],
+          ["message-second", "pending"],
+          ["message-first", "completed"],
+          ["message-second", "completed"],
+        ],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("keeps rejected and cancelled SendUserMessage calls out of the replies", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-send-user-message"),
+          text: "Send me the report.",
+          attachments: [],
+        }),
+      );
+      const call = (id: string, message: string) =>
+        claudeSdkFrame({
+          type: "assistant",
+          message: {
+            model: "claude-sonnet-4-6",
+            id: `msg_${id}`,
+            type: "message",
+            role: "assistant",
+            content: [{ type: "tool_use", id, name: "SendUserMessage", input: { message } }],
+            stop_reason: "tool_use",
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 },
+          },
+          parent_tool_use_id: null,
+          uuid: `call-${id}`,
+          session_id: WAKE_NATIVE_SESSION,
+        });
+      const answer = (id: string, content: string, extra: object) =>
+        claudeSdkFrame({
+          type: "user",
+          message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] },
+          parent_tool_use_id: null,
+          uuid: `result-${id}`,
+          session_id: WAKE_NATIVE_SESSION,
+          ...extra,
+        });
+      for (const frame of [
+        call("rejected-call", "Not delivered"),
+        answer("rejected-call", "File not found", {
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "rejected-call",
+                content: "File not found",
+                is_error: true,
+              },
+            ],
+          },
+        }),
+        call("cancelled-call", "Never sent"),
+        answer("cancelled-call", "Cancelled", {
+          tool_result_meta: [{ id: "cancelled-call", non_execution_kind: "cancelled" }],
+        }),
+        makeAssistantTextFrame({
+          uuid: "00000000-0000-4000-8000-000000002611",
+          text: "The report could not be sent.",
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000002612",
+          result: "The report could not be sent.",
+        }),
+      ]) {
+        yield* harness.offerAndWait(frame);
+      }
+      yield* harness.awaitTerminal(1);
+      const replies = new Set(
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+            ? [event.turnItem.text]
+            : [],
+        ),
+      );
+      assert.deepEqual([...replies], ["The report could not be sent."]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("follows a session refusal fallback to the model the CLI switched to", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      const opus = {
+        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+      } satisfies ModelSelection;
+      const startTurn = (ordinal: number, modelSelection: ModelSelection) =>
+        harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(`attempt-refusal-fallback-${ordinal}`),
+            text: "Hello.",
+            attachments: [],
+            modelSelection,
+            providerTurnOrdinal: ordinal,
+          }),
+        );
+      const fallback = (scope: "session" | "local") =>
+        claudeSdkFrame({
+          type: "system",
+          subtype: "model_refusal_fallback",
+          trigger: "refusal",
+          direction: "retry",
+          scope,
+          original_model: "claude-opus-5-5",
+          fallback_model: "claude-opus-4-8",
+          request_id: null,
+          content: "Switched to Claude Opus 4.8",
+          uuid: `fallback-${scope}`,
+          session_id: WAKE_NATIVE_SESSION,
+        });
+      const modelChanges = () =>
+        harness.events.flatMap((event) =>
+          event.type === "thread_model_selection.updated" ? [event.modelChange] : [],
+        );
+      yield* startTurn(1, opus);
+      yield* harness.offerAndWait(fallback("local"));
+      yield* harness.offerAndWait(makeResultFrame({ uuid: "fallback-result-1", result: "Hi." }));
+      yield* harness.awaitTerminal(1);
+      assert.deepEqual(modelChanges(), []);
+
+      yield* startTurn(2, opus);
+      yield* harness.offerAndWait(fallback("session"));
+      yield* harness.offerAndWait(makeResultFrame({ uuid: "fallback-result-2", result: "Hi." }));
+      yield* harness.awaitTerminal(2);
+      assert.deepEqual(modelChanges(), [{ from: "claude-opus-5-5", to: "claude-opus-4-8" }]);
+
+      yield* startTurn(3, { ...opus, model: "claude-opus-4-8" });
+      assert.deepEqual(harness.liveSelectionChanges[0], { model: "claude-opus-4-8" });
+      assert.lengthOf(harness.offeredMessages, 3);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("applies a model change sent with a steer to the running turn", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
@@ -8632,7 +8881,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect("fails a model-changing steer when the turn ends during the selection change", () =>
+  it.effect("declines a model-changing steer when the turn ends during the selection change", () =>
     Effect.gen(function* () {
       let duringFlags: Effect.Effect<void> = Effect.void;
       const harness = yield* makeWakeHarnessWithOptions({
@@ -8675,7 +8924,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           },
         })
         .pipe(Effect.result);
-      assert.equal(steer._tag, "Failure");
+      assert.equal(
+        steer._tag === "Failure" ? steer.failure._tag : steer._tag,
+        "ProviderAdapterSteerDeclinedError",
+      );
       assert.lengthOf(harness.offeredMessages, 1);
     }).pipe(
       Effect.provide(
@@ -26972,6 +27224,55 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             ),
           ),
         ),
+    );
+
+    it.effect.each([
+      { taskType: "local_bash", status: "active" },
+      { taskType: "mcp_task", status: "complete" },
+    ] as const)("leaves /goal $status when a $taskType outlives the turn", ({ taskType, status }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const condition = "the export has started";
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("goal-background-export"),
+            text: `/goal ${condition}`,
+            attachments: [],
+          }),
+        );
+        for (const frame of [
+          syntheticFrame("goal-export-set", `Goal set: ${condition}`),
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: "export-task",
+            tool_use_id: "toolu_export",
+            description: "files/export",
+            is_backgrounded: true,
+            task_type: taskType,
+            uuid: "goal-export-task",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          makeAssistantTextFrame({ uuid: "goal-export-text", text: "The export has started." }),
+          makeResultFrame({ uuid: "goal-export-result", result: "The export has started." }),
+        ]) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* Queue.take(harness.terminalReceipts);
+        assert.equal(goalStatuses(harness.events).at(-1)?.status, status);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
     );
 
     it.effect(
