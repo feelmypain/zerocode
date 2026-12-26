@@ -81,6 +81,9 @@ const backgroundGitProcesses = Semaphore.makeUnsafe(2);
 // The fetch before `git worktree add` downloads everything the remote gained since
 // the last fetch; on busy repositories that alone outlasts the 30s default.
 const FETCH_REMOTE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
+// Without these, curl waits on a dead HTTP(S) socket until the fetch timeout.
+const FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND = "1000";
+const FETCH_REMOTE_LOW_SPEED_SECONDS = "30";
 const WORKTREE_INDEX_REFRESH_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const WORKTREE_REMOVE_TIMEOUT_MS = Duration.toMillis(Duration.minutes(5));
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
@@ -740,6 +743,17 @@ function isRefLockFailure(stderr: string): boolean {
     .split(/\r?\n/)
     .some((line) =>
       /^(?:(?:error|fatal): cannot lock ref\b|fatal: Unable to create ['"].+\.lock['"]:|error: fetching ref \S+ failed: (?:incorrect old value provided|reference already exists)$)/i.test(
+        line.trim(),
+      ),
+    );
+}
+
+// Covers a stalled or dropped HTTP(S) transfer, not a refused connection or an HTTP status.
+function isHttpTransferFailure(stderr: string): boolean {
+  return stderr
+    .split(/\r?\n/)
+    .some((line) =>
+      /^(?:error: RPC failed; curl \d+ |fatal: unable to access .+: Operation too slow\b)/i.test(
         line.trim(),
       ),
     );
@@ -2162,7 +2176,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd,
       ["rev-parse", "--git-common-dir"],
       {
-        timeoutMs: 5_000,
         allowNonZeroExit: true,
       },
     );
@@ -2198,7 +2211,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd,
       ["rev-parse", "--show-toplevel"],
       {
-        timeoutMs: 5_000,
         allowNonZeroExit: true,
       },
     );
@@ -2270,7 +2282,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "index",
         "--show-toplevel",
       ],
-      { timeoutMs: 5_000, allowNonZeroExit: true },
+      // Git startup can take several seconds under load, especially on managed Windows hosts.
+      { allowNonZeroExit: true },
     );
     // --show-toplevel fails outside a work tree (a bare repository), old Git echoes --path-format,
     // and a newline in any path splits the output further; all fall back to separate reads.
@@ -5060,16 +5073,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : Effect.succeed(true),
       { concurrency: 16 },
     );
-    const sizes = yield* Effect.forEach(
+    const stats = yield* Effect.forEach(
       candidates,
       (relativePath) =>
         fileSystem.lstat(path.resolve(cwd, relativePath)).pipe(
-          Effect.map((info) => (info.type === "File" ? Number(info.size) : 0)),
-          Effect.orElseSucceed(() => 0),
-          Effect.map((size) => ({ relativePath, size })),
+          Effect.map((info) => ({
+            relativePath,
+            size: info.type === "File" ? Number(info.size) : 0,
+          })),
+          // A path deleted since ls-files listed it would fail the whole intent-to-add.
+          Effect.catchTags({
+            PlatformError: (error) =>
+              Effect.succeed(error.reason._tag === "NotFound" ? null : { relativePath, size: 0 }),
+          }),
         ),
       { concurrency: 16 },
     );
+    const sizes = stats.filter((stat) => stat !== null);
     // Smallest first, so which files fit does not depend on how their names sort.
     const pathsToAdd: string[] = [];
     let bytes = 0;
@@ -5078,7 +5098,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (bytes > REVIEW_UNTRACKED_MAX_BYTES) break;
       pathsToAdd.push(relativePath);
     }
-    const omitted = pathsToAdd.length < candidates.length;
+    const omitted = pathsToAdd.length < sizes.length;
     if (pathsToAdd.length === 0 || (omitted && !allowPartial)) return { env: undefined, omitted };
 
     const prefix = `zerocode-review-index-${process.pid}-`;
@@ -5117,7 +5137,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { env },
       );
     }
-    yield* executeGit(
+    const added = yield* executeGit(
       "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.addUntracked",
       cwd,
       [
@@ -5134,8 +5154,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--pathspec-from-file=-",
         "--pathspec-file-nul",
       ],
-      { env, stdin: `${pathsToAdd.join("\0")}\0` },
+      { env, stdin: `${pathsToAdd.join("\0")}\0`, allowNonZeroExit: true },
     );
+    // One listed path that vanished or became ignored since ls-files fails the whole add.
+    if (added.exitCode !== 0) {
+      return { unavailable: "Untracked files changed while they were being counted." };
+    }
     return { env, omitted };
   });
 
@@ -5220,6 +5244,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ),
       }),
     );
+    if ("unavailable" in index) return index;
     if (index.omitted && !allowPartial)
       return { unavailable: "Untracked files are too large to count." };
     return index;
@@ -7298,24 +7323,41 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       fallbackErrorDetail: `git fetch ${input.remoteName} failed`,
       timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
     };
-    // Another fetch in the same repository, such as the background status
-    // poll, can win the race for a remote-tracking ref. The loser fails, but
-    // the ref is free again by the time a rerun needs it, so retry once.
+    const hostEnv = yield* HostProcess.Environment;
+    const lowSpeedLimitEnv = gitConfigEnv(
+      { ...hostEnv, ...options.env },
+      "http.lowSpeedLimit",
+      FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND,
+      hostPlatform,
+    );
+    const stallBoundedEnv = {
+      ...options.env,
+      ...lowSpeedLimitEnv,
+      ...gitConfigEnv(
+        { ...hostEnv, ...options.env, ...lowSpeedLimitEnv },
+        "http.lowSpeedTime",
+        FETCH_REMOTE_LOW_SPEED_SECONDS,
+        hostPlatform,
+      ),
+    };
     const runFetch = (fetchArgs: readonly string[]) => {
-      const run = executeGitWithStableDiagnostics(
-        "GitVcsDriver.fetchRemote",
-        input.cwd,
-        fetchArgs,
-        {
+      const run = (env: NodeJS.ProcessEnv) =>
+        executeGitWithStableDiagnostics("GitVcsDriver.fetchRemote", input.cwd, fetchArgs, {
           ...options,
+          env,
           allowNonZeroExit: true,
-        },
-      );
-      return run.pipe(
-        Effect.filterOrElse(
-          (result) => !(result.exitCode !== 0 && isRefLockFailure(result.stderr)),
-          (_result) => run,
-        ),
+        });
+      return run(stallBoundedEnv).pipe(
+        Effect.flatMap((result) => {
+          if (result.exitCode === 0) return Effect.succeed(result);
+          // A fetch that lost a ref to another fetch (say, the status poll) or a
+          // stalled socket succeeds on a rerun. The low-speed limit also aborts a
+          // remote that is slow but alive, so the one rerun drops it.
+          if (isRefLockFailure(result.stderr) || isHttpTransferFailure(result.stderr)) {
+            return run(options.env);
+          }
+          return Effect.succeed(result);
+        }),
       );
     };
     const fetchAll = runFetch(args).pipe(
