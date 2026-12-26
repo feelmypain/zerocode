@@ -1156,9 +1156,10 @@ export const make = Effect.gen(function* () {
         ),
       );
     }, Effect.orDie),
+    // CROSS JOIN starts from the few unfinished runs: SQLite would otherwise read every cancelled run.
     orphans: sql<RunRow>`
       SELECT c.* FROM workflow_runs c
-      JOIN workflow_runs p ON p.run_id = c.parent_run_id
+      CROSS JOIN workflow_runs p ON p.run_id = c.parent_run_id
       WHERE c.ended_at IS NULL AND p.status = 'cancelled'
     `.pipe(Effect.orDie),
     unfinished: sql<{ workflow: string; version: number | bigint }>`
@@ -1214,6 +1215,7 @@ export const make = Effect.gen(function* () {
           AND (s.status IS NULL OR (s.status != 'completed' AND s.attempts < ${tries}))
       `.pipe(Effect.orDie);
     }),
+    // Starts from the cancelled runs: no index finds the running steps, so that way reads them all.
     cancelsCutShort: Effect.fn("WorkflowStore.cancelsCutShort")(function* (except) {
       return yield* sql<RunRow>`
         SELECT r.* FROM workflow_runs r
@@ -1272,12 +1274,19 @@ export const make = Effect.gen(function* () {
       return rows[0];
     }),
     waitsOn: Effect.fn("WorkflowStore.waitsOn")(function* (key, workflow) {
-      return yield* sql<WaitRow>`
-        SELECT ${waitColumns} FROM workflow_waits
-        WHERE key = ${key} AND signalled_at IS NULL
-          AND (${workflow ?? null} IS NULL OR workflow = ${workflow ?? null})
-        ORDER BY opened_at
-      `.pipe(Effect.orDie);
+      return yield* (
+        workflow === undefined
+          ? sql<WaitRow>`
+              SELECT ${waitColumns} FROM workflow_waits
+              WHERE key = ${key} AND signalled_at IS NULL
+              ORDER BY opened_at
+            `
+          : sql<WaitRow>`
+              SELECT ${waitColumns} FROM workflow_waits
+              WHERE workflow = ${workflow} AND key = ${key} AND signalled_at IS NULL
+              ORDER BY opened_at
+            `
+      ).pipe(Effect.orDie);
     }),
     waitsPastDeadline: Effect.flatMap(now, (at) =>
       sql<WaitRow>`

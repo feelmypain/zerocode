@@ -70,7 +70,12 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
         }),
       ).toBe(`sudo env "PATH=$PATH" zerocode browser setup --base-dir '/srv/zerocode home'`);
       expect(
-        yield* rootCommand({ node: "/opt/zerocode/zerocode", entry: "/opt/zerocode/zerocode", executable: true, args }),
+        yield* rootCommand({
+          node: "/opt/zerocode/zerocode",
+          entry: "/opt/zerocode/zerocode",
+          executable: true,
+          args,
+        }),
       ).toBe("sudo /opt/zerocode/zerocode browser setup --base-dir '/srv/zerocode home'");
     }),
   );
@@ -121,6 +126,38 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
         }),
       ).toBe("sudo /opt/zerocode/zerocode browser setup");
 
+      // The POSIX install script execs the versioned runtime instead of symlinking it.
+      const runtime = path.join(home, "data/runtime/versions/1.0.0/zerocode");
+      const otherRuntime = path.join(home, "data/runtime/versions/0.9.0/zerocode");
+      const runtimeAlias = path.join(home, ".zerocode/runtime/versions/1.0.0/zerocode");
+      const installBin = path.join(home, "install-bin");
+      yield* fs.makeDirectory(path.dirname(runtime), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(otherRuntime), { recursive: true });
+      yield* fs.makeDirectory(installBin, { recursive: true });
+      yield* fs.writeFileString(runtime, "", { mode: 0o755 });
+      yield* fs.writeFileString(otherRuntime, "", { mode: 0o755 });
+      yield* fs.symlink(path.join(home, "data"), path.join(home, ".zerocode"));
+      const installLauncher = path.join(installBin, "zerocode");
+      const installed = { node: runtime, entry: runtime, executable: true, path: installBin };
+      yield* fs.writeFileString(installLauncher, posixLauncherScript(runtimeAlias), {
+        mode: 0o755,
+      });
+      expect(yield* rootCommand(installed)).toBe('sudo env "PATH=$PATH" zerocode browser setup');
+      const launcherAlias = path.join(home, "launcher-alias");
+      yield* fs.makeDirectory(launcherAlias, { recursive: true });
+      yield* fs.symlink(installLauncher, path.join(launcherAlias, "zerocode"));
+      expect(yield* rootCommand({ ...installed, path: launcherAlias })).toBe(
+        'sudo env "PATH=$PATH" zerocode browser setup',
+      );
+      yield* fs.writeFileString(installLauncher, posixLauncherScript(otherRuntime), {
+        mode: 0o755,
+      });
+      expect(yield* rootCommand(installed)).toBe(`sudo ${runtime} browser setup`);
+      yield* fs.writeFileString(installLauncher, posixLauncherScript("./zerocode"), {
+        mode: 0o755,
+      });
+      expect(yield* rootCommand(installed)).toBe(`sudo ${runtime} browser setup`);
+
       // A global npm launcher runs the downloaded executable; PATH's `zerocode` is that launcher.
       const prefix = path.join(home, "npm");
       const npmLauncher = path.join(prefix, "lib/node_modules/zerocode/bin/zerocode.mjs");
@@ -159,7 +196,10 @@ it.layer(NodeServices.layer)("host CLI commands", (it) => {
       yield* fs.writeFileString(shim, "@echo off\r\n");
       const hostCommand = (platform: NodeJS.Platform, env: Record<string, string>) =>
         resolveHostCliCommand("doctor", ["--base-dir", "C:\\Users\\Jane Doe\\.zerocode"]).pipe(
-          Effect.provideService(HostProcess.ExecutablePath, "C:\\Program Files\\ZeroCode\\zerocode.exe"),
+          Effect.provideService(
+            HostProcess.ExecutablePath,
+            "C:\\Program Files\\ZeroCode\\zerocode.exe",
+          ),
           Effect.provideService(HostProcess.Arguments, [
             "C:\\Program Files\\ZeroCode\\zerocode.exe",
             "C:\\Program Files\\ZeroCode\\resources\\app.asar\\apps\\server\\dist\\bin.mjs",
@@ -175,7 +215,10 @@ it.layer(NodeServices.layer)("host CLI commands", (it) => {
         'zerocode doctor "--base-dir" "C:\\Users\\Jane Doe\\.zerocode"',
       );
       expect(
-        (yield* resolveHostCliCommand("doctor", ["--base-dir", "C:\\ZeroCode\\\u201CArchive\u201D"]).pipe(
+        (yield* resolveHostCliCommand("doctor", [
+          "--base-dir",
+          "C:\\ZeroCode\\\u201CArchive\u201D",
+        ]).pipe(
           Effect.provideService(HostProcess.Platform, "win32"),
           Effect.provideService(HostProcess.Environment, { PATH: "" }),
           Effect.provideService(HostProcess.ExecutablePath, "C:\\zerocode.exe"),

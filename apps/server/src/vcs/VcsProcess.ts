@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import { ChildProcessSpawner } from "effect/process";
@@ -23,6 +24,7 @@ import * as HostProcess from "@zerocode/shared/HostProcess";
 import type { SourceControlProcessInput } from "@zerocode/source-control-core/server/SourceControlHost";
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
 export interface VcsProcessInput {
@@ -156,6 +158,23 @@ export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Plat
   return added;
 };
 
+/**
+ * Stops Git's repository discovery at the ZeroCode home, so No project folders under it never resolve
+ * to a repository around it (say, after `git init ~`). Inherited ceilings still apply.
+ */
+export const ceilingDirectoriesEnv = (
+  env: NodeJS.ProcessEnv,
+  ceiling: string,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => {
+  const inherited = env.GIT_CEILING_DIRECTORIES;
+  return {
+    GIT_CEILING_DIRECTORIES: inherited
+      ? `${ceiling}${platform === "win32" ? ";" : ":"}${inherited}`
+      : ceiling,
+  };
+};
+
 const REPOSITORY_SELECTORS = new Set([
   "GIT_DIR",
   "GIT_WORK_TREE",
@@ -229,6 +248,11 @@ const canRetryFullFsync = (stderr: string) =>
 export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const hostPlatform = yield* HostProcess.Platform;
+  // Optional only so bare VcsProcess test harnesses build; the server always provides it.
+  const baseDir = Option.map(
+    yield* Effect.serviceOption(ServerConfig.ServerConfig),
+    (config) => config.baseDir,
+  );
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
   const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
@@ -263,8 +287,21 @@ export const make = Effect.gen(function* () {
           // Failures are read by English patterns; without LANG, macOS Git follows the system language.
           // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
           ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
+          // glab can wait on gitlab.com for updates even on --version. Older releases
+          // only read CHECK_UPDATE, while newer ones prefer GLAB_CHECK_UPDATE.
+          // Its telemetry adds a request to the GitLab host for every command.
+          ...(input.command === "glab"
+            ? {
+                CHECK_UPDATE: "false",
+                GLAB_CHECK_UPDATE: "false",
+                GLAB_SEND_TELEMETRY: "false",
+              }
+            : {}),
           ...input.env,
           ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
+          ...(input.command === "git" && Option.isSome(baseDir)
+            ? ceilingDirectoriesEnv({ ...process.env, ...input.env }, baseDir.value, hostPlatform)
+            : {}),
         },
         timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxOutputBytes: input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,

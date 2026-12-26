@@ -212,10 +212,14 @@ function mapFileSearchResult(
   hostIsWindows: boolean,
   imageOnly = false,
 ): ProjectSearchEntriesResult {
-  const entries = result.items.flatMap((item) => {
+  const entries: ProjectEntry[] = [];
+  // One entry past the limit is enough to report `truncated`.
+  for (const item of result.items) {
     const entry = toFileEntry(item, hostIsWindows);
-    return entry && (!imageOnly || isProjectFaviconPath(entry.path)) ? [entry] : [];
-  });
+    if (!entry || (imageOnly && !isProjectFaviconPath(entry.path))) continue;
+    entries.push(entry);
+    if (entries.length > limit) break;
+  }
   return {
     entries: entries.slice(0, limit),
     truncated: entries.length > limit || result.totalMatched > result.items.length,
@@ -388,9 +392,12 @@ function isWholeWordRange(
 
 function withDirectoryAncestors(entries: ReadonlyArray<ProjectEntry>): ProjectEntry[] {
   const entryByPath = new Map(entries.map((entry) => [entry.path, entry]));
+  // An indexed parent may still need its own ancestors. Stop only at an expanded chain.
+  const expanded = new Set<string>();
   for (const entry of entries) {
     let parentPath = parentPathOf(entry.path);
-    while (parentPath) {
+    while (parentPath && !expanded.has(parentPath)) {
+      expanded.add(parentPath);
       if (!entryByPath.has(parentPath)) {
         entryByPath.set(parentPath, { path: parentPath, kind: "directory" });
       }
@@ -659,7 +666,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const readIgnoreFile = Effect.fn("WorkspaceSearchIndex.readIgnoreFile")(function* (
       directory: string,
     ) {
-      if (ignoreFiles.has(directory)) return ignoreFiles.get(directory);
       const contents = yield* fileSystem
         .readFileString(path.join(cwd, directory, ".ignore"))
         .pipe(Effect.option);
@@ -674,9 +680,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       const segments = relativePath.split("/");
       for (let ancestor = segments.length - 1; ancestor >= 0; ancestor -= 1) {
         const directory = segments.slice(0, ancestor).join("/");
-        const file = yield* readIgnoreFile(directory);
+        const file = ignoreFiles.has(directory)
+          ? ignoreFiles.get(directory)
+          : yield* readIgnoreFile(directory);
+        if (!file) continue;
         const relative = directory ? relativePath.slice(directory.length + 1) : relativePath;
-        const decision = file?.decide(relative, isFolder);
+        const decision = file.decide(relative, isFolder);
         if (decision) return decision;
       }
       return undefined;
@@ -791,13 +800,20 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   // `.ignore` that matches a path or one of its folders decides, as in decideByIgnoreFiles.
   const makeIgnoreFileFilter = () => {
     const decide = makeIgnoreFileDecider();
+    const ignoredDirectories = new Map<string, boolean>();
     return Effect.fn("WorkspaceSearchIndex.isExcludedByIgnoreFiles")(function* (
       relativePath: string,
     ) {
       const segments = relativePath.split("/");
       for (let depth = 1; depth <= segments.length; depth += 1) {
         const candidate = segments.slice(0, depth).join("/");
-        if ((yield* decide(candidate, depth < segments.length)) === "ignored") return true;
+        const directory = depth < segments.length;
+        let ignored = directory ? ignoredDirectories.get(candidate) : undefined;
+        if (ignored === undefined) {
+          ignored = (yield* decide(candidate, directory)) === "ignored";
+          if (directory) ignoredDirectories.set(candidate, ignored);
+        }
+        if (ignored) return true;
       }
       return false;
     });
@@ -1096,14 +1112,35 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   // each read retries until one is in place. Subscribing waits on fff's picker lock, which its
   // watcher holds while it indexes a new folder, so it runs off the JS thread.
   let unwatch: WatchUnsubscribe | undefined;
-  yield* Effect.addFinalizer(() => Effect.sync(() => unwatch?.()));
+  let watchClosed = false;
+  let pendingWatch: Promise<boolean> | undefined;
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      watchClosed = true;
+      unwatch?.();
+    }),
+  );
+  // Callers share one attempt that settles outside their fibers, so an interrupted read cannot
+  // drop a subscription and concurrent reads cannot open a second one.
   const ensureWatching = Effect.fn("WorkspaceSearchIndex.ensureWatching")(function* () {
     if (unwatch) return true;
-    const result = yield* Effect.promise(() =>
-      finder.watchAsync(onWatchBatch).catch(() => undefined),
-    );
-    if (result?.ok) unwatch = result.value;
-    return unwatch !== undefined;
+    if (watchClosed) return false;
+    const attempt = (pendingWatch ??= finder
+      .watchAsync(onWatchBatch)
+      .then((result) => {
+        if (!result.ok) return false;
+        if (watchClosed) {
+          result.value();
+          return false;
+        }
+        unwatch = result.value;
+        return true;
+      })
+      .catch(() => false)
+      .finally(() => {
+        pendingWatch = undefined;
+      }));
+    return yield* Effect.promise(() => attempt);
   });
   const indexScope = yield* Effect.scope;
   const startSymlinkScan = Effect.fn("WorkspaceSearchIndex.startSymlinkScan")(function* () {

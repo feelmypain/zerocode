@@ -489,7 +489,10 @@ export class CloudLink extends Context.Service<
     readonly recoverManagedTunnel: (
       localOrigin: string,
       expectedConfig?: RelayManagedEndpointRuntimeConfig,
-      options?: { readonly retryRuntimeFailures?: boolean },
+      options?: {
+        readonly retryRuntimeFailures?: boolean;
+        readonly onRelayRequest?: Effect.Effect<void>;
+      },
     ) => Effect.Effect<boolean, CloudLinkBackgroundError>;
     readonly startManagedTunnelIfOriginConfirmed: (
       localOrigin: string,
@@ -1067,14 +1070,35 @@ const make = Effect.gen(function* () {
     if (registered === "revoked" || registered === "superseded") {
       return { status: registered };
     }
-    yield* secrets.remove(CLOUD_LINK_REVOKED);
+    const configJson = bytesToString(runtimeConfig.value);
+    const cleared = yield* endpointRuntime.withLinkStateLock(
+      Effect.gen(function* () {
+        const [currentCredential, currentConfig] = yield* Effect.all([
+          secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+          secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+        ]);
+        if (
+          Option.isNone(currentCredential) ||
+          bytesToString(currentCredential.value) !== credential ||
+          Option.isNone(currentConfig) ||
+          bytesToString(currentConfig.value) !== configJson
+        ) {
+          return false;
+        }
+        yield* secrets.remove(CLOUD_LINK_REVOKED);
+        return true;
+      }),
+    );
+    if (!cleared) {
+      return { status: "superseded" as const };
+    }
     if (registered.status === "recovery_required") {
       return { status: registered.status, config };
     }
     const endpointRuntimeStatus = yield* activateManagedTunnelWithRetry(
       {
         config,
-        configJson: bytesToString(runtimeConfig.value),
+        configJson,
         origin,
       },
       options?.retryRuntimeFailures === true,
@@ -1087,7 +1111,10 @@ const make = Effect.gen(function* () {
   const recoverManagedTunnel = Effect.fn("environment.cloud.recoverManagedCloudTunnel")(function* (
     localOrigin: string,
     expectedConfig?: RelayManagedEndpointRuntimeConfig,
-    options?: { readonly retryRuntimeFailures?: boolean },
+    options?: {
+      readonly retryRuntimeFailures?: boolean;
+      readonly onRelayRequest?: Effect.Effect<void>;
+    },
   ) {
     const [runtimeConfig, relayUrl, cloudUserId, environmentCredential] = yield* Effect.all([
       secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
@@ -1133,6 +1160,9 @@ const make = Effect.gen(function* () {
       origin,
     });
     const credential = bytesToString(environmentCredential.value);
+    if (options?.onRelayRequest !== undefined) {
+      yield* options.onRelayRequest;
+    }
     const recovered = yield* relayClientRequest({
       url: `${relayUrlValue}/v1/environments/${encodeURIComponent(environmentId)}/tunnel`,
       token: credential,
@@ -1159,8 +1189,13 @@ const make = Effect.gen(function* () {
     );
     const stored = yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
-        const currentConfig = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+        const [currentCredential, currentConfig] = yield* Effect.all([
+          secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+          secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+        ]);
         if (
+          Option.isNone(currentCredential) ||
+          bytesToString(currentCredential.value) !== credential ||
           Option.isNone(currentConfig) ||
           bytesToString(currentConfig.value) !== bytesToString(runtimeConfig.value)
         ) {

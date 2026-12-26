@@ -54,16 +54,19 @@ const decodeElicitationSchema = Schema.decodeUnknownSync(
 );
 const elicitationResponseLogPath = process.env.ZEROCODE_ACP_ELICITATION_RESPONSE_LOG_PATH;
 const grokKillTaskShape = process.env.ZEROCODE_ACP_GROK_KILL_TASK_SHAPE;
-const emitGrokBackgroundTaskPoll = process.env.ZEROCODE_ACP_GROK_BACKGROUND_TASK_COMPLETION === "poll";
+const emitGrokBackgroundTaskPoll =
+  process.env.ZEROCODE_ACP_GROK_BACKGROUND_TASK_COMPLETION === "poll";
 const emitForeignSessionUpdates = process.env.ZEROCODE_ACP_EMIT_FOREIGN_SESSION_UPDATES === "1";
 const omitInitializeModelState = process.env.ZEROCODE_ACP_OMIT_INITIALIZE_MODEL_STATE === "1";
-const completeFirstPromptOnCancel = process.env.ZEROCODE_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL === "1";
+const completeFirstPromptOnCancel =
+  process.env.ZEROCODE_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL === "1";
 const floodStderr = process.env.ZEROCODE_ACP_FLOOD_STDERR === "1";
 const hangPromptForever = process.env.ZEROCODE_ACP_HANG_PROMPT_FOREVER === "1";
 const agentVersion = process.env.ZEROCODE_ACP_AGENT_VERSION ?? "0.0.0";
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const idleError = process.env.ZEROCODE_ACP_IDLE_ERROR;
-const emitTrackedToolCallKindThenHang = process.env.ZEROCODE_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG;
+const emitTrackedToolCallKindThenHang =
+  process.env.ZEROCODE_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG;
 // A JSON array of `update` objects written as they are, valid or not, for the tool call
 // "edit-tracked"; an edit permission request naming only that id follows them.
 const editUpdatesThenRequest =
@@ -82,7 +85,8 @@ const failLoadSession = process.env.ZEROCODE_ACP_FAIL_LOAD_SESSION === "1";
 const failLoadSessionAfterConfigReplay =
   process.env.ZEROCODE_ACP_FAIL_LOAD_SESSION_AFTER_CONFIG_REPLAY === "1";
 const emitLoadReplay = process.env.ZEROCODE_ACP_EMIT_LOAD_REPLAY === "1";
-const delayLoadSessionAfterReplay = process.env.ZEROCODE_ACP_DELAY_LOAD_SESSION_AFTER_REPLAY === "1";
+const delayLoadSessionAfterReplay =
+  process.env.ZEROCODE_ACP_DELAY_LOAD_SESSION_AFTER_REPLAY === "1";
 const loadSessionDelayMs = Number(process.env.ZEROCODE_ACP_LOAD_SESSION_DELAY_MS ?? "5000");
 const modeNotifiedBeforeDelayedLoadReply = process.env.ZEROCODE_ACP_NOTIFY_MODE_BEFORE_LOAD_REPLY;
 const holdSetConfigOptionUntilLoadReply =
@@ -108,7 +112,8 @@ const openCompactionPromptOrdinals = new Set(
   (process.env.ZEROCODE_ACP_OPEN_COMPACTION_PROMPT_ORDINALS ?? "").split(",").map(Number),
 );
 const failSetModeConfigOption = process.env.ZEROCODE_ACP_FAIL_SET_MODE_CONFIG_OPTION === "1";
-const emitEmptyDefaultAgentOption = process.env.ZEROCODE_ACP_EMIT_EMPTY_DEFAULT_AGENT_OPTION === "1";
+const emitEmptyDefaultAgentOption =
+  process.env.ZEROCODE_ACP_EMIT_EMPTY_DEFAULT_AGENT_OPTION === "1";
 const promptResponseText = process.env.ZEROCODE_ACP_PROMPT_RESPONSE_TEXT;
 const promptDelayMs = Number(process.env.ZEROCODE_ACP_PROMPT_DELAY_MS ?? "0");
 const terminalOutputBytes = Number(process.env.ZEROCODE_ACP_EMIT_TERMINAL_OUTPUT_BYTES ?? "0");
@@ -2289,7 +2294,20 @@ const program = Effect.gen(function* () {
       : Effect.void,
   );
 
-  return yield* Effect.never;
+  // Exit when stdin closes so a parent that dies without killing us doesn't leave an orphan.
+  return yield* Effect.callback<void>((resume) => {
+    const done = () => resume(Effect.void);
+    if (process.stdin.readableEnded || process.stdin.destroyed) {
+      done();
+      return;
+    }
+    process.stdin.once("end", done);
+    process.stdin.once("close", done);
+    return Effect.sync(() => {
+      process.stdin.off("end", done);
+      process.stdin.off("close", done);
+    });
+  });
 }).pipe(
   Effect.provide(
     EffectAcpAgent.layerStdio(

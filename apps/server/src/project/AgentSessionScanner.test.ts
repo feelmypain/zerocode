@@ -1220,7 +1220,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
           const input = { claudeHomePath, codexHomePath, configBaseDir };
           const result = yield* runScan(input);
-          const git = { remoteKey: "github.com/feelmypain/zerocode", repository: "feelmypain/zerocode" };
+          const git = {
+            remoteKey: "github.com/feelmypain/zerocode",
+            repository: "feelmypain/zerocode",
+          };
           expect(
             result.candidates.map((candidate) => ({ path: candidate.path, git: candidate.git })),
           ).toEqual([
@@ -2310,6 +2313,86 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           },
         ]);
       }),
+    );
+
+    it.effect("counts a rewound Codex thread once in discovery and the 100-thread import", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("zerocode-claude-home-");
+        const codexHomePath = yield* makeTempDir("zerocode-codex-home-");
+        const workspaceRoot = yield* makeTempDir("zerocode-workspace-");
+        const dir = path.join(codexHomePath, "sessions", "2026", "08", "24");
+        const ids = Array.from(
+          { length: 100 },
+          (_, i) => `019a0000-0000-7000-8000-${String(i).padStart(12, "0")}`,
+        );
+        // A rewind starts a new rollout without deleting the first one.
+        for (const [index, id] of [ids[0]!, ...ids].entries()) {
+          const suffix = index === 0 ? `${id}_019a0000-0000-7000-8000-000000000100` : id;
+          yield* writeTranscript({
+            filePath: path.join(dir, `rollout-2026-08-24T10-00-00-${suffix}.jsonl`),
+            contents: [
+              encodeTranscriptRecord({ type: "session_meta", payload: { id, cwd: workspaceRoot } }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                payload: { type: "user_message", message: `Prompt ${index}` },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - index * 1000,
+          });
+        }
+
+        const scan = yield* runScan({ claudeHomePath, codexHomePath });
+        expect.soft(scan.candidates.map((candidate) => candidate.threadCount)).toEqual([100]);
+        const threads = yield* runRecentThreads({ claudeHomePath, codexHomePath, workspaceRoot });
+        expect(threads.map((thread) => thread.providerSessionId)).toEqual(ids);
+        expect(threads[0]?.title).toBe("Prompt 0");
+      }),
+    );
+
+    it.effect(
+      "imports a rewound Codex thread from its rewound rollout when both have the same mtime",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("zerocode-claude-home-");
+          const codexHomePath = yield* makeTempDir("zerocode-codex-home-");
+          const workspaceRoot = yield* makeTempDir("zerocode-workspace-");
+          const dir = path.join(codexHomePath, "sessions", "2026", "08", "24");
+          const id = "019a0000-0000-7000-8000-000000000001";
+          // A copy or a coarse-timestamp filesystem can give both rollouts the same mtime.
+          for (const [name, message] of [
+            [`rollout-2026-08-24T10-00-00-${id}.jsonl`, "Original prompt"],
+            [
+              `rollout-2026-08-24T11-00-00-${id}_019a0000-0000-7000-8000-000000000100.jsonl`,
+              "Prompt after the rewind",
+            ],
+          ] as const) {
+            yield* writeTranscript({
+              filePath: path.join(dir, name),
+              contents: [
+                encodeTranscriptRecord({
+                  type: "session_meta",
+                  payload: { id, cwd: workspaceRoot },
+                }),
+                encodeTranscriptRecord({
+                  type: "event_msg",
+                  payload: { type: "user_message", message },
+                }),
+              ].join("\n"),
+              mtimeMs: nowMs - 1000,
+            });
+          }
+
+          const threads = yield* runRecentThreads({ claudeHomePath, codexHomePath, workspaceRoot });
+          expect(threads.map((thread) => thread.messages.map((message) => message.text))).toEqual([
+            ["Prompt after the rewind"],
+          ]);
+        }),
     );
 
     it.effect("excludes Codex subagents from discovery and the recent-thread budget", () =>
@@ -3775,7 +3858,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner native session-scan", (it) => 
         const expected = [
           {
             path: repo,
-            git: { remoteKey: "github.com/feelmypain/fallback-ok", repository: "feelmypain/fallback-ok" },
+            git: {
+              remoteKey: "github.com/feelmypain/fallback-ok",
+              repository: "feelmypain/fallback-ok",
+            },
             threadCount: 1,
           },
         ];

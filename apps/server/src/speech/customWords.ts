@@ -144,8 +144,11 @@ export function makeSpeechTextCorrector(
         if (
           match &&
           (!best || match.score < best.score || (match.score === best.score && count < best.count))
-        )
+        ) {
           best = { count, ...match };
+          // The longest exact match wins; fuzzy ties go shorter so they do not swallow the next word.
+          if (best.score === 0) break;
+        }
       }
       if (!best) {
         index += 1;
@@ -198,7 +201,7 @@ export function applySpeechAliases(text: string, words: SpeechCustomWords): stri
 export const speechRecognitionWords = (
   hints: readonly string[] | undefined,
   terms: readonly string[],
-): string[] => [...(hints ?? []), ...terms].slice(0, 100);
+): string[] => [...new Set([...(hints ?? []), ...terms])].slice(0, 100);
 
 const normalizeWord = (word: string) => word.replace(/\s+/g, " ").trim();
 

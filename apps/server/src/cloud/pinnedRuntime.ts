@@ -131,6 +131,8 @@ const isTransientDownloadFailure = (
   if (error._tag === "TimeoutError") return true;
   // Body bytes are read raw, so a DecodeError is a body that failed after the host answered.
   if (error.reason._tag === "DecodeError") return true;
+  // DNS and connection failures carry no response, and often clear within seconds.
+  if (error.reason._tag === "TransportError") return true;
   const status = error.response?.status;
   return status !== undefined && (status >= 500 || status === 429 || status === 408);
 };
@@ -305,7 +307,8 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
     .writeFile(archivePath, archive)
     .pipe(
       Effect.mapError(
-        (cause) => new PinnedRuntimeInstallError({ step: "writing the zerocode release archive", cause }),
+        (cause) =>
+          new PinnedRuntimeInstallError({ step: "writing the zerocode release archive", cause }),
       ),
     );
   input.onProgress?.({ stage: "extract" });

@@ -99,6 +99,7 @@ const withScratch = <A, E>(
     E,
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
+    | GitWorkflow.GitWorkflowService
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -363,6 +364,30 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
   ),
 );
 
+it.effect(
+  "does not give a Scratch thread a folder inside a repository that contains the data folder",
+  () =>
+    withScratch(({ baseDir }) =>
+      Effect.gen(function* () {
+        const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
+        const { projectId } = yield* scratch.ensureScratchProject;
+        // Someone runs `git init` in a folder above the data folder, such as the home folder.
+        yield* git(baseDir, ["init", "--quiet"]);
+
+        const folder = yield* scratch.folderForThread({
+          projectId,
+          threadId: ThreadId.make("thread-after-home-git-init"),
+          text: "Summarize this",
+        });
+
+        if (Option.isSome(folder)) {
+          assert.notEqual(yield* gitWorkflow.repositoryRoot(folder.value), baseDir);
+        }
+      }),
+    ),
+);
+
 it.effect("leaves threads in other projects alone", () =>
   withScratch(({ baseDir }) =>
     Effect.gen(function* () {
@@ -503,6 +528,12 @@ it.effect("starts a named project as a committed repository, and suffixes a take
           "main",
         );
         assert.equal(yield* gitOutput(first.workspaceRoot, ["status", "--porcelain"]), "");
+
+        // The first project still owns its path after its folder is deleted from disk.
+        yield* fileSystem.remove(first.workspaceRoot, { recursive: true });
+        const third = yield* folders.createNamedProject({ name: "Pinball Stats" });
+        assert.equal(third.workspaceRoot, path.join(root, "pinball-stats-3"));
+        assert.isFalse(yield* fileSystem.exists(first.workspaceRoot));
       }),
     ),
   ),

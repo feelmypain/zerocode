@@ -301,6 +301,19 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return (yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory));
   });
 
+  // install creates versions/ before downloading, so a failed install can leave it empty with nothing to remove.
+  // A directory that exists but cannot be listed still counts: remove() restores access before deleting it.
+  const holdsManagedRuntime = Effect.gen(function* () {
+    if (yield* hasSymlinkedManagedRoot) return true;
+    if (!(yield* fs.exists(managedDirectory))) return false;
+    const entries = yield* fs.readDirectory(managedDirectory).pipe(Effect.option);
+    if (Option.isNone(entries)) return true;
+    if (entries.value.some((entry) => entry !== "versions")) return true;
+    if (!(yield* fs.exists(versionsDirectory))) return false;
+    const versions = yield* fs.readDirectory(versionsDirectory).pipe(Effect.option);
+    return Option.isNone(versions) || versions.value.length > 0;
+  });
+
   const ensureRealManagedRoot = Effect.fn("AntigravityInstallation.ensureRealManagedRoot")(
     function* (operation: "install" | "activate" | "resolve") {
       if (yield* hasSymlinkedManagedRoot) {
@@ -777,7 +790,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                     // Stop PyInstaller's tree before ACP closes pipes; after launcher exit, taskkill cannot reach children holding DLLs open.
                     yield* Scope.addFinalizer(
                       validationScope,
-                      child.kill({ forceKillAfter: "1 second" }).pipe(Effect.orDie),
+                      child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore),
                     );
                     return child;
                   }),
@@ -1474,7 +1487,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
 
   yield* Effect.gen(function* () {
-    const canRemove = (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
+    const canRemove = yield* holdsManagedRuntime;
     yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
     if (!(yield* fs.exists(activePath))) return;
     yield* gate.withPermit(
@@ -1482,12 +1495,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         "activate",
         Effect.gen(function* () {
           if (!(yield* fs.exists(activePath))) {
-            const exists =
-              (yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory));
-            yield* SubscriptionRef.update(state, (current) => ({
-              ...current,
-              canRemove: exists,
-            }));
+            const canRemove = yield* holdsManagedRuntime;
+            yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
             return;
           }
           yield* ensureRealManagedRoot("activate");

@@ -351,6 +351,8 @@ export async function readServiceEnvironment(
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return environment;
     throw cause;
   }
+  // Windows PowerShell 5.1 saves UTF-8 with a byte order mark; the CLI's TextDecoder drops it too.
+  if (contents.startsWith("\uFEFF")) contents = contents.slice(1);
   for (const [name, value] of Object.entries(NodeUtil.parseEnv(contents))) {
     if (
       /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&
@@ -804,7 +806,8 @@ async function terminateChild(
 }
 
 /** Task Scheduler names are machine-wide, so each Windows account runs its own task. */
-export const serviceTaskName = (domain: string, userName: string) => `zerocode-${domain}-${userName}`;
+export const serviceTaskName = (domain: string, userName: string) =>
+  `zerocode-${domain}-${userName}`;
 
 export const serviceLauncherLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_LAUNCHER_LOCK_FILE);
@@ -1614,7 +1617,9 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
       state = adoptLegacyServiceState(contents);
       if (state === undefined) throw new Error("Service state is invalid or unsupported.");
       if (!(await runtimeExists(baseDir, state.activeVersion))) {
-        throw new Error(`Selected zerocode@${state.activeVersion} runtime is missing or incomplete.`);
+        throw new Error(
+          `Selected zerocode@${state.activeVersion} runtime is missing or incomplete.`,
+        );
       }
     }
     const serviceUnit = await serviceUnitFromEnvironment(managerEnvironment);

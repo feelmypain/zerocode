@@ -21,7 +21,10 @@ import {
   ZEROCODE_PROJECT_FILE_NAME,
 } from "@zerocode/contracts";
 import { resolveProjectSettings } from "@zerocode/shared/projectSettings";
-import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@zerocode/shared/git";
+import {
+  flattenTemporaryWorktreeBranchName,
+  isTemporaryWorktreeBranch,
+} from "@zerocode/shared/git";
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import { windowsSystem32Path } from "@zerocode/shared/windowsSystem";
 import * as KeyedLock from "@zerocode/shared/KeyedLock";
@@ -671,8 +674,12 @@ const make = Effect.gen(function* () {
     branch: string,
     names: ReadonlyArray<ReadonlyArray<string>>,
   ) => {
+    // A branch named like a parent path blocks every suffix beneath it, so flatten to a sibling.
+    const desired = names.some((list) => list.some((existing) => branch.startsWith(`${existing}/`)))
+      ? branch.replaceAll("/", "-")
+      : branch;
     for (let attempt = 1; attempt <= BRANCH_NAME_ATTEMPTS; attempt++) {
-      const candidate = attempt === 1 ? branch : `${branch}-${attempt}`;
+      const candidate = attempt === 1 ? desired : `${desired}-${attempt}`;
       if (!names.some((list) => list.some((existing) => collides(existing, candidate))))
         return Effect.succeed(candidate);
     }
@@ -693,31 +700,41 @@ const make = Effect.gen(function* () {
     startFromOrigin: boolean,
     baseBranch?: string,
   ) {
-    // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
-    const wanted = baseBranch?.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
+    const startAt = Effect.fnUntraced(function* (branchName: string | null | undefined) {
+      // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
+      if (!branchName || branchName === "HEAD") return null;
+      const localRef = `refs/heads/${branchName}`;
+      const local = yield* git.hasCommit({ cwd, refName: localRef });
+      if (
+        !local &&
+        !(yield* git.remoteBranchExists({ cwd, remoteName: "origin", refName: branchName }))
+      ) {
+        return null;
+      }
+
+      // A local branch named origin/topic can have an entirely different upstream.
+      if (startFromOrigin && (local || (yield* git.remoteExists({ cwd, remoteName: "origin" })))) {
+        const fetched = yield* git.fetchWorktreeBaseCommit({
+          cwd,
+          refName: branchName,
+          ...(local ? {} : { remote: { remoteName: "origin", branchName } }),
+        });
+        if (fetched) {
+          return {
+            refName: fetched.commitSha,
+            baseRefName: `refs/remotes/${fetched.remoteRefName}`,
+          };
+        }
+      }
+      const refName = local ? localRef : `refs/remotes/origin/${branchName}`;
+      return { refName, baseRefName: refName };
+    });
+    const wanted = baseBranch?.replace(/^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");
+    const selected = yield* startAt(wanted);
+    if (selected) return selected;
     const defaultBranch =
-      wanted !== undefined &&
-      wanted !== "" &&
-      wanted !== "HEAD" &&
-      ((yield* git.hasCommit({ cwd, refName: `refs/heads/${wanted}` })) ||
-        (yield* git.hasCommit({ cwd, refName: `refs/remotes/origin/${wanted}` })))
-        ? wanted
-        : ((yield* gitDriver.resolveDefaultBranchName(cwd, "origin")) ??
-          (yield* git.currentBranch(cwd)));
-    let baseRef = "HEAD";
-    if (defaultBranch !== null) {
-      if (yield* git.hasCommit({ cwd, refName: `refs/heads/${defaultBranch}` }))
-        baseRef = defaultBranch;
-      else if (yield* git.hasCommit({ cwd, refName: `refs/remotes/origin/${defaultBranch}` }))
-        baseRef = `origin/${defaultBranch}`;
-    }
-    const remoteBase =
-      startFromOrigin && baseRef !== "HEAD"
-        ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef })
-        : null;
-    return remoteBase === null
-      ? { refName: baseRef, baseRefName: baseRef }
-      : { refName: remoteBase.commitSha, baseRefName: `refs/remotes/${remoteBase.remoteRefName}` };
+      (yield* gitDriver.resolveDefaultBranchName(cwd, "origin")) ?? (yield* git.currentBranch(cwd));
+    return (yield* startAt(defaultBranch)) ?? { refName: "HEAD", baseRefName: "HEAD" };
   });
 
   /**
@@ -1601,33 +1618,43 @@ const make = Effect.gen(function* () {
     recreate,
   }) {
     const restoreFailed = fail("create", "Could not restore the worktrees");
-    // A project that lays its own folder out rebuilds it; whatever is still missing after that
-    // comes back as a plain checkout below.
-    const config = yield* projectFile(taskFolder.projectRoot);
-    // A package manager may replace an excluded dependency's worktree with its own clone. The
-    // thread resumes without it instead of refusing the clone, unless the project tracks it by hand.
-    const ignored = (config?.ignoreRepositories ?? []).map((entry) =>
-      path.resolve(taskFolder.projectRoot, entry),
+    const unlinked = yield* Effect.filter(taskFolder.repositories, (repository) =>
+      linkedGitDir(repository).pipe(Effect.map((gitDir) => gitDir === null)),
     );
-    const cloned = yield* Effect.filter(taskFolder.repositories, (repository) =>
-      ignored.some((root) => isWithinRoot(path, repository.repositoryPath, root)) &&
-      isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) &&
-      isWithinRoot(path, repository.worktreePath, taskFolder.projectPath)
-        ? fileSystem.lstat(path.join(repository.worktreePath, ".git")).pipe(
-            Effect.map((stat) => stat.type === "Directory"),
-            Effect.orElseSucceed(() => false),
-          )
-        : Effect.succeed(false),
+    // A found repository can be deleted from the project, or a package manager can replace its
+    // worktree with a clone. The thread resumes without it, unless the project tracks it by hand.
+    const dead = yield* Effect.filter(
+      unlinked,
+      Effect.fnUntraced(function* (repository) {
+        if (
+          !isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) ||
+          !isWithinRoot(path, repository.worktreePath, taskFolder.projectPath)
+        )
+          return false;
+        const sourceExists = yield* fileSystem
+          .exists(path.join(repository.repositoryPath, ".git"))
+          .pipe(Effect.orElseSucceed(() => true));
+        // With the whole project gone, as on an unplugged drive, nothing says this one was deleted.
+        if (!sourceExists)
+          return yield* taskFolder.projectIsWorktree
+            ? isRepository(taskFolder.projectRoot)
+            : exists(taskFolder.projectRoot);
+        const cloned = yield* fileSystem.lstat(path.join(repository.worktreePath, ".git")).pipe(
+          Effect.map((stat) => stat.type === "Directory"),
+          Effect.orElseSucceed(() => false),
+        );
+        return cloned && (yield* isRepository(repository.worktreePath));
+      }),
     );
     let repositories = taskFolder.repositories;
-    if (cloned.length > 0) {
+    if (dead.length > 0) {
       const project = yield* readProject("create", taskFolder.projectId);
       const explicit = new Set(
         project.trackedFolders
           .filter((folder) => !folder.discovered)
           .map((folder) => path.resolve(folder.path)),
       );
-      const stale = cloned.filter(
+      const stale = dead.filter(
         (repository) => !explicit.has(path.resolve(repository.repositoryPath)),
       );
       if (stale.length > 0) {
@@ -1635,6 +1662,8 @@ const make = Effect.gen(function* () {
         yield* store.put({ ...taskFolder, repositories });
       }
     }
+    // A project that lays its own folder out rebuilds it; whatever is still missing after that
+    // comes back as a plain checkout below.
     const present = yield* Effect.forEach(
       [taskFolder.projectPath, ...repositories.map((entry) => entry.worktreePath)],
       exists,
@@ -1691,7 +1720,12 @@ const make = Effect.gen(function* () {
         ...repositories.map((repository) => repository.repositoryPath),
       ]).pipe(Effect.mapError(restoreFailed));
     }
-    for (const repository of repositories.toSorted(
+    // Only a layout command can have changed the worktrees found linked above.
+    const unchecked =
+      layout === null
+        ? repositories.filter((repository) => unlinked.includes(repository))
+        : repositories;
+    for (const repository of unchecked.toSorted(
       (left, right) => depth(left.worktreePath) - depth(right.worktreePath),
     )) {
       yield* recreateMissing(repository);

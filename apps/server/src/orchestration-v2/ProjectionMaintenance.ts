@@ -56,6 +56,7 @@ const RETAINED_EVENT_HISTORY = Duration.days(1);
 // Small pages bound work on the reader worker and synchronous fallback.
 const PAGE_SIZE = 50;
 const REFERENCE_SCAN_WINDOW = 1000;
+const HEAD_SCAN_STREAMS = 500;
 // Bounds how long one purge statement holds the writer: on a real database a 500-row batch of
 // turn items took about 400 ms, index and count-trigger work included.
 const PURGE_BATCH_SIZE = 50;
@@ -150,23 +151,71 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     ) {
       const referenced = yield* readPromptReferences(throughSequence, head, betweenPages);
       // Stream heads at or below the boundary are kept, so the anchors they borrow must stay too.
-      const keptHeadReferences = yield* sql<{ readonly prompt_sequence: number }>`
-        SELECT json_extract(event.payload_json, '$.promptSequence') AS prompt_sequence
-        FROM (
-          SELECT MAX(sequence) AS sequence FROM orchestration_events
-          GROUP BY aggregate_kind, stream_id
-        ) AS heads
-        JOIN orchestration_events AS event ON event.sequence = heads.sequence
-        WHERE heads.sequence <= ${throughSequence}
-          AND event.event_type IN ('subagent.updated', 'turn-item.updated')
-          AND json_type(event.payload_json, '$.promptSequence') = 'integer'
-      `.pipe(NodeSqliteClient.readOnly);
-      for (const row of keptHeadReferences) referenced.add(row.prompt_sequence);
-      yield* betweenPages;
+      // Walks streams in descending key order, one index seek per stream landing on its head, so
+      // each page stays bounded however long or many the streams are. A later page's seed row is
+      // only the cursor: its NULL sequence joins no event.
+      let below: { readonly kind: string; readonly stream: string } | undefined;
+      while (true) {
+        const start = below
+          ? sql`SELECT ${below.kind}, ${below.stream}, NULL, 0`
+          : sql`
+              SELECT aggregate_kind, stream_id, sequence, 1 FROM (
+                SELECT aggregate_kind, stream_id, sequence FROM orchestration_events
+                ORDER BY aggregate_kind DESC, stream_id DESC, sequence DESC
+                LIMIT 1
+              )
+            `;
+        const heads = yield* sql<{
+          readonly aggregate_kind: string;
+          readonly stream_id: string;
+          readonly prompt_sequence: number | null;
+        }>`
+          WITH RECURSIVE heads(aggregate_kind, stream_id, sequence, n) AS (
+            ${start}
+            UNION ALL
+            SELECT event.aggregate_kind, event.stream_id, event.sequence, heads.n + 1
+            FROM heads
+            JOIN orchestration_events AS event ON event.sequence = coalesce(
+              (
+                SELECT sequence FROM orchestration_events
+                WHERE aggregate_kind = heads.aggregate_kind AND stream_id < heads.stream_id
+                ORDER BY stream_id DESC, sequence DESC
+                LIMIT 1
+              ),
+              (
+                SELECT sequence FROM orchestration_events
+                WHERE aggregate_kind < heads.aggregate_kind
+                ORDER BY aggregate_kind DESC, stream_id DESC, sequence DESC
+                LIMIT 1
+              )
+            )
+            WHERE heads.n < ${HEAD_SCAN_STREAMS}
+          )
+          SELECT
+            event.aggregate_kind,
+            event.stream_id,
+            CASE
+              WHEN event.sequence <= ${throughSequence}
+                AND event.event_type IN ('subagent.updated', 'turn-item.updated')
+                AND json_type(event.payload_json, '$.promptSequence') = 'integer'
+              THEN json_extract(event.payload_json, '$.promptSequence')
+            END AS prompt_sequence
+          FROM heads
+          JOIN orchestration_events AS event ON event.sequence = heads.sequence
+          ORDER BY heads.n
+        `.pipe(NodeSqliteClient.readOnly);
+        for (const row of heads) {
+          if (row.prompt_sequence !== null) referenced.add(row.prompt_sequence);
+        }
+        yield* betweenPages;
+        const last = heads.at(-1);
+        if (last === undefined || heads.length < HEAD_SCAN_STREAMS) break;
+        below = { kind: last.aggregate_kind, stream: last.stream_id };
+      }
       let referencesThrough = head;
       let deleted = 0;
-      let cursor = 0;
-      while (cursor < throughSequence) {
+      let cursor = throughSequence + 1;
+      while (cursor > 1) {
         const rows = yield* sql<{ readonly sequence: number; readonly prunable: number }>`
           SELECT
             event.sequence,
@@ -181,9 +230,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               ELSE 1
             END AS prunable
           FROM orchestration_events AS event
-          WHERE event.sequence > ${cursor}
-            AND event.sequence <= ${throughSequence}
-          ORDER BY event.sequence ASC
+          WHERE event.sequence < ${cursor}
+          -- Newest first: a row borrowing its prompt goes before the anchor it borrows from.
+          ORDER BY event.sequence DESC
           LIMIT ${PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
         const candidates = rows.filter((row) => row.prunable === 1).map((row) => row.sequence);
@@ -222,7 +271,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         // Rest after every page, including the last, so the next loop starts a fresh slice.
         yield* betweenPages;
         if (rows.length < PAGE_SIZE) break;
-        cursor = rows.at(-1)?.sequence ?? throughSequence;
+        cursor = rows.at(-1)?.sequence ?? 1;
       }
       return deleted;
     });

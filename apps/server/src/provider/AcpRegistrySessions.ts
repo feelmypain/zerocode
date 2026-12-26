@@ -11,6 +11,7 @@ import {
 } from "@zerocode/contracts";
 import * as AcpRegistryRuntimeCoordinator from "@zerocode/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as IdAllocator from "@zerocode/provider-core/server/IdAllocator";
+import * as NodeSqliteClient from "@zerocode/shared/nodeSqliteClient";
 import type { ProviderInstance } from "@zerocode/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -87,11 +88,14 @@ const make = Effect.gen(function* () {
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
       WHERE provider.driver = ${input.driver}
         AND provider.provider_instance_id = ${input.instanceId}
+        -- Both terms must match Migration 120's index or SQLite scans every provider thread.
+        AND json_valid(provider.payload_json)
         AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') = ${input.sessionId}
         AND thread.deleted_at IS NULL
       ORDER BY thread.updated_at DESC
       LIMIT 1
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.mapError(
         (cause) =>
           new AcpRegistryOperationError({

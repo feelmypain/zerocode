@@ -34,7 +34,9 @@ const withStore = <A, E>(
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "zerocode-workflow-store-" });
+    const directory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "zerocode-workflow-store-",
+    });
     const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
     const migrated = Layer.effectDiscard(
       Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
@@ -831,6 +833,8 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         untold: store.untold,
         waitsToWake: store.waitsToWake,
         pruneSkipped: store.pruneSkipped(1, 100),
+        orphans: store.orphans,
+        cancelsCutShort: store.cancelsCutShort("end"),
       };
       const plans: Record<string, ReadonlyArray<string>> = {};
       for (const [name, read] of Object.entries(reads)) {
@@ -850,6 +854,11 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         const scans = plan.filter((detail) => /^SCAN (workflow_runs|c|r)$/.test(detail));
         assert.deepStrictEqual(scans, [], `${name}: ${JSON.stringify(plan)}`);
       }
+      // Steps outnumber runs and have only their key, so scanning that index reads every step.
+      assert.isFalse(
+        plans.cancelsCutShort!.some((detail) => detail.startsWith("SCAN workflow_steps")),
+        JSON.stringify(plans.cancelsCutShort),
+      );
       // A list of one status comes in index order, with no sort of every run of that status.
       assert.isFalse(
         plans.listOfStatus!.some((detail) => detail.includes("TEMP B-TREE")),

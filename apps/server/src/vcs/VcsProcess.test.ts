@@ -149,6 +149,19 @@ describe("VcsProcess.run", () => {
       }),
   );
 
+  it("stops Git discovery at the ZeroCode home and keeps the user's own ceilings", () => {
+    expect(VcsProcess.ceilingDirectoriesEnv({}, "/home/me/.zerocode", "linux")).toEqual({
+      GIT_CEILING_DIRECTORIES: "/home/me/.zerocode",
+    });
+    expect(
+      VcsProcess.ceilingDirectoriesEnv(
+        { GIT_CEILING_DIRECTORIES: "D:\\work" },
+        "C:\\zerocode",
+        "win32",
+      ),
+    ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\zerocode;D:\\work" });
+  });
+
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
   it.effect("reads Git failures in English when Git would follow the system language", () =>
     Effect.gen(function* () {
