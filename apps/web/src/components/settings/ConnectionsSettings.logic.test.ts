@@ -65,6 +65,15 @@ describe("parseManualDesktopSshTarget", () => {
       "SSH port must be between 1 and 65535.",
     );
   });
+
+  it.each([
+    ["ssh://dev@devbox:2222", { hostname: "devbox", username: "dev", port: 2222 }],
+    ["ssh://dev%40corp@devbox/", { hostname: "devbox", username: "dev@corp", port: null }],
+    ["SSH://[::1]:22", { hostname: "::1", username: null, port: 22 }],
+    ["dev%40corp@devbox", { hostname: "devbox", username: "dev%40corp", port: null }],
+  ])("reads the address %s", (host, expected) => {
+    expect(parseManualDesktopSshTarget({ host, username: "", port: "" })).toMatchObject(expected);
+  });
 });
 
 describe("resolveCurrentOriginPairingUrl", () => {

@@ -60,7 +60,8 @@ export interface KeybindingRow {
   readonly isUnassigned: boolean;
   readonly defaultKey: string | null;
   readonly defaultWhen: string;
-  readonly binding: ResolvedKeybindingRule;
+  /** Null for a command that has no shortcut at all. */
+  readonly binding: ResolvedKeybindingRule | null;
   readonly conflicts: ReadonlyArray<string>;
   readonly previewLabels: ReadonlyArray<string>;
 }
@@ -238,6 +239,7 @@ export function keybindingConflictLabels(
   for (const candidate of rows) {
     if (
       candidate.id !== input.rowId &&
+      candidate.binding &&
       shortcutConflictKey(candidate.binding.shortcut, platform) === conflictKey &&
       conflictsWithWhen(candidate.when, input.when)
     ) {
@@ -346,6 +348,25 @@ export function buildKeybindingRows(
       binding,
       conflicts: [],
       previewLabels: [...previewLabels[index]!],
+    });
+  }
+  // List commands with no shortcut so search finds them and they can be assigned in place.
+  const boundCommands = new Set(keybindings.map((binding) => binding.command));
+  for (const command of STATIC_KEYBINDING_COMMANDS) {
+    if (boundCommands.has(command)) continue;
+    const id = keybindingRowId(command, "", "");
+    rowsById.set(id, {
+      id,
+      command,
+      key: "",
+      when: "",
+      source: "Default",
+      isUnassigned: true,
+      defaultKey: null,
+      defaultWhen: "",
+      binding: null,
+      conflicts: [],
+      previewLabels: [],
     });
   }
   const rows = [...rowsById.values()];

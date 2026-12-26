@@ -11,6 +11,7 @@ import { resolveShortcutCommand } from "../../keybindings";
 import {
   buildKeybindingRows,
   buildWhenVariableOptions,
+  filterKeybindingRows,
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
   parseWhenExpressionDraft,
@@ -19,6 +20,10 @@ import {
   unknownWhenVariables,
   whenAstToExpression,
 } from "./KeybindingsSettings.logic";
+
+function buildBoundRows(...args: Parameters<typeof buildKeybindingRows>) {
+  return buildKeybindingRows(...args).filter((row) => row.binding !== null);
+}
 
 describe("KeybindingsSettings.logic", () => {
   it("keeps sibling row identities when a saved binding moves to the end", () => {
@@ -78,7 +83,7 @@ describe("KeybindingsSettings.logic", () => {
       { command: "terminal.toggle", key: "mod+j", when: "terminalFocus" },
       { command: "chat.new", key: "mod+esc", when: "terminalFocus" },
     ]);
-    const rows = buildKeybindingRows(bindings);
+    const rows = buildBoundRows(bindings);
     expect(rows.map(({ command, key, when }) => ({ command, key, when }))).toEqual([
       { command: "chat.new", key: "mod+esc", when: "terminalFocus" },
       { command: "terminal.toggle", key: "mod+esc", when: "terminalFocus" },
@@ -87,7 +92,7 @@ describe("KeybindingsSettings.logic", () => {
     ]);
     expect(new Set(rows.map((row) => row.id)).size).toBe(4);
     expect(rows.find((row) => row.command === "chat.new")?.conflicts).toEqual(["Terminal: Toggle"]);
-    expect(buildKeybindingRows(bindings.slice(1)).map((row) => row.id)).toEqual(
+    expect(buildBoundRows(bindings.slice(1)).map((row) => row.id)).toEqual(
       rows.map((row) => row.id),
     );
   });
@@ -105,7 +110,7 @@ describe("KeybindingsSettings.logic", () => {
       { command: "chat.new", key: "mod+l", when: "terminalFocus" },
       { command: "terminal.toggle", key: "mod+l" },
     ]);
-    const rows = buildKeybindingRows(bindings, "MacIntel");
+    const rows = buildBoundRows(bindings, "MacIntel");
     expect(rows.filter((row) => row.previewLabels.length === 0).map((row) => row.binding)).toEqual([
       bindings[8],
       bindings[2],
@@ -126,7 +131,7 @@ describe("KeybindingsSettings.logic", () => {
     for (const command of ["composer.sendAlternate", "composer.sendBackground"] as const) {
       const binding = compileResolvedKeybindingsConfig([{ command, key: "mod+enter" }]);
       const labels = (mode: "enter" | "mod-enter" | "mod-enter-multiline") =>
-        buildKeybindingRows(binding, "Win32", mode)[0]?.previewLabels;
+        buildBoundRows(binding, "Win32", mode)[0]?.previewLabels;
       expect(labels("enter")).toEqual(["Ctrl+Enter"]);
       expect(labels("mod-enter")).toEqual(["Ctrl+Shift+Enter"]);
       expect(labels("mod-enter-multiline")).toEqual(["Ctrl+Enter", "Ctrl+Shift+Enter"]);
@@ -356,7 +361,7 @@ describe("KeybindingsSettings.logic", () => {
   });
 
   it("reports conflicting shortcuts that share an active when context", () => {
-    const rows = buildKeybindingRows([
+    const config = [
       {
         command: "chat.new",
         shortcut: {
@@ -387,19 +392,21 @@ describe("KeybindingsSettings.logic", () => {
           node: { type: "identifier", name: "terminalFocus" },
         },
       },
-    ] satisfies ResolvedKeybindingsConfig);
+    ] as const satisfies ResolvedKeybindingsConfig;
+    const rows = buildKeybindingRows(config);
+    const chatNew = rows.find((row) => row.command === "chat.new");
 
-    expect(rows[0]?.conflicts).toEqual(["Chat: New Local"]);
+    expect(chatNew?.conflicts).toEqual(["Chat: New Local"]);
     const disabledRows = buildKeybindingRows([
-      rows[0]!.binding,
-      { ...rows[1]!.binding, whenAst: { type: "identifier", name: "false" } },
+      config[0],
+      { ...config[1], whenAst: { type: "identifier", name: "false" } },
     ]);
     expect(disabledRows.find((row) => row.when === "false")?.previewLabels).toEqual([]);
-    expect(disabledRows.map((row) => row.conflicts)).toEqual([[], []]);
+    expect(disabledRows.flatMap((row) => row.conflicts)).toEqual([]);
 
     expect(
       keybindingConflictLabels(rows, {
-        rowId: rows[0]?.id ?? "",
+        rowId: chatNew?.id ?? "",
         key: "mod+n",
         when: "",
       }),
@@ -437,6 +444,16 @@ describe("KeybindingsSettings.logic", () => {
       "Linux x86_64",
     );
 
-    expect(rows.map((row) => row.conflicts)).toEqual([[], []]);
+    expect(rows.flatMap((row) => row.conflicts)).toEqual([]);
+  });
+
+  it("lists commands without a shortcut so search can find them", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([{ command: "chat.new", key: "mod+k" }]),
+    );
+    expect(filterKeybindingRows(rows, "thread.toggleRead")).toMatchObject([
+      { command: "thread.toggleRead", isUnassigned: true, binding: null },
+    ]);
+    expect(rows.filter((row) => row.command === "chat.new")).toHaveLength(1);
   });
 });
