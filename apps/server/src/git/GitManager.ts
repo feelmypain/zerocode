@@ -160,6 +160,7 @@ export interface GitCreatePullRequestResult {
   readonly baseBranch: string;
   readonly headBranch: string;
   readonly title: string;
+  readonly isDraft?: boolean;
 }
 
 export class GitManager extends Context.Service<
@@ -553,7 +554,7 @@ function toPullRequestInfo(summary: ChangeRequest): PullRequestInfo {
     headRefName: summary.headRefName,
     ...(summary.headSha !== undefined ? { headSha: summary.headSha } : {}),
     state: summary.state ?? "open",
-    ...(summary.isDraft === true ? { isDraft: true } : {}),
+    ...(summary.isDraft !== undefined ? { isDraft: summary.isDraft } : {}),
     closedAt: summary.closedAt ?? null,
     mergedAt: summary.mergedAt ?? null,
     updatedAt: summary.updatedAt,
@@ -2949,6 +2950,7 @@ export const make = Effect.gen(function* () {
       baseBranch: created.baseRefName,
       headBranch: created.headRefName,
       title: created.title,
+      ...(created.isDraft === undefined ? {} : { isDraft: created.isDraft }),
     };
   });
 
@@ -3142,6 +3144,7 @@ export const make = Effect.gen(function* () {
       baseBranch: created?.baseRefName ?? baseBranch,
       headBranch: created?.headRefName ?? branch,
       title: created?.title ?? input.title,
+      ...(created?.isDraft === undefined ? {} : { isDraft: created.isDraft }),
     };
   });
 
@@ -3209,7 +3212,7 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const opening =
       input.private === true ? openPrivatePullRequest(input) : pushAndOpenPullRequest(input);
-    const result = yield* input.pushHooks === undefined
+    const result: GitCreatePullRequestResult = yield* input.pushHooks === undefined
       ? opening
       : opening.pipe(
           Effect.provideService(
@@ -3221,6 +3224,7 @@ export const make = Effect.gen(function* () {
         );
     const openedAsDraft =
       result.status === "created" &&
+      result.isDraft !== false &&
       (yield* sourceControlProvider(input.cwd)).createsDraftChangeRequests === true;
     if (input.draft === true && !openedAsDraft && !(yield* draftOpened(input, result))) {
       // A retry finds the open PR and drafts it then.

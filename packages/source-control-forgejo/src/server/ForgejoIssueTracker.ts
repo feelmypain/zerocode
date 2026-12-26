@@ -20,6 +20,7 @@ import {
 } from "@zerocode/source-control-core/server/IssueTracker";
 
 import * as ForgejoCli from "./ForgejoCli.ts";
+import { isForgejoWipTitle } from "./forgejoPullRequests.ts";
 import {
   ForgejoIssue,
   ForgejoIssueConfig,
@@ -387,7 +388,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                   : pull.state === "closed"
                     ? ("closed" as const)
                     : ("open" as const),
-                isDraft: pull.draft ?? false,
+                isDraft: pull.draft ?? isForgejoWipTitle(pull.title),
                 // Forgejo's timeline cites the pull request without saying whether it closes the issue.
                 closesIssue: false,
               },
@@ -459,17 +460,26 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 getIssue(input, "getIssue", path),
                 getRepository(input, "getIssue"),
                 getViewer(input, "getIssue"),
-                readEveryPage(input, "getIssue", `${path}/timeline`, ForgejoTimelineEntry),
+                // Forgejo sends null for an event it cannot render, such as a reference to a deleted issue.
+                readEveryPage(
+                  input,
+                  "getIssue",
+                  `${path}/timeline`,
+                  Schema.NullOr(ForgejoTimelineEntry),
+                ).pipe(Effect.map((rows) => rows.filter((row) => row !== null))),
                 readArray(input, "getIssue", `${path}/reactions`, ForgejoReaction),
               ],
               { concurrency: 3 },
             ),
           ),
           Effect.flatMap(([issue, repository, viewer, timeline, reactions]) =>
-            Effect.all([
-              commentsPage(input, "getIssue", issuePath(input.scope, issue.number), 1, viewer),
-              linkedPullRequests(input, timeline),
-            ]).pipe(
+            Effect.all(
+              [
+                commentsPage(input, "getIssue", issuePath(input.scope, issue.number), 1, viewer),
+                linkedPullRequests(input, timeline),
+              ],
+              { concurrency: 2 },
+            ).pipe(
               Effect.map(([conversation, links]) => ({
                 ...forgejoIssue(issue),
                 body: issue.body ?? "",

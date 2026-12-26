@@ -41,6 +41,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  PullRequestOperationError,
   RunId,
   SourceControlProviderError as SourceControlProviderFailure,
   TextGenerationError,
@@ -5658,6 +5659,30 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ),
       ).toEqual([true]);
       expect(newActions).toEqual([]);
+
+      // A host that opened it ready all the same is asked to draft it, and says why it cannot.
+      const nonDraftCreated = yield* makeManager({
+        providerScenario: { prListSequence: [[], [{ ...open, isDraft: false }]] },
+        pullRequests: {
+          runAction: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "runAction",
+                detail: "This Forgejo server does not treat the WIP title prefix as a draft.",
+              }),
+            ),
+        },
+      });
+      const notDrafted = yield* Effect.flip(
+        nonDraftCreated.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          draft: true,
+        }),
+      );
+      expect(notDrafted.message).toContain("does not treat the WIP title prefix as a draft");
     }),
   );
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestSourceControlHost from "@zerocode/source-control-testing/TestSourceControlHost";
 
@@ -155,7 +157,80 @@ function tracker(
   );
 }
 
+const TARGET = { cwd: "/w", host: "forgejo.test:3000", scope: "acme/web", key: "42" };
+
 describe("ForgejoIssueTracker", () => {
+  // Forgejo answers `null` for a timeline event whose referenced issue or comment is gone.
+  it.effect("reads an issue whose timeline holds a null entry", () =>
+    Effect.gen(function* () {
+      const api = yield* tracker((input) =>
+        input.path.startsWith("repos/acme/web/issues/42/timeline?")
+          ? {
+              stdout: input.path.endsWith("page=1")
+                ? encode([
+                    null,
+                    {
+                      id: 2,
+                      type: "comment",
+                      body: "Repro attached.",
+                      user: { login: "julius" },
+                      created_at: "2026-07-02T00:00:00Z",
+                    },
+                  ])
+                : "[]",
+            }
+          : answer(input.path),
+      );
+      const issue = yield* api.getIssue(TARGET);
+      expect(issue.key).toBe("42");
+    }),
+  );
+
+  it.effect("fetches comments and linked pull requests concurrently in getIssue", () =>
+    Effect.gen(function* () {
+      const commentsStarted = yield* Deferred.make<void>();
+      const pullStarted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const api = yield* ForgejoIssueTracker.make.pipe(
+        Effect.provide(
+          Layer.mock(ForgejoCli.ForgejoCli)({
+            api: (input) => {
+              const [route] = input.path.split("?");
+              const result = answer(input.path);
+              const output = TestSourceControlHost.processOutput(result.stdout, {
+                stderr: result.stderr ?? "",
+              });
+              const started =
+                route === "repos/acme/web/issues/42/comments"
+                  ? commentsStarted
+                  : route === "repos/acme/web/pulls/50"
+                    ? pullStarted
+                    : undefined;
+              if (started) {
+                return Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as(output),
+                );
+              }
+              return Effect.succeed(output);
+            },
+          }),
+        ),
+      );
+
+      const detailFiber = yield* Effect.forkChild(api.getIssue(TARGET), {
+        startImmediately: true,
+      });
+
+      yield* Effect.all([Deferred.await(commentsStarted), Deferred.await(pullStarted)], {
+        concurrency: "unbounded",
+      });
+      yield* Deferred.succeed(release, undefined);
+
+      yield* Fiber.join(detailFiber);
+    }),
+  );
+
   it.effect("joins the issue, timeline and conversation into the neutral issue shape", () =>
     Effect.gen(function* () {
       const hosts = new Set<string | undefined>();
@@ -163,12 +238,7 @@ describe("ForgejoIssueTracker", () => {
         hosts.add(input.host);
         return answer(input.path);
       });
-      const issue = yield* api.getIssue({
-        cwd: "/w",
-        host: "forgejo.test:3000",
-        scope: "acme/web",
-        key: "42",
-      });
+      const issue = yield* api.getIssue(TARGET);
       // The custom host and port reach the CLI, which resolves the login for them.
       expect([...hosts]).toEqual(["forgejo.test:3000"]);
       expect(issue).toMatchObject({
@@ -232,6 +302,23 @@ describe("ForgejoIssueTracker", () => {
           closesIssue: false,
         },
       ]);
+
+      // Servers omitting `draft` still mark WIP-titled linked PRs as drafts.
+      const legacyWipApi = yield* tracker((input) =>
+        input.path === "repos/acme/web/pulls/50"
+          ? {
+              stdout: encode({
+                number: 50,
+                title: "WIP: fix(web): keep composer focus",
+                html_url: "https://forgejo.test:3000/acme/web/pulls/50",
+                state: "open",
+                merged: false,
+              }),
+            }
+          : answer(input.path),
+      );
+      const legacyIssue = yield* legacyWipApi.getIssue(TARGET);
+      expect(legacyIssue.linkedPullRequests[0]?.isDraft).toBe(true);
     }),
   );
 
