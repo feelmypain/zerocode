@@ -2017,7 +2017,7 @@ export const makeThreadWindowReadStore = Effect.fn("ProjectionStore.makeThreadWi
       from: number,
       through: number,
     ) {
-      const [messages, renders, answerFiles] = yield* Effect.all([
+      const [messages, renderRows, answerFiles] = yield* Effect.all([
         sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
       FROM orchestration_v2_projection_messages AS message,
@@ -2025,8 +2025,8 @@ export const makeThreadWindowReadStore = Effect.fn("ProjectionStore.makeThreadWi
       WHERE message.thread_id = ${threadId}
         AND ${runOrdinalBetween("message.run_id", from, through)}
     `,
-        sql<{ payload_json: string }>`
-      SELECT item.payload_json
+        sql<{ rowid: number }>`
+      SELECT item.rowid AS rowid
       FROM orchestration_v2_projection_turn_items AS item
       WHERE item.thread_id = ${threadId}
         AND item.type = 'dynamic_tool'
@@ -2045,19 +2045,26 @@ export const makeThreadWindowReadStore = Effect.fn("ProjectionStore.makeThreadWi
         AND ${runOrdinalBetween("item.run_id", from, through)}
     `,
       ]);
+      // Any output that quotes a marker matches, such as source code an agent read, so the
+      // matches can total gigabytes. Read one at a time and keep only its ids.
+      const renders = yield* Effect.forEach(renderRows, ({ rowid }) =>
+        sql<{ payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_turn_items
+          WHERE rowid = ${rowid} AND thread_id = ${threadId}
+        `.pipe(
+          Effect.map((rows) =>
+            rows.flatMap((row) => {
+              const item = JSON.parse(row.payload_json) as Record<string, unknown>;
+              const toolName = typeof item.toolName === "string" ? item.toolName : null;
+              return threadHtmlRenderAttachmentIds(threadId, [{ toolName, output: item.output }]);
+            }),
+          ),
+        ),
+      );
       return [
         ...messages.map((row) => row.id),
         ...answerFiles.map((row) => row.id),
-        ...threadHtmlRenderAttachmentIds(
-          threadId,
-          renders.map((row) => {
-            const item = JSON.parse(row.payload_json) as Record<string, unknown>;
-            return {
-              toolName: typeof item.toolName === "string" ? item.toolName : null,
-              output: item.output,
-            };
-          }),
-        ),
+        ...renders.flat(),
       ];
     });
 

@@ -26,6 +26,7 @@ import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { removeEmptyDirectory } from "../vcs/removeEmptyDirectory.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailableError>()(
@@ -286,7 +287,7 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) => onError(folder.value, cause)),
       );
       if (!claimed) continue;
-      const release = fileSystem.remove(folder.value).pipe(Effect.ignoreCause);
+      const release = removeEmptyDirectory(folder.value).pipe(Effect.ignoreCause);
       const owned = yield* isOwned(folder.value).pipe(Effect.onError(() => release));
       if (!owned) return folder;
       yield* release;

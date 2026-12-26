@@ -2299,6 +2299,28 @@ it.effect("an agent's automatic send steers past another sender's queued message
         steered.map((text) => text.split("\n").at(-1)),
         ["urgent"],
       );
+
+      // Steady automatic sends must not hold back a queued turn forever.
+      yield* TestClock.adjust("5 minutes");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send-late"),
+        threadId,
+        messageId: MessageId.make("message:late"),
+        text: "late",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: active.id },
+        deliveryIntent: "auto",
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: ThreadId.make("thread:sender-c"),
+      });
+      yield* worker.drain();
+      assert.lengthOf(steered, 1);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => run.status),
+        ["running", "queued", "queued"],
+      );
     }).pipe(Effect.provide(layer));
   }),
 );

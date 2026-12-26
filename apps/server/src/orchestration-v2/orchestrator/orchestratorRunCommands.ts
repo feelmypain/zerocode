@@ -134,6 +134,8 @@ function withoutPreparationResult(
   return rest;
 }
 
+const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
+
 /** The selection the thread will be on once every queued run has started. */
 function queueTailModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
@@ -1482,7 +1484,9 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
       dispatchMode = { type: "queue_after_active" };
     }
     // An agent's automatic send must not overtake its own earlier message still queued
-    // (e.g. behind /compact), or the agent receives them out of send order.
+    // (e.g. behind /compact), or the agent receives them out of send order. Once any queued
+    // turn has waited too long, no agent's automatic send steers, so steady steers cannot
+    // keep the active run alive forever.
     if (
       command.deliveryIntent === "auto" &&
       command.createdBy === "agent" &&
@@ -1491,7 +1495,16 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
       const queuedRuns = projection.runs.filter(
         (run) => run.status === "queued" && run.queueHeld !== true,
       );
-      if (queuedRuns.length > 0) {
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      if (
+        queuedRuns.some(
+          (run) =>
+            run.steerWhenReadyRunId === undefined &&
+            now - DateTime.toEpochMillis(run.requestedAt) >= QUEUED_TURN_STEER_WINDOW_MS,
+        )
+      ) {
+        dispatchMode = { type: "queue_after_active" };
+      } else if (queuedRuns.length > 0) {
         const queuedMessages = yield* projectionStore
           .getMessagesById(
             command.threadId,
@@ -1920,7 +1933,11 @@ export function makeRunCommands(shared: OrchestratorShared, callbacks: RunComman
       !followsCurrentConversation(incomingMessage) &&
       !isBufferedProviderNotification(incomingMessage)
     ) {
-      modelSelection = queueTailModelSelection(projection);
+      const tail = queueTailModelSelection(projection);
+      // A queued run can name an instance removed from settings since; it fails when it starts.
+      modelSelection = (yield* providerAdapters.list()).includes(tail.instanceId)
+        ? tail
+        : projection.thread.modelSelection;
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // Client messages resume held queues; server continuations and scheduled tasks do not.
