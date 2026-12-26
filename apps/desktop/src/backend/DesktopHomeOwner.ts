@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Electron from "electron";
 import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -89,6 +90,22 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
   return Option.flatMap(raw, decodeHomeOwner).pipe(
     Option.filter((owner) => isProcessAlive(owner.pid)),
   );
+});
+
+export const TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE = 0;
+
+/** Offers to open without a local server while the background service owns this ZeroCode home. */
+export const serviceOwnedHomePrompt = (): Electron.MessageBoxOptions => ({
+  type: "warning",
+  message: m(msg("Turn off local environment?")),
+  detail: m(
+    msg(
+      "The background service is already running, so ZeroCode can't start its own server. The service keeps running, and you can connect to it in Settings → Environments.",
+    ),
+  ),
+  buttons: [m(msg("Turn off and open")), m(msg("Quit", { $context: "button, quits the app" }))],
+  defaultId: TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE,
+  cancelId: 1,
 });
 
 export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>

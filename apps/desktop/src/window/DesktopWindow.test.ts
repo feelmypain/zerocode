@@ -50,7 +50,7 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
@@ -136,12 +136,14 @@ function makeFakeBrowserWindow() {
     restore: vi.fn(),
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
+    setBounds: vi.fn(),
     setFullScreen: vi.fn(),
     setOpacity: vi.fn(),
     setTitle: vi.fn(),
     setTitleBarOverlay: vi.fn(),
     setWindowButtonPosition: vi.fn(),
     show: vi.fn(),
+    unmaximize: vi.fn(),
     webContents,
   };
 
@@ -155,6 +157,8 @@ function makeFakeBrowserWindow() {
     isMinimized: window.isMinimized,
     loadURL: window.loadURL,
     maximize: window.maximize,
+    setBounds: window.setBounds,
+    unmaximize: window.unmaximize,
     openDevTools: webContents.openDevTools,
     reload: webContents.reload,
     reloadIgnoringCache: webContents.reloadIgnoringCache,
@@ -1000,7 +1004,9 @@ describe("DesktopWindow", () => {
       yield* Effect.gen(function* () {
         const windows = yield* DesktopWindow.DesktopWindow;
         yield* windows.dispatchMenuAction("open-settings");
-        assert.deepEqual(main.send.mock.calls, [["desktop:menu-action", "open-settings"]]);
+        // Nothing listens in the new window yet, so its address carries the request.
+        assert.equal(main.send.mock.calls.length, 0);
+        assert.equal(main.loadURL.mock.lastCall?.[0], "zerocode-dev://app/#/settings");
         assert.equal(auxiliary.send.mock.calls.length, 0);
         assert.equal(yield* Ref.get(createCount), 1);
         assert.strictEqual(yield* windows.ensureMain, main.window);
@@ -1869,6 +1875,134 @@ describe("DesktopWindow", () => {
         assert.equal(yield* Ref.get(createCount), 1);
         assert.equal(fakeWindow.send.mock.calls.length, 0);
         assert.equal(onReveal.mock.calls.length, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("returns a restored Windows window to its display only while it is connected", () =>
+    Effect.gen(function* () {
+      const displayOne = { x: 0, y: 0, width: 1920, height: 1080 };
+      const displayTwo = { x: 1920, y: 0, width: 1920, height: 1080 };
+      const displayTwoNormalBounds = { x: 2330, y: 126, width: 1100, height: 780 };
+      const getAllDisplays = vi.mocked(Electron.screen.getAllDisplays);
+      const connect = (...displays: ReadonlyArray<typeof displayOne>) =>
+        getAllDisplays.mockReturnValue(
+          displays.map((bounds) => ({ bounds, workArea: bounds })) as unknown as Electron.Display[],
+        );
+      const fakeWindow = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "win32",
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const move = fakeWindow.windowListeners.get("move");
+        const minimize = fakeWindow.windowListeners.get("minimize");
+        const restore = fakeWindow.windowListeners.get("restore");
+        if (!move || !minimize || !restore) {
+          return yield* Effect.die("expected move, minimize, and restore listeners");
+        }
+        const afterRestoreEvent = Effect.callback<void>((resume) => {
+          setImmediate(() => resume(Effect.void));
+        });
+
+        connect(displayOne, displayTwo);
+        fakeWindow.isMaximized.mockReturnValue(true);
+        fakeWindow.getBounds.mockReturnValue(displayTwo);
+        fakeWindow.getNormalBounds.mockReturnValue(displayTwoNormalBounds);
+        move();
+        fakeWindow.isMinimized.mockReturnValue(true);
+        fakeWindow.getBounds.mockReturnValue({ x: -32000, y: -32000, width: 160, height: 28 });
+        minimize();
+
+        // Electron can emit move on the primary display before emitting restore.
+        fakeWindow.isMinimized.mockReturnValue(false);
+        fakeWindow.getBounds.mockReturnValue(displayOne);
+        move();
+        restore();
+        assert.equal(fakeWindow.setBounds.mock.calls.length, 0);
+        yield* afterRestoreEvent;
+
+        assert.equal(fakeWindow.unmaximize.mock.calls.length, 1);
+        assert.deepEqual(fakeWindow.setBounds.mock.calls, [[displayTwoNormalBounds]]);
+        assert.equal(fakeWindow.maximize.mock.calls.length, 1);
+        assert.isBelow(
+          fakeWindow.setBounds.mock.invocationCallOrder[0]!,
+          fakeWindow.maximize.mock.invocationCallOrder[0]!,
+        );
+
+        fakeWindow.getBounds.mockReturnValue(displayTwo);
+        move();
+        fakeWindow.isMinimized.mockReturnValue(true);
+        minimize();
+        connect(displayOne);
+        fakeWindow.isMinimized.mockReturnValue(false);
+        fakeWindow.getBounds.mockReturnValue(displayOne);
+        restore();
+        yield* afterRestoreEvent;
+
+        assert.equal(fakeWindow.setBounds.mock.calls.length, 1);
+      }).pipe(
+        Effect.provide(layer),
+        Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
+      );
+    }),
+  );
+
+  it.effect("handles the quit shortcut only from a focused Browser page", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const attach = fakeWindow.webContentsListeners.get("did-attach-webview");
+        if (!attach) return yield* Effect.die("did-attach-webview listener was not registered");
+        const guest = makeFakeBrowserWindow();
+        let focused = false;
+        attach(
+          {},
+          Object.assign(guest.window.webContents, { focusedFrame: {}, isFocused: () => focused }),
+        );
+        const guestInput = guest.webContentsListeners.get("before-input-event");
+        if (!guestInput) return yield* Effect.die("guest input listener was not registered");
+
+        const keyDown = {
+          type: "keyDown",
+          key: "q",
+          code: "KeyQ",
+          meta: true,
+          control: false,
+          alt: false,
+          shift: false,
+          isAutoRepeat: false,
+        };
+        const unfocused = { preventDefault: vi.fn() };
+        guestInput(unfocused, keyDown);
+        assert.equal(unfocused.preventDefault.mock.calls.length, 0);
+
+        focused = true;
+        const hint = yield* Deferred.make<readonly unknown[]>();
+        fakeWindow.send.mockImplementation((...message: readonly unknown[]) => {
+          Deferred.doneUnsafe(hint, Effect.succeed(message));
+        });
+        const pressed = { preventDefault: vi.fn() };
+        guestInput(pressed, keyDown);
+        assert.equal(pressed.preventDefault.mock.calls.length, 1);
+        assert.deepEqual(yield* Deferred.await(hint), [
+          QUIT_SHORTCUT_CHANNEL,
+          { state: "down", mode: "hold" },
+        ]);
       }).pipe(Effect.provide(layer));
     }),
   );

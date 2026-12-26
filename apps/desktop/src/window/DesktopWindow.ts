@@ -267,6 +267,56 @@ export function resolveInitialMainWindowBounds(
   return DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE;
 }
 
+type WindowState = {
+  readonly bounds: DesktopAppSettings.DesktopWindowBounds;
+  readonly isMaximized: boolean;
+};
+
+function restoredOnAnotherDisplay(
+  previousBounds: DisplayBounds,
+  currentBounds: DisplayBounds,
+  displays: readonly DisplayBounds[],
+): boolean {
+  const previousDisplay = displayMatching(previousBounds, displays);
+  return (
+    previousDisplay !== undefined &&
+    windowFitsWithinDisplay(previousBounds, previousDisplay) &&
+    displayMatching(currentBounds, displays) !== previousDisplay
+  );
+}
+
+// Windows can restore a hidden-titlebar window onto the primary display, and emits move there
+// before restore, so the state to return to is captured at minimize.
+function returnToDisplayAfterRestore(
+  window: Electron.BrowserWindow,
+  readState: () => WindowState | null,
+): void {
+  let minimizedState: WindowState | null = null;
+  const returnToDisplay = () => {
+    const previous = minimizedState;
+    minimizedState = null;
+    if (
+      previous === null ||
+      window.isDestroyed() ||
+      window.isMinimized() ||
+      window.isFullScreen() ||
+      !restoredOnAnotherDisplay(previous.bounds, window.getBounds(), readDisplayBoundsOrEmpty())
+    ) {
+      return;
+    }
+    if (window.isMaximized()) window.unmaximize();
+    window.setBounds(previous.bounds);
+    if (previous.isMaximized) window.maximize();
+  };
+  window.on("minimize", () => {
+    minimizedState = readState();
+  });
+  window.on("restore", () => {
+    // Electron drops setBounds on a maximized window while it is still emitting restore.
+    setImmediate(returnToDisplay);
+  });
+}
+
 function buildConnectingSplashDataUrl(
   shouldUseDarkColors: boolean,
   progress: DatabaseMigrationProgress | null,
@@ -530,10 +580,10 @@ export const make = Effect.gen(function* () {
     let boundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     let pendingBoundsPersistFiber: Fiber.Fiber<void, never> | undefined;
     let boundsPersistenceEnabled = persistedBounds === null || restoredPersistedBounds;
-    let lastPersistableState: {
-      readonly bounds: DesktopAppSettings.DesktopWindowBounds;
-      readonly isMaximized: boolean;
-    } | null = null;
+    let lastPersistableState: WindowState | null =
+      restoredPersistedBounds && persistedBounds !== null
+        ? { bounds: persistedBounds, isMaximized: persistedSettings.mainWindowMaximized }
+        : null;
     const readPersistableState = () => {
       if (window.isDestroyed()) {
         return null;
@@ -785,10 +835,6 @@ export const make = Effect.gen(function* () {
       });
     };
     installContextMenu(window, window.webContents);
-    window.webContents.on("did-attach-webview", (_event, contents) => {
-      installContextMenu(window, contents, true);
-      void runPromise(previewManager.prepareWebview(contents));
-    });
 
     // Popups from every frame in this window arrive here without a caller, so only web links
     // pass. The app opens editors and other applications over IPC.
@@ -860,6 +906,16 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
+    window.webContents.on("did-attach-webview", (_event, contents) => {
+      installContextMenu(window, contents, true);
+      void runPromise(previewManager.prepareWebview(contents));
+      // A focused Browser page receives the keys instead of the app page.
+      contents.on("before-input-event", (event, input) => {
+        // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
+        if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) return;
+        quitShortcutHandler(event, input);
+      });
+    });
     let lastIgnoreMenuShortcuts: boolean | undefined;
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
@@ -905,6 +961,9 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
+    if (environment.platform === "win32") {
+      returnToDisplayAfterRestore(window, readPersistableState);
+    }
     window.on("close", () => {
       runFork(flushBoundsPersist);
     });

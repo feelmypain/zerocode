@@ -417,6 +417,41 @@ describe("DesktopApplicationMenu", () => {
     }),
   );
 
+  it.effect("never binds Ctrl+M to minimizing the window off macOS", () =>
+    Effect.gen(function* () {
+      for (const platform of ["linux", "win32"] as const) {
+        const applicationMenuTemplate =
+          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+        yield* configureMenu(yield* Deferred.make<string>(), applicationMenuTemplate, {
+          platform,
+        });
+
+        const items: Electron.MenuItemConstructorOptions[] = [];
+        const collect = (template: readonly Electron.MenuItemConstructorOptions[]) => {
+          for (const item of template) {
+            items.push(item);
+            if (Array.isArray(item.submenu)) collect(item.submenu);
+          }
+        };
+        collect(yield* Deferred.await(applicationMenuTemplate));
+
+        // Electron's minimize role registers CmdOrCtrl+M.
+        assert.isUndefined(
+          items.find((item) => item.role === "minimize"),
+          platform,
+        );
+        const minimize = items.find((item) => item.label === "Minimize");
+        const minimizeWindow = vi.fn();
+        minimize?.click?.(
+          {} as Electron.MenuItem,
+          { minimize: minimizeWindow } as unknown as Electron.BaseWindow,
+          {} as Electron.KeyboardEvent,
+        );
+        assert.equal(minimizeWindow.mock.calls.length, 1, platform);
+      }
+    }),
+  );
+
   it.effect("labels every role item so the menu follows the UI language", () =>
     Effect.gen(function* () {
       // Electron's role defaults are English on every platform, so each role item needs a label.

@@ -100,7 +100,7 @@ function layerServerExposureIpc(input: {
         Effect.sync(() => {
           input.relaunchReasons.push(reason);
         }),
-      register: Effect.void,
+      register: () => Effect.void,
     }),
   );
 

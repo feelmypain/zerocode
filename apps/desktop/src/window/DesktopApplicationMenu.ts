@@ -33,6 +33,8 @@ export class DesktopApplicationMenuActionError extends Schema.TaggedError<Deskto
 export class DesktopApplicationMenu extends Context.Service<
   DesktopApplicationMenu,
   {
+    /** For dialogs shown before the menu exists. */
+    readonly applySavedLanguage: Effect.Effect<void>;
     readonly configure: Effect.Effect<void>;
   }
 >()("@zerocode/desktop/window/DesktopApplicationMenu") {}
@@ -403,7 +405,13 @@ export const make = Effect.gen(function* () {
         role: "windowMenu",
         label: m(msg("Window", { $context: "menu bar title" })),
         submenu: [
-          { role: "minimize", label: m(msg("Minimize", { $context: "Window menu item" })) },
+          // The minimize role registers Ctrl+M off macOS, taking it from user keybindings.
+          environment.platform === "darwin"
+            ? { role: "minimize", label: m(msg("Minimize", { $context: "Window menu item" })) }
+            : {
+                label: m(msg("Minimize", { $context: "Window menu item" })),
+                click: (_item, window) => window?.minimize(),
+              },
           {
             role: "zoom",
             label: m(msg("Zoom", { $context: "Window menu item, resizes the window" })),
@@ -444,6 +452,7 @@ export const make = Effect.gen(function* () {
 
   let rebuildsOnLocaleChange = false;
   return DesktopApplicationMenu.of({
+    applySavedLanguage,
     configure: applySavedLanguage.pipe(
       Effect.andThen(configure),
       Effect.tap(() =>
