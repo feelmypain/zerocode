@@ -524,11 +524,12 @@ const boxToolkitLayer = (thread: BoxThread) => {
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
     sendToThread: (input) =>
       Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
-        Effect.as(
-          (input.mode === "queue"
+        Effect.as({
+          ...(input.mode === "queue"
             ? { run: { id: boxQueuedRunId, status: "queued" }, delivery: "queued" }
-            : { run: { id: boxLaterRunId, status: "running" }, delivery: "started" }) as never,
-        ),
+            : { run: { id: boxLaterRunId, status: "running" }, delivery: "started" }),
+          dispatch: { storedEvents: [] },
+        } as never),
       ),
   });
   const layerBoxLaunches = Layer.mock(ThreadLaunch.ThreadLaunchService)({

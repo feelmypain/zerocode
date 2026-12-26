@@ -15,8 +15,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as Semaphore from "effect/Semaphore";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import { SpawnExecutableResolution } from "@zerocode/shared/shell";
@@ -201,6 +203,43 @@ describe("runProcess", () => {
         "Process 'fake' stdout produced 2048 bytes, exceeding the 128 byte limit",
       );
     }),
+  );
+
+  it.effect("a poll waits for the previous child, and its wait counts against the timeout", () =>
+    Effect.gen(function* () {
+      const exited = yield* Deferred.make<void>();
+      let spawns = 0;
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.suspend(() => {
+          spawns += 1;
+          if (spawns > 1) return Effect.succeed(makeHandle({}));
+          // Uninterruptible sleep survives SIGKILL, so the first child's release never ends.
+          return Effect.acquireRelease(Effect.succeed(makeHandle({ exitCode: Effect.never })), () =>
+            Deferred.await(exited),
+          );
+        }),
+      );
+      const run = runWith(spawner);
+      const poll = {
+        command: "lsof",
+        args: [],
+        timeout: "1 second",
+        timeoutBehavior: "timedOutResult",
+        pollSemaphore: yield* Semaphore.make(1),
+      } satisfies ProcessRunner.ProcessRunInput;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const fiber = yield* run(poll).pipe(Effect.forkChild);
+        yield* TestClock.adjust("1 second");
+        // The first run also stops waiting for the release that never ends.
+        yield* TestClock.adjust("3 seconds");
+        expect((yield* Fiber.join(fiber)).timedOut).toBe(true);
+        expect(spawns).toBe(1);
+      }
+      yield* Deferred.succeed(exited, undefined);
+      yield* TestClock.adjust(0);
+      expect((yield* run(poll)).timedOut).toBe(false);
+      expect(spawns).toBe(2);
+    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect("accepts output at the byte limit followed by an empty chunk", () =>

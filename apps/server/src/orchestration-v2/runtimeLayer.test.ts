@@ -11931,6 +11931,306 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect("a restart during worktree setup holds the next scheduled message", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const threadId = ThreadId.make("restart-worktree");
+      const scheduledTaskId = ScheduledTaskId.make("recurring");
+      const projectId = ProjectId.make("restart-worktree-project");
+      yield* seedProject({
+        projectId,
+        title: "Task project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("first-slot"),
+        threadId,
+        projectId,
+        title: "Scheduled work",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        initialMessage: {
+          messageId: MessageId.make("first-slot"),
+          scheduledTaskId,
+          text: "Run the checks",
+          attachments: [],
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        },
+      });
+      yield* recovery.recover;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("next-slot"),
+        threadId,
+        messageId: MessageId.make("next-slot"),
+        scheduledTaskId,
+        text: "Run the checks",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+        deliveryIntent: "auto",
+      });
+      const { thread, runs, visibleTurnItems } = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(thread.worktreePath);
+      assert.isTrue(
+        visibleTurnItems.some(
+          ({ item }) => item.type === "run_interrupt_result" && item.runId === runs[0]?.id,
+        ),
+        "the timeline shows the setup was cut",
+      );
+      assert.equal(runs[1]?.status, "queued");
+      assert.isTrue(runs[1]?.queueHeld);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("a planned restart sends the first message once, up to three attempts", () =>
+    Effect.gen(function* () {
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("restart-first-send");
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("first", "user", true);
+      const first = yield* thread.runFor("first");
+      const restart = Effect.gen(function* () {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("1 second");
+        yield* recovery.recover;
+      });
+      const claim = outbox.claimNext({ workerId: "restart-worker" });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        yield* restart;
+        assert.deepEqual(yield* thread.runFor("first"), first);
+        const start = Option.getOrThrow(yield* claim);
+        assert.deepEqual(start.request, { type: "provider-turn.start", runId: first.id });
+        // Another shutdown cuts the worker before it reaches the provider.
+      }
+      yield* restart;
+      assert.include(yield* thread.runFor("first"), { status: "queued", queueHeld: true });
+      assert.isTrue(Option.isNone(yield* claim));
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect.each([
+    "crash",
+    "crash-after-restart",
+    "stale-quit",
+    "stop",
+    "started",
+    "follow-up",
+  ] as const)("keeps an unsent user message held on restart after %s", (scenario) =>
+    Effect.gen(function* () {
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make(`restart-hold-${scenario}`);
+      const thread = yield* queueTestThread(threadId);
+      if (scenario === "follow-up") {
+        yield* thread.send("earlier", "user", true);
+        yield* thread.end("earlier", "completed");
+      }
+      yield* thread.send("prompt", "user", true);
+      const run = yield* thread.runFor("prompt");
+      const now = yield* DateTime.now;
+      if (scenario === "started" || scenario === "stop") {
+        const event = {
+          id: EventId.make(`${threadId}:cut`),
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+        };
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            scenario === "started"
+              ? {
+                  ...event,
+                  type: "run.updated",
+                  payload: { ...run, status: "running", startedAt: now },
+                }
+              : {
+                  ...event,
+                  type: "turn-item.updated",
+                  payload: {
+                    id: TurnItemId.make(`${threadId}:stop`),
+                    type: "run_interrupt_request",
+                    threadId,
+                    runId: run.id,
+                    nodeId: run.rootNodeId,
+                    providerThreadId: run.providerThreadId,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 2,
+                    status: "completed",
+                    title: "Interrupt requested",
+                    message: "Stop",
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                },
+          ],
+        });
+      }
+      if (scenario === "crash-after-restart") {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("1 second");
+        yield* recovery.recover;
+        const claimed = Option.getOrThrow(yield* outbox.claimNext({ workerId: "worker" }));
+        assert.equal(claimed.threadId, threadId);
+        yield* TestClock.adjust("1 second");
+      } else if (scenario !== "crash") {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        if (scenario === "stale-quit") yield* TestClock.adjust("6 minutes");
+      }
+      yield* recovery.recover;
+      assert.include(yield* thread.runFor("prompt"), { status: "queued", queueHeld: true });
+      const resends = yield* outbox.listByCommandId(
+        CommandId.make(`command:restart-resend:${run.id}`),
+      );
+      assert.deepEqual(
+        resends.filter((effect) => effect.status === "pending"),
+        [],
+      );
+    }),
+  );
+
+  it.effect.each([
+    { workspace: "root", trigger: "startup", createdBy: "user" },
+    { workspace: "root", trigger: "shutdown", createdBy: "user" },
+    { workspace: "existing_worktree", trigger: "startup", createdBy: "user" },
+    { workspace: "existing_worktree", trigger: "shutdown", createdBy: "user" },
+    { workspace: "unbound_worktree", trigger: "startup", createdBy: "user" },
+    { workspace: "root", trigger: "startup", createdBy: "agent" },
+  ] as const)(
+    "a $trigger during $workspace preparation keeps the first $createdBy message sendable",
+    ({ workspace, trigger, createdBy }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        const threadId = ThreadId.make(`restart-preparing-${workspace}-${trigger}`);
+        const projectId = ProjectId.make(`${threadId}:project`);
+        yield* seedProject({
+          projectId,
+          title: "Project",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId,
+          title: "First message",
+          createdBy,
+          creationSource: createdBy === "agent" ? "mcp" : "web",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: workspace === "existing_worktree" ? process.cwd() : null,
+          initialMessage: {
+            messageId: MessageId.make(`${threadId}:first`),
+            text: "Reply with ONE",
+            attachments: [],
+            workspaceStrategy:
+              workspace === "root"
+                ? { type: "root" }
+                : { type: "existing_worktree", worktreePath: process.cwd() },
+          },
+        });
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(before.runs[0]?.status, "preparing");
+        yield* recovery.reconcile(trigger);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const run = after.runs[0]!;
+        assert.include(run, { status: "queued", queueHeld: true });
+        assert.equal(after.thread.worktreePath, workspace === "root" ? null : process.cwd());
+        assert.equal(after.nodes.find((node) => node.id === run.rootNodeId)?.status, "pending");
+        assert.isFalse(
+          after.turnItems.some(
+            (item) => item.type === "command_execution" && item.status === "running",
+          ),
+        );
+        yield* orchestrator.dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make(`${threadId}:send-now`),
+          threadId,
+          runId: run.id,
+        });
+        const sent = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(sent.runs.length, 1);
+        assert.include(sent.runs[0], { id: run.id, status: "starting" });
+        assert.equal(sent.checkpointScopes[0]?.cwd, process.cwd());
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect.each(["workflow", "delegated", "scheduled"] as const)(
+    "a restart during preparation still ends the first message of a %s thread",
+    (kind) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        const threadId = ThreadId.make(`restart-preparing-${kind}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "First message",
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          ...(kind === "workflow"
+            ? {
+                workflowRun: {
+                  environmentId: EnvironmentId.make("env"),
+                  runId: "run",
+                  workflow: "review",
+                  step: "triage",
+                },
+              }
+            : {}),
+          ...(kind === "delegated"
+            ? {
+                linkOrigin: { sessionId: "link", label: "Laptop" },
+                delegatedFrom: {
+                  environmentId: EnvironmentId.make("env"),
+                  threadId: ThreadId.make("parent"),
+                  title: "Parent",
+                },
+              }
+            : {}),
+          initialMessage: {
+            messageId: MessageId.make(`${threadId}:first`),
+            ...(kind === "scheduled" ? { scheduledTaskId: ScheduledTaskId.make("nightly") } : {}),
+            text: "Reply with ONE",
+            attachments: [],
+            workspaceStrategy: { type: "root" },
+          },
+        });
+        yield* recovery.recover;
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(runs[0]?.status, "cancelled");
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect.each(["startup", "shutdown"] as const)(
     "sends a delegated task's prompt again after a %s cut it before the provider accepted it",
     (trigger) =>
@@ -12688,6 +12988,70 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
         after.runs.map((run) => run.status),
         [active!.status, "cancelled"],
       );
+    }),
+  );
+  it.effect("reports the final status of a run that ends before its interrupt commits", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const projectId = ProjectId.make("runtime-layer-interrupt-race-project");
+      const threadId = ThreadId.make("runtime-layer-interrupt-race-thread");
+      yield* projects.create({
+        commandId: CommandId.make("runtime-layer-interrupt-race-project-create"),
+        projectId,
+        title: "Interrupt race project",
+        workspaceRoot: "/tmp/runtime-layer-interrupt-race-project",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-interrupt-race-create"),
+        threadId,
+        projectId,
+        title: "Interrupt race",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        initialMessage: {
+          messageId: MessageId.make("runtime-layer-interrupt-race-message"),
+          text: "Finish quickly.",
+          attachments: [],
+        },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const dispatch = orchestrator.dispatch;
+      const finishFirst = vi.spyOn(orchestrator, "dispatch").mockImplementation((command) =>
+        eventSink
+          .write({
+            events: [
+              {
+                id: EventId.make("runtime-layer-interrupt-race-completed"),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          })
+          .pipe(Effect.orDie, Effect.andThen(dispatch(command))),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => finishFirst.mockRestore()));
+
+      const result = yield* threadManagement.interruptThread({
+        projectId,
+        threadId,
+        commandId: CommandId.make("runtime-layer-interrupt-race"),
+        runId: run.id,
+      });
+      assert.equal(result.type, "already_terminal");
+      assert.equal(result.type === "already_terminal" ? result.run.status : null, "completed");
     }),
   );
 });

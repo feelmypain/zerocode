@@ -5580,6 +5580,7 @@ describe("OrchestratorMcpService thread lookup", () => {
                   return Effect.succeed({
                     run: { id: RunId.make("run:sent"), status: "running" },
                     delivery: "started",
+                    dispatch: { storedEvents: [] },
                   } as never);
                 },
               }),

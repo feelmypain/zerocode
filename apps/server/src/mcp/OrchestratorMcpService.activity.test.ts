@@ -979,6 +979,7 @@ it("taskStatus returns task.providerInstanceId rather than the driver kind", asy
 });
 
 it("readThread and sendToThread reach threads in other projects", async () => {
+  const sentTexts = new Map<string, string>();
   let parentShell: OrchestrationV2ThreadShell | null = null;
   let parentRuns: ReadonlyArray<unknown> = [
     makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" }),
@@ -1075,11 +1076,27 @@ it("readThread and sendToThread reach threads in other projects", async () => {
                     threadId: input.threadId,
                   }),
                 ),
-          sendToThread: () =>
-            Effect.succeed({
-              run: { id: "run-foreign", status: "queued" },
-              delivery: "started",
-            } as unknown as ThreadManagementService.ThreadManagementSendResult),
+          // The dispatcher replays the first send of a clientRequestId.
+          sendToThread: (input) =>
+            Effect.sync(() => {
+              const first = sentTexts.get(input.messageId);
+              if (first === undefined) sentTexts.set(input.messageId, input.text);
+              return {
+                run: { id: "run-foreign", status: "queued" },
+                delivery: "started",
+                dispatch: {
+                  replayed: first !== undefined,
+                  storedEvents: [
+                    {
+                      event: {
+                        type: "message.updated",
+                        payload: { id: input.messageId, text: first ?? input.text },
+                      },
+                    },
+                  ],
+                },
+              } as unknown as ThreadManagementService.ThreadManagementSendResult;
+            }),
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -1121,6 +1138,16 @@ it("readThread and sendToThread reach threads in other projects", async () => {
       message: "hi",
     });
     expect(sent.threadId).toBe(foreignThreadId);
+
+    const keyed = { threadId: foreignThreadId, clientRequestId: "send-once" };
+    const first = yield* service.sendToThread(makeScope(), { ...keyed, message: "Message A" });
+    const retried = yield* service.sendToThread(makeScope(), { ...keyed, message: "Message A" });
+    expect(retried.runId).toBe(first.runId);
+    const reused = yield* service
+      .sendToThread(makeScope(), { ...keyed, message: "Message B" })
+      .pipe(Effect.flip);
+    expect(reused.code).toBe("invalid_request");
+    expect(reused.message).toContain("send-once was already used for a different message");
 
     parentRuns = [];
     yield* service.readThread(makeScope(), { threadId: foreignThreadId });
