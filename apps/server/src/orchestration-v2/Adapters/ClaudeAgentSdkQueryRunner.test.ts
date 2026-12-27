@@ -3,6 +3,7 @@ import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
@@ -224,7 +225,7 @@ const resumedMcpQueryInput = {
     tools: [],
     permissionMode: "default",
     mcpServers: {
-      "zerocode": {
+      zerocode: {
         type: "http",
         url: "http://localhost:3773/mcp",
         headers: { Authorization: "Bearer test-mcp-credential" },
@@ -646,6 +647,42 @@ const openFakeCli = (cli: string) =>
       },
     });
   });
+
+describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("Claude CLI on Windows", () => {
+  it.effect("stops what the CLI left running when the session closes", () =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "zerocode-claude-cli-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      );
+      const cli = NodePath.join(dir, "claude.js");
+      const pipe = `\\\\.\\pipe\\${NodePath.basename(dir)}`;
+      const leftover = `require("node:net").connect(${JSON.stringify(pipe)}).resume().on("end", process.exit)`;
+      NodeFS.writeFileSync(
+        cli,
+        [
+          `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(leftover)}], { detached: true, stdio: "ignore", windowsHide: true });`,
+          'process.stdin.resume().on("end", () => process.exit());',
+        ].join("\n"),
+      );
+      // The leftover holds the pipe open; its death closes it without polling.
+      const started = Promise.withResolvers<NodeNet.Socket>();
+      const server = NodeNet.createServer(started.resolve);
+      yield* Effect.addFinalizer(() => Effect.sync(() => server.close()));
+      yield* Effect.promise(() => new Promise<void>((resolve) => server.listen(pipe, resolve)));
+
+      const session = yield* openFakeCli(cli).pipe(Effect.provide(realQueryRunner));
+      const leftoverPipe = yield* Effect.promise(() => started.promise);
+      yield* Effect.addFinalizer(() => Effect.sync(() => leftoverPipe.end()));
+      const stopped = new Promise<void>((resolve) =>
+        leftoverPipe.on("error", () => {}).once("close", () => resolve()),
+      );
+      leftoverPipe.resume();
+      yield* session.close;
+      yield* Effect.promise(() => stopped);
+    }),
+  );
+});
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI process", () => {
   // The leftover child holds a FIFO open; its death produces EOF without polling.

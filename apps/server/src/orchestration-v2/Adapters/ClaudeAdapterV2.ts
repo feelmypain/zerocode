@@ -86,6 +86,7 @@ import {
 import { AgentScope } from "@zerocode/shared/AgentScope";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
+import * as WindowsProcesses from "../../process/windowsProcesses.ts";
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import { applyClaudePromptEffortPrefix } from "@zerocode/shared/model";
 import { compareSemverVersions } from "@zerocode/shared/semver";
@@ -490,7 +491,8 @@ export function spawnClaudeProcessGroup(
 interface ClaudeProcessRow {
   readonly pid: number;
   readonly ppid: number;
-  readonly pgid: number;
+  /** Absent on Windows, which has no process groups. */
+  readonly pgid?: number;
   readonly started: string;
 }
 
@@ -1550,12 +1552,21 @@ export const layerQueryRunner: Layer.Layer<
     const hostEnvironment = yield* HostProcess.Environment;
     const portDiscovery = yield* PortScanner.PortDiscovery;
     const processRunner = yield* ProcessRunner.make();
-    const readProcessTable = processRunner
-      .run({ command: "ps", args: ["-A", "-o", "pid=,ppid=,pgid=,lstart="], timeout: "5 seconds" })
-      .pipe(
-        Effect.map((result) => (result.code === 0 ? parseClaudeProcessTable(result.stdout) : [])),
-        Effect.orElseSucceed(() => []),
-      );
+    const readProcessTable =
+      platform === "win32"
+        ? WindowsProcesses.readWindowsProcessTable
+        : processRunner
+            .run({
+              command: "ps",
+              args: ["-A", "-o", "pid=,ppid=,pgid=,lstart="],
+              timeout: "5 seconds",
+            })
+            .pipe(
+              Effect.map((result) =>
+                result.code === 0 ? parseClaudeProcessTable(result.stdout) : [],
+              ),
+              Effect.orElseSucceed(() => []),
+            );
     // Without an agent scope, a job that left the CLI's group escapes the group kill and is
     // re-parented once the CLI exits. So the CLI's tree is recorded while it runs, and what is
     // still the same process (pid and start time) is stopped after it exits.
@@ -1584,7 +1595,11 @@ export const layerQueryRunner: Layer.Layer<
         startPolling();
       };
       work();
-      const stop = tracker.leftovers.pipe(
+      const leftovers =
+        platform === "win32"
+          ? tracker.leftovers.pipe(Effect.flatMap(WindowsProcesses.omitWindowTrees))
+          : tracker.leftovers;
+      const stop = leftovers.pipe(
         Effect.map((rows) => {
           for (const row of rows) killClaudeDescendant(row);
         }),
@@ -1711,6 +1726,12 @@ export const layerQueryRunner: Layer.Layer<
             windowsHide: true,
           });
           child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
+          child.once("spawn", () => {
+            if (child.pid === undefined) return;
+            const tracker = trackDescendants(child.pid);
+            child.once("exit", () => runFork(tracker.stop));
+            descendants = tracker;
+          });
           return child;
         });
       let spawnedProcess: ClaudeSpawnedProcess | undefined;
