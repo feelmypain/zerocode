@@ -1003,6 +1003,100 @@ const layerConfigSources = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+/** The real `/ws` route with everything behind it stubbed, and one open client socket. */
+const connectToWsRoute = Effect.fn(function* ({
+  subject,
+  framed = false,
+  discordRpc = DiscordRpcService.layerTest,
+}: {
+  readonly subject: string;
+  readonly framed?: boolean;
+  readonly discordRpc?: Layer.Layer<DiscordRpcService.DiscordRpcService>;
+}) {
+  const services = Layer.mergeAll(
+    layerUnusedConfigRpcServices,
+    Layer.mock(ServerBrowser.ServerBrowser)({
+      profileReporter: Effect.succeed(() => Effect.void),
+    }),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+      authenticateWebSocketUpgrade: () =>
+        Effect.succeed({
+          sessionId: AuthSessionId.make("compression-test"),
+          subject,
+          method: "bearer-access-token",
+          scopes: [],
+        }),
+    }),
+    Layer.mock(SessionStore.SessionStore)({
+      cookieName: "compression-test",
+      legacyCookieName: undefined,
+      markConnected: () => Effect.void,
+      markDisconnected: () => Effect.void,
+      awaitInvalidation: () => Effect.never,
+    }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: process.cwd(),
+    }),
+    Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+    Layer.mock(ThreadProjectMove.ThreadProjectMove)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(VcsProcess.VcsProcess)({
+      run: (input) =>
+        Effect.fail(
+          new VcsProcessSpawnError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            cause: "No VCS commands in the compression fixture",
+          }),
+        ),
+    }),
+    ProviderInstallationGate.layer,
+    FetchHttpClient.layer,
+    discordRpc,
+  );
+  const context = yield* Layer.build(
+    HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
+      Layer.provideMerge(
+        NodeHttpServer.layer(NodeHttp.createServer, {
+          host: "127.0.0.1",
+          port: 0,
+          websocket: { perMessageDeflate: true },
+        }),
+      ),
+      Layer.provide(services),
+      Layer.provide(layerConfigSources),
+    ),
+  );
+  const server = Context.get(context, HttpServer.HttpServer);
+  const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+  const socket = yield* Effect.acquireRelease(
+    Effect.sync(
+      () =>
+        new WebSocket(
+          `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}`,
+          {
+            origin: "zerocode://app",
+          },
+        ),
+    ),
+    (socket) => Effect.sync(() => socket.terminate()),
+  );
+  yield* Effect.promise(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        socket.once("open", resolve);
+        socket.once("error", reject);
+      }),
+  );
+  return socket;
+});
+
 it.live.each([
   { subject: "desktop-bootstrap", extensions: "", framed: false },
   { subject: "desktop-bootstrap", extensions: "", framed: true },
@@ -1012,88 +1106,27 @@ it.live.each([
   "negotiates compression for $subject sessions (framed=$framed)",
   ({ subject, extensions, framed }) =>
     Effect.gen(function* () {
-      const services = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(ServerBrowser.ServerBrowser)({
-          profileReporter: Effect.succeed(() => Effect.void),
-        }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          authenticateWebSocketUpgrade: () =>
-            Effect.succeed({
-              sessionId: AuthSessionId.make("compression-test"),
-              subject,
-              method: "bearer-access-token",
-              scopes: [],
-            }),
-        }),
-        Layer.mock(SessionStore.SessionStore)({
-          cookieName: "compression-test",
-          legacyCookieName: undefined,
-          markConnected: () => Effect.void,
-          markDisconnected: () => Effect.void,
-          awaitInvalidation: () => Effect.never,
-        }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: process.cwd(),
-        }),
-        Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
-        Layer.mock(ThreadProjectMove.ThreadProjectMove)({}),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-        Layer.mock(VcsProcess.VcsProcess)({
-          run: (input) =>
-            Effect.fail(
-              new VcsProcessSpawnError({
-                operation: input.operation,
-                command: input.command,
-                cwd: input.cwd,
-                cause: "No VCS commands in the compression fixture",
-              }),
-            ),
-        }),
-        ProviderInstallationGate.layer,
-        FetchHttpClient.layer,
-      );
-      const context = yield* Layer.build(
-        HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
-          Layer.provideMerge(
-            NodeHttpServer.layer(NodeHttp.createServer, {
-              host: "127.0.0.1",
-              port: 0,
-              websocket: { perMessageDeflate: true },
-            }),
-          ),
-          Layer.provide(services),
-          Layer.provide(layerConfigSources),
-        ),
-      );
-      const server = Context.get(context, HttpServer.HttpServer);
-      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-      const socket = yield* Effect.acquireRelease(
-        Effect.sync(
-          () =>
-            new WebSocket(
-              `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${framed ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : ""}`,
-              {
-                origin: "zerocode://app",
-              },
-            ),
-        ),
-        (socket) => Effect.sync(() => socket.terminate()),
-      );
-      yield* Effect.promise(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            socket.once("open", resolve);
-            socket.once("error", reject);
-          }),
-      );
+      const socket = yield* connectToWsRoute({ subject, framed });
       assert.equal(socket.extensions, extensions);
     }).pipe(Effect.scoped),
+);
+
+it.live("keeps a client's Discord presence exactly as long as its connection", () =>
+  Effect.gen(function* () {
+    const released = yield* Deferred.make<void>();
+    const socket = yield* connectToWsRoute({
+      subject: "one-time-token",
+      discordRpc: Layer.mock(DiscordRpcService.DiscordRpcService)({
+        openClient: Effect.acquireRelease(Effect.succeed(DiscordRpcService.inertClient), () =>
+          Deferred.succeed(released, undefined),
+        ),
+      }),
+    });
+    assert.isFalse(yield* Deferred.isDone(released));
+
+    socket.close();
+    yield* Deferred.await(released);
+  }).pipe(Effect.scoped),
 );
 
 it.effect.each([
@@ -1236,6 +1269,7 @@ it.effect.each([
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
+            DiscordRpcService.inertClient,
           ).pipe(Layer.provide(configRpcServices)),
         ),
       );
@@ -1390,6 +1424,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
+          DiscordRpcService.inertClient,
         ).pipe(
           Layer.merge(RpcAuthorization.layer([AuthAccessReadScope])),
           Layer.provide(
@@ -1607,6 +1642,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
+          DiscordRpcService.inertClient,
         ).pipe(Layer.provide(configRpcServices)),
       ),
     );
@@ -1968,6 +2004,7 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
+          DiscordRpcService.inertClient,
         ).pipe(Layer.provide(services)),
       ),
     );
@@ -2049,6 +2086,7 @@ it.effect(
               browser,
               () => Effect.void,
               { secretReferences: true },
+              DiscordRpcService.inertClient,
             ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
           ),
         );
@@ -2140,6 +2178,7 @@ it.effect(
               browser,
               () => Effect.void,
               { secretReferences: true },
+              DiscordRpcService.inertClient,
             ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
           ),
         );
@@ -2225,6 +2264,7 @@ it.effect("a git action that fails partway still refreshes the repository status
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
+          DiscordRpcService.inertClient,
         ).pipe(
           Layer.provide(services),
           Layer.merge(RpcAuthorization.layer([AuthSourceControlWriteScope])),
@@ -2305,6 +2345,7 @@ it.effect("a publish whose push fails still refreshes the new remote", () =>
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
+          DiscordRpcService.inertClient,
         ).pipe(
           Layer.provide(services),
           Layer.merge(RpcAuthorization.layer([AuthSourceControlWriteScope])),
@@ -2896,6 +2937,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
+          DiscordRpcService.inertClient,
         ).pipe(
           Layer.provide(services),
           Layer.merge(
@@ -3050,6 +3092,7 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
         yield* ServerBrowser.ServerBrowser,
         () => Effect.void,
         { secretReferences: true },
+        DiscordRpcService.inertClient,
       ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
     ),
   );
@@ -3118,6 +3161,7 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
         yield* ServerBrowser.ServerBrowser,
         () => Effect.void,
         { secretReferences: true },
+        DiscordRpcService.inertClient,
       ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
     ),
   );

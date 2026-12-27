@@ -232,8 +232,9 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
   function* (input: {
     readonly currentSession: EnvironmentAuth.AuthenticatedSession;
     readonly settingsClient: ServerSettings.SettingsClient;
+    readonly discordRpcClient: DiscordRpcService.DiscordRpcClient;
   }) {
-    const { currentSession, settingsClient } = input;
+    const { currentSession, settingsClient, discordRpcClient } = input;
     const currentSessionId = currentSession.sessionId;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const projectService = yield* ProjectService.ProjectService;
@@ -1003,7 +1004,7 @@ export const makeServerAndProviderHandlers = Effect.fn("ws.handlers.serverAndPro
       [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
       [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
       [WS_METHODS.serverGetDiscordRpcState]: (_input) => discordRpc.getState(),
-      [WS_METHODS.serverSyncDiscordRpc]: (input) => discordRpc.sync(input),
+      [WS_METHODS.serverSyncDiscordRpc]: (input) => discordRpcClient.sync(input),
       [WS_METHODS.serverReconnectDiscordRpc]: (_input) => discordRpc.reconnect(),
       [WS_METHODS.serverGetQuickTunnelState]: (_input) => quickTunnel.getState(),
       [WS_METHODS.serverSetQuickTunnelEnabled]: (input) => quickTunnel.setEnabled(input.enabled),

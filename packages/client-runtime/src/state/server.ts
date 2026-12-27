@@ -2114,7 +2114,7 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:discord-rpc:sync",
       tag: WS_METHODS.serverSyncDiscordRpc,
       concurrency: {
-        mode: "singleFlight",
+        mode: "latest",
         key: ({ environmentId }) => environmentId,
       },
     }),

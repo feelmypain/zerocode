@@ -10,6 +10,8 @@ import { T, useGT, useMessages } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
 import { ensureLocalApi } from "../../../localApi";
+import { isDiscordRpcSetByDesktopApp } from "../../../state/discordRpc";
+import { usePrimaryEnvironment } from "../../../state/environments";
 import { InlineButton } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../ui/select";
@@ -35,6 +37,7 @@ export function DiscordRpcConnectionSection({
   const gt = useGT();
   const m = useMessages();
   const setting = useSearchableSetting();
+  const setByDesktopApp = isDiscordRpcSetByDesktopApp(usePrimaryEnvironment());
 
   const isDirty = !Equal.equals(settings, DEFAULT_DISCORD_RPC_SETTINGS);
   const effectiveClientId = resolveEffectiveDiscordRpcClientId(settings.clientId);
@@ -64,7 +67,8 @@ export function DiscordRpcConnectionSection({
         description={gt("Share your current ZeroCode workspace activity on your Discord profile.")}
         control={
           <Switch
-            checked={settings.enabled}
+            checked={settings.enabled && !setByDesktopApp}
+            disabled={setByDesktopApp}
             aria-label={gt("Enable Discord Rich Presence")}
             onCheckedChange={(checked) => onPatch({ enabled: checked })}
           />

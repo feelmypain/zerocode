@@ -14,9 +14,19 @@ import { __resetDiscordRpcStateForTests } from "../../state/discordRpc";
 import { DiscordRpcSettings } from "./DiscordRpcSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 
+const primary = vi.hoisted(() => ({ environment: null as unknown }));
+vi.mock(import("../../state/environments"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    usePrimaryEnvironment: (() => primary.environment ?? actual.usePrimaryEnvironment()) as never,
+  };
+});
+
 const CLIENT_SETTINGS_STORAGE_KEY = "zerocode:client-settings:v1";
 
-function setup() {
+function setup(primaryEnvironment: unknown = null) {
+  primary.environment = primaryEnvironment;
   const previous = getClientSettings();
   const previousRawStorage = window.localStorage.getItem(CLIENT_SETTINGS_STORAGE_KEY);
   window.localStorage.removeItem(CLIENT_SETTINGS_STORAGE_KEY);
@@ -82,6 +92,22 @@ describe("DiscordRpcSettings", () => {
     await expect.element(enableSwitch).toHaveAttribute("aria-checked", "true");
     expect(getClientSettings().discordRpc.enabled).toBe(true);
     await vi.waitFor(() => expect(readBrowserClientSettings()?.discordRpc.enabled).toBe(true));
+  });
+
+  it("points to the desktop app when that runs the server", async () => {
+    using _cleanup = setup({
+      environmentId: "desktop-server",
+      connection: { phase: "connected" },
+      serverConfig: { environment: { capabilities: { serverSelfUpdate: "desktop-managed" } } },
+    });
+    await using screen = await renderDiscordRpcSettings();
+
+    await expect.element(screen.getByText("Set in the desktop app")).toBeVisible();
+    await expect.element(screen.getByText(/This server runs in ZeroCode Desktop\./)).toBeVisible();
+    const enableSwitch = screen.getByRole("switch", { name: "Enable Discord Rich Presence" });
+    await expect.element(enableSwitch).toHaveAttribute("aria-checked", "false");
+    await expect.element(enableSwitch).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "Reconnect" })).toBeDisabled();
   });
 
   it("switches privacy presets and transitions to Custom when toggling a granular switch", async () => {

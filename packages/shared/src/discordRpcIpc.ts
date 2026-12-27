@@ -176,22 +176,10 @@ export class DiscordRpcController {
   }
 
   sync(settings: DiscordRpcSettings, context: DiscordRpcPresenceContext): DiscordRpcStatus {
+    if (!settings.enabled) return this.disable();
     if (this.disposed) return this.status;
     this.latestSettings = settings;
     this.latestContext = context;
-
-    if (!settings.enabled) {
-      this.clearTimers();
-      this.pendingActivity = null;
-      const flushed = this.sendClearActivity();
-      this.closeSocket(flushed);
-      this.setStatus({
-        ...DEFAULT_DISCORD_RPC_STATUS,
-        connectionState: "disabled",
-        transport: this.transport,
-      });
-      return this.status;
-    }
 
     const effectiveClientId = resolveEffectiveDiscordRpcClientId(settings.clientId);
     if (!effectiveClientId) {
@@ -218,6 +206,23 @@ export class DiscordRpcController {
       void this.connect(effectiveClientId);
     }
 
+    return this.status;
+  }
+
+  /** Clears the presence and disconnects until the next enabled `sync`. */
+  disable(): DiscordRpcStatus {
+    if (this.disposed) return this.status;
+    this.latestSettings = null;
+    this.latestContext = null;
+    this.clearTimers();
+    this.pendingActivity = null;
+    const flushed = this.sendClearActivity();
+    this.closeSocket(flushed);
+    this.setStatus({
+      ...DEFAULT_DISCORD_RPC_STATUS,
+      connectionState: "disabled",
+      transport: this.transport,
+    });
     return this.status;
   }
 

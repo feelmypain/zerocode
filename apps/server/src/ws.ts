@@ -31,6 +31,7 @@ import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
+import * as DiscordRpcService from "./discordRpc/DiscordRpcService.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import { rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
@@ -101,6 +102,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  discordRpcClient: DiscordRpcService.DiscordRpcClient,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -117,6 +119,7 @@ export const layerWsRpc = (
       const serverAndProviderHandlers = yield* makeServerAndProviderHandlers({
         currentSession,
         settingsClient,
+        discordRpcClient,
       });
       return Context.merge(
         Context.merge(orchestrationHandlers, vcsAndPullRequestHandlers),
@@ -134,6 +137,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const discordRpc = yield* DiscordRpcService.DiscordRpcService;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
@@ -186,7 +190,9 @@ export const layer = Layer.unwrap(
             "sec-websocket-extensions"
           ];
         }
+        // Both end with the connection. The handlers' layer closes as soon as they are built.
         const reportProfiles = yield* serverBrowser.profileReporter;
+        const discordRpcClient = yield* discordRpc.openClient;
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -199,7 +205,13 @@ export const layer = Layer.unwrap(
           return httpEffect;
         }).pipe(
           Effect.provide(
-            layerWsRpc(session, serverBrowser, reportProfiles, readSettingsClient(url.value)).pipe(
+            layerWsRpc(
+              session,
+              serverBrowser,
+              reportProfiles,
+              readSettingsClient(url.value),
+              discordRpcClient,
+            ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),

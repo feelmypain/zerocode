@@ -9,7 +9,7 @@ import {
 import { areDiscordRpcActivitiesEqual, buildDiscordRpcActivity } from "@zerocode/shared/discordRpc";
 import { useEffect, useRef } from "react";
 
-import { useClientSettings } from "../../hooks/useSettings";
+import { useClientSettings, useClientSettingsHydrated } from "../../hooks/useSettings";
 import {
   discordRpcBridgeSubscriptionAtom,
   setLiveDiscordRpcContext,
@@ -217,6 +217,8 @@ function ActiveDiscordRpcTracker({
 
 export function DiscordRpcCoordinator() {
   const settings = useClientSettings((current) => current.discordRpc);
+  // Until the saved settings load, the defaults would share a presence the user switched off.
+  const enabled = useClientSettingsHydrated() && settings.enabled;
   const primaryEnvironment = usePrimaryEnvironment();
   const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
   const primaryConnected = primaryEnvironment?.connection.phase === "connected";
@@ -224,7 +226,7 @@ export function DiscordRpcCoordinator() {
 
   // oxlint-disable-next-line zerocode/no-unreasoned-state-sync -- sends a single clear sync when Discord Rich Presence transitions from enabled to disabled
   useEffect(() => {
-    if (settings.enabled) {
+    if (enabled) {
       wasEnabledRef.current = true;
       return;
     }
@@ -232,9 +234,9 @@ export function DiscordRpcCoordinator() {
     wasEnabledRef.current = false;
     setLiveDiscordRpcContext(null);
     void syncDiscordRpcPresence(settings, createClearedDiscordRpcContext(), primaryEnvironmentId);
-  }, [settings, primaryEnvironmentId]);
+  }, [enabled, settings, primaryEnvironmentId]);
 
-  if (!settings.enabled) return null;
+  if (!enabled) return null;
 
   return (
     <ActiveDiscordRpcTracker

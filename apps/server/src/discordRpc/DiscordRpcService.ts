@@ -11,19 +11,47 @@ import * as HostProcess from "@zerocode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
+
+import * as ServerConfig from "../config.ts";
+
+export interface DiscordRpcClient {
+  readonly sync: (input: DiscordRpcSyncInput) => Effect.Effect<DiscordRpcStatus>;
+}
 
 export class DiscordRpcService extends Context.Service<
   DiscordRpcService,
   {
     readonly getState: () => Effect.Effect<DiscordRpcStatus>;
-    readonly sync: (input: DiscordRpcSyncInput) => Effect.Effect<DiscordRpcStatus>;
+    /**
+     * One connected client's say in the presence. It ends with the scope: a browser that goes away
+     * cannot switch its presence off, and nobody else could.
+     */
+    readonly openClient: Effect.Effect<DiscordRpcClient, never, Scope.Scope>;
     readonly reconnect: () => Effect.Effect<DiscordRpcStatus>;
   }
 >()("zerocode/discordRpc/DiscordRpcService") {}
 
+export const inertClient: DiscordRpcClient = {
+  sync: Effect.fn("DiscordRpcService.sync")(() => Effect.succeed(DEFAULT_DISCORD_RPC_STATUS)),
+};
+
+const inert = DiscordRpcService.of({
+  getState: Effect.fn("DiscordRpcService.getState")(() =>
+    Effect.succeed(DEFAULT_DISCORD_RPC_STATUS),
+  ),
+  openClient: Effect.succeed(inertClient),
+  reconnect: Effect.fn("DiscordRpcService.reconnect")(() =>
+    Effect.succeed(DEFAULT_DISCORD_RPC_STATUS),
+  ),
+});
+
 export const make = Effect.fn("DiscordRpcService.make")(function* (
   options?: DiscordRpcControllerOverrides,
 ) {
+  // The desktop app sets this computer's presence itself, so its switch must be the only one.
+  if ((yield* ServerConfig.ServerConfig).mode === "desktop") return inert;
+
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
   const controller = new DiscordRpcController({
@@ -40,9 +68,32 @@ export const make = Effect.fn("DiscordRpcService.make")(function* (
     return yield* Effect.sync(() => controller.getStatus());
   });
 
-  const sync = Effect.fn("DiscordRpcService.sync")(function* (input: DiscordRpcSyncInput) {
-    return yield* Effect.sync(() => controller.sync(input.settings, input.context));
-  });
+  // Clients whose presence is on, the most recent last. That one is shown.
+  const enabledClients = new Map<DiscordRpcClient, DiscordRpcSyncInput>();
+
+  const showMostRecent = () => {
+    const input = Array.from(enabledClients.values()).at(-1);
+    return input ? controller.sync(input.settings, input.context) : controller.disable();
+  };
+
+  const openClient = Effect.acquireRelease(
+    Effect.sync(() => {
+      const client: DiscordRpcClient = {
+        sync: Effect.fn("DiscordRpcService.sync")((input: DiscordRpcSyncInput) =>
+          Effect.sync(() => {
+            enabledClients.delete(client);
+            if (input.settings.enabled) enabledClients.set(client, input);
+            return showMostRecent();
+          }),
+        ),
+      };
+      return client;
+    }),
+    (client) =>
+      Effect.sync(() => {
+        if (enabledClients.delete(client)) showMostRecent();
+      }),
+  );
 
   const reconnect = Effect.fn("DiscordRpcService.reconnect")(function* () {
     return yield* Effect.promise(() => controller.reconnect());
@@ -50,22 +101,11 @@ export const make = Effect.fn("DiscordRpcService.make")(function* (
 
   return DiscordRpcService.of({
     getState,
-    sync,
+    openClient,
     reconnect,
   });
 });
 
 export const layer = Layer.effect(DiscordRpcService, make());
 
-export const layerTest = Layer.succeed(
-  DiscordRpcService,
-  DiscordRpcService.of({
-    getState: Effect.fn("DiscordRpcService.getState")(() =>
-      Effect.succeed(DEFAULT_DISCORD_RPC_STATUS),
-    ),
-    sync: Effect.fn("DiscordRpcService.sync")(() => Effect.succeed(DEFAULT_DISCORD_RPC_STATUS)),
-    reconnect: Effect.fn("DiscordRpcService.reconnect")(() =>
-      Effect.succeed(DEFAULT_DISCORD_RPC_STATUS),
-    ),
-  }),
-);
+export const layerTest = Layer.succeed(DiscordRpcService, inert);

@@ -15,10 +15,11 @@ import {
   discordRpcBridgeSubscriptionAtom,
   discordRpcLiveContextAtom,
   discordRpcStatusAtom,
+  isDiscordRpcSetByDesktopApp,
   reconnectDiscordRpc,
   refreshDiscordRpcState,
 } from "../../../state/discordRpc";
-import { usePrimaryEnvironmentId } from "../../../state/environments";
+import { usePrimaryEnvironment } from "../../../state/environments";
 import {
   APP_SESSION_STARTED_AT_MS,
   buildDiscordPresenceContext,
@@ -268,7 +269,9 @@ export function DiscordRpcPreviewCard({ settings }: { readonly settings: Discord
   const m = useMessages();
   const status = useAtomValue(discordRpcStatusAtom);
   const liveCoordinatorContext = useAtomValue(discordRpcLiveContextAtom);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryEnvironment = usePrimaryEnvironment();
+  const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
+  const setByDesktopApp = isDiscordRpcSetByDesktopApp(primaryEnvironment);
   const [scenario, setScenario] = useState<PreviewScenario>("live");
   const [reconnecting, setReconnecting] = useState(false);
 
@@ -280,6 +283,12 @@ export function DiscordRpcPreviewCard({ settings }: { readonly settings: Discord
   const effectiveClientId = resolveEffectiveDiscordRpcClientId(settings.clientId);
 
   const statusPill = (() => {
+    if (setByDesktopApp) {
+      return {
+        variant: "secondary" as const,
+        label: gt("Set in the desktop app"),
+      };
+    }
     if (!settings.enabled) {
       return {
         variant: "secondary" as const,
@@ -348,7 +357,13 @@ export function DiscordRpcPreviewCard({ settings }: { readonly settings: Discord
           <Badge variant={statusPill.variant} data-discord-rpc-status-pill>
             {statusPill.label}
           </Badge>
-          {settings.enabled && status.transport === "none" && effectiveClientId.length > 0 ? (
+          {setByDesktopApp ? (
+            <span className="text-xs text-muted-foreground">
+              <T>
+                This server runs in ZeroCode Desktop. Turn Discord on or off in the settings there.
+              </T>
+            </span>
+          ) : settings.enabled && status.transport === "none" && effectiveClientId.length > 0 ? (
             <span className="text-xs text-muted-foreground">
               <T>Requires ZeroCode Desktop or a connected local server</T>
             </span>
@@ -388,7 +403,7 @@ export function DiscordRpcPreviewCard({ settings }: { readonly settings: Discord
           <Button
             size="xs"
             variant="outline"
-            disabled={!settings.enabled || reconnecting}
+            disabled={!settings.enabled || setByDesktopApp || reconnecting}
             onClick={() => void handleReconnect()}
           >
             <RefreshCwIcon className="size-3.5" />

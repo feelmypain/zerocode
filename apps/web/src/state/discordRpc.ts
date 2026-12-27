@@ -17,7 +17,8 @@ import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readEnvironment } from "./environments";
+import { resolveServerSelfUpdateCapability } from "../versionSkew";
+import { readEnvironment, type EnvironmentPresentation } from "./environments";
 import { serverEnvironment } from "./server";
 
 export const discordRpcStatusAtom = Atom.make<DiscordRpcStatus>(DEFAULT_DISCORD_RPC_STATUS).pipe(
@@ -57,10 +58,12 @@ function getDesktopDiscordRpcBridge(): DesktopDiscordRpcBridge | undefined {
   return typeof window === "undefined" ? undefined : window.desktopBridge?.discordRpc;
 }
 
-function isConnectedEnvironment(
-  environmentId: EnvironmentId | null,
-): environmentId is EnvironmentId {
-  return environmentId !== null && readEnvironment(environmentId)?.connection.phase === "connected";
+/** A browser on a server that the desktop app runs: only the desktop app's own switch counts. */
+export function isDiscordRpcSetByDesktopApp(environment: EnvironmentPresentation | null): boolean {
+  return (
+    getDesktopDiscordRpcBridge() === undefined &&
+    resolveServerSelfUpdateCapability(environment?.serverConfig) === "desktop-managed"
+  );
 }
 
 function extractDiscordRpcErrorMessage(error: unknown): string {
@@ -130,10 +133,11 @@ function resolveDiscordRpcTransport(
   if (bridge) {
     return createDesktopTransport(bridge);
   }
-  if (isConnectedEnvironment(primaryEnvironmentId)) {
-    return createServerTransport(primaryEnvironmentId);
-  }
-  return null;
+  if (primaryEnvironmentId === null) return null;
+  const environment = readEnvironment(primaryEnvironmentId);
+  return environment?.connection.phase === "connected" && !isDiscordRpcSetByDesktopApp(environment)
+    ? createServerTransport(primaryEnvironmentId)
+    : null;
 }
 
 async function executeTransportCall(
