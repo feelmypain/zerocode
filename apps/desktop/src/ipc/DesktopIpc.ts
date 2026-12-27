@@ -152,7 +152,6 @@ export const make = (
             ipcMain.on(channel, (event) => {
               event.returnValue = runSync(
                 Effect.gen(function* () {
-                  yield* Effect.annotateCurrentSpan({ channel });
                   // Throwing here would surface as an uncaught main-process exception.
                   if (!(yield* isTrustedSender(event))) {
                     yield* Effect.logWarning("Rejected sync IPC from an untrusted sender.");
@@ -161,7 +160,8 @@ export const make = (
                   return yield* handler();
                 }).pipe(
                   Effect.annotateLogs({ channel }),
-                  Effect.withSpan("desktop.ipc.invokeSync"),
+                  // The window polls these every few seconds; their spans would fill the trace log.
+                  Effect.withTracerEnabled(false),
                 ),
               );
             });

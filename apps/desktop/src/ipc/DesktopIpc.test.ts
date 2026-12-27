@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Tracer from "effect/Tracer";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
@@ -65,3 +66,34 @@ it.effect("answers only the main window's top frame", () =>
     });
   }),
 );
+
+it.effect("leaves sync calls out of the trace log", () => {
+  const spans: Array<string> = [];
+  const tracer = Tracer.make({
+    span: (options) => {
+      spans.push(options.name);
+      return new Tracer.NativeSpan(options);
+    },
+  });
+  return Effect.gen(function* () {
+    const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
+    const ipc = yield* DesktopIpc.DesktopIpc.pipe(
+      Effect.provide(
+        DesktopIpc.layerTest({
+          removeHandler: () => {},
+          handle: () => {},
+          removeAllListeners: () => {},
+          on: (channel, listener) => void sync.set(channel, listener),
+        }),
+      ),
+    );
+    yield* ipc.handleSync({
+      channel: "polled",
+      handler: () => Effect.succeed("value").pipe(Effect.withSpan("polled.handler")),
+    });
+    const event = { sender: { id: 1 }, senderFrame: {}, returnValue: undefined as unknown };
+    sync.get("polled")!(event);
+    assert.strictEqual(event.returnValue, "value");
+    assert.deepStrictEqual(spans, ["desktop.ipc.registerSync"]);
+  }).pipe(Effect.withTracer(tracer));
+});
