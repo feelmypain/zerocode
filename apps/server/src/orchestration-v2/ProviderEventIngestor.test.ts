@@ -213,6 +213,7 @@ function threadCreatedEvent(
         rootThreadId: threadId,
       },
       forkedFrom: null,
+      managedProjectIds: [],
       createdAt: now,
       updatedAt: now,
       archivedAt: null,
