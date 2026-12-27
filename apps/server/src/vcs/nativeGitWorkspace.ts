@@ -242,6 +242,7 @@ export function resolveGitWorkspaceBinaryPath(options?: {
 
 class GitWorkspaceWorker {
   readonly binaryPath: string;
+  private readonly onClosed: () => void;
   private readonly child: NodeChildProcess.ChildProcessByStdio<
     NodeStream.Writable,
     NodeStream.Readable,
@@ -254,8 +255,9 @@ class GitWorkspaceWorker {
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
 
-  constructor(binaryPath: string, onDead: () => void) {
+  constructor(binaryPath: string, onClosed: () => void) {
     this.binaryPath = binaryPath;
+    this.onClosed = onClosed;
     const platform = HostProcess.Platform.defaultValue();
     this.child = NodeChildProcess.spawn(binaryPath, [], {
       stdio: ["pipe", "pipe", "ignore"],
@@ -267,7 +269,7 @@ class GitWorkspaceWorker {
       if (this.closed) return;
       this.closed = true;
       this.clearIdleTimer();
-      onDead();
+      this.onClosed();
       const error = new Error(reason);
       for (const req of this.pending.values()) req.reject(error);
       this.pending.clear();
@@ -383,6 +385,7 @@ class GitWorkspaceWorker {
     if (this.closed) return;
     this.closed = true;
     this.clearIdleTimer();
+    this.onClosed();
     try {
       this.child.stdin.end(
         `${JSON.stringify({ type: "shutdown", version: PROTOCOL_VERSION, id: 0 })}\n`,

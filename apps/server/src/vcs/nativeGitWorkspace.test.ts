@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import {
@@ -88,6 +88,18 @@ describe("nativeGitWorkspace", () => {
     expect(await nativeScanWorkspaceFolders(rootDir)).toBeNull();
     expect(await nativeDiscoverRepos([rootDir])).toBeNull();
     expect(await nativeRepoStatusFast(rootDir)).toBeNull();
+  });
+
+  it("answers again after it stopped for being idle", async () => {
+    runGit(rootDir, ["init", "-b", "main"]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      expect((await nativeDiscoverRepos([rootDir]))?.[0]?.branch).toBe("main");
+      vi.advanceTimersByTime(30_000);
+      expect((await nativeDiscoverRepos([rootDir]))?.[0]?.branch).toBe("main");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.effect(

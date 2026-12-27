@@ -358,6 +358,8 @@ export const make = Effect.gen(function* () {
       if (!(yield* detectGitRepositoryForStatus("GitWorkflowService.currentBranch", cwd))) {
         return null;
       }
+      const branch = yield* git.readBranchWithoutGit(cwd);
+      if (branch !== null) return branch;
       const result = yield* git.execute({
         operation: "GitWorkflowService.currentBranch",
         cwd,

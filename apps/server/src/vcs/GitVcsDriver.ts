@@ -471,6 +471,8 @@ export class GitVcsDriver extends Context.Service<
     readonly getReviewDiffFileContents: (
       input: ReviewDiffFileContentsInput,
     ) => Effect.Effect<ReviewDiffFileContentsResult, GitCommandError>;
+    /** The checked-out branch, read without starting a Git process; null when only Git can tell. */
+    readonly readBranchWithoutGit: (cwd: string) => Effect.Effect<string | null>;
     readonly readConfigValue: (
       cwd: string,
       key: string,

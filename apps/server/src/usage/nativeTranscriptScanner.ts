@@ -324,6 +324,7 @@ export function resolveTranscriptScannerBinaryPath(options?: {
 
 class ScannerWorker {
   readonly binaryPath: string;
+  private readonly onClosed: () => void;
   private readonly child: NodeChildProcess.ChildProcessByStdio<
     NodeStream.Writable,
     NodeStream.Readable,
@@ -337,8 +338,9 @@ class ScannerWorker {
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
 
-  constructor(binaryPath: string, onDead: () => void) {
+  constructor(binaryPath: string, onClosed: () => void) {
     this.binaryPath = binaryPath;
+    this.onClosed = onClosed;
     this.child =
       customWorkerSpawner !== undefined
         ? customWorkerSpawner(binaryPath)
@@ -351,7 +353,7 @@ class ScannerWorker {
       if (this.closed) return;
       this.closed = true;
       this.clearIdleTimer();
-      onDead();
+      this.onClosed();
       const error = new Error(reason);
       for (const req of this.pending.values()) req.reject(error);
       this.pending.clear();
@@ -491,6 +493,7 @@ class ScannerWorker {
     if (this.closed) return;
     this.closed = true;
     this.clearIdleTimer();
+    this.onClosed();
     try {
       this.child.stdin.end(
         `${JSON.stringify({ type: "shutdown", version: PROTOCOL_VERSION, id: 0 })}\n`,

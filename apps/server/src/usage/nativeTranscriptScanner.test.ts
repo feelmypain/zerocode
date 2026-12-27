@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
-import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
 
 import {
   nativeListTranscriptFiles,
@@ -55,6 +55,17 @@ describe("nativeTranscriptScanner", () => {
 
     process.env.ZEROCODE_TRANSCRIPT_SCANNER_DISABLED = "1";
     expect(resolveTranscriptScannerBinaryPath()).toBeNull();
+  });
+
+  it("answers again after it stopped for being idle", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      expect(await nativeListTranscriptFiles(dir, 0)).not.toBeNull();
+      vi.advanceTimersByTime(30_000);
+      expect(await nativeListTranscriptFiles(dir, 0)).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("matches JS listTranscriptFiles across nested dirs, extensions, fileName filter, and mtime", async () => {

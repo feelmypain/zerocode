@@ -12372,6 +12372,34 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
   );
 });
 
+describe("readBranchWithoutGit", () => {
+  it.effect("names the checked-out branch and leaves what only Git can tell to Git", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const driver = yield* makeGitVcsDriverCore({ nativeGitWorkspace: true });
+      const cwd = yield* makeTmpDir();
+      yield* git(cwd, ["init", "-b", "main"]);
+      assert.equal(yield* driver.readBranchWithoutGit(cwd), "main");
+      yield* git(cwd, ["config", "user.name", "Test"]);
+      yield* git(cwd, ["config", "user.email", "test@test.com"]);
+      yield* git(cwd, ["commit", "--allow-empty", "-m", "initial"]);
+
+      const worktree = path.join(yield* makeTmpDir(), "linked");
+      yield* git(cwd, ["worktree", "add", "-b", "feature/linked", worktree]);
+      assert.equal(yield* driver.readBranchWithoutGit(worktree), "feature/linked");
+      assert.equal(yield* driver.readBranchWithoutGit(cwd), "main");
+
+      yield* git(cwd, ["checkout", "--detach"]);
+      assert.isNull(yield* driver.readBranchWithoutGit(cwd));
+      assert.isNull(yield* driver.readBranchWithoutGit(yield* makeTmpDir()));
+
+      const reftable = yield* makeTmpDir();
+      yield* git(reftable, ["init", "--ref-format=reftable", "-b", "main"]);
+      assert.isNull(yield* driver.readBranchWithoutGit(reftable));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+});
+
 describe("native git-workspace statusDetailsLocal parity", () => {
   it.effect(
     "matches Git CLI fallback across clean, unborn, detached, staged+unstaged, deleted, untracked, divergence, branchChanges, index.lock, malformed .git, and non-repo states",

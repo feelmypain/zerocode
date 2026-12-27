@@ -2310,13 +2310,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return result.exitCode === 0 ? normalizeWorktreeRootOutput(cwd, output) : null;
   });
 
-  const readCurrentBranch = (operation: string, cwd: string) =>
-    executeGit(operation, cwd, ["symbolic-ref", "--quiet", "HEAD"], {
+  const readBranchWithoutGit = Effect.fnUntraced(function* (cwd: string) {
+    if (!useNativeGitWorkspace) return null;
+    const branch = (yield* discoverReposEffect([cwd]))?.[0]?.branch ?? null;
+    // A reftable repository keeps this placeholder in HEAD; only Git reads its branch.
+    return branch === ".invalid" ? null : branch;
+  });
+
+  const readCurrentBranch = Effect.fnUntraced(function* (operation: string, cwd: string) {
+    const branch = yield* readBranchWithoutGit(cwd);
+    if (branch !== null) return branch;
+    const result = yield* executeGit(operation, cwd, ["symbolic-ref", "--quiet", "HEAD"], {
       timeoutMs: 5_000,
       allowNonZeroExit: true,
-    }).pipe(
-      Effect.map((result) => (result.exitCode === 0 ? branchNameFromHeadRef(result.stdout) : null)),
-    );
+    });
+    return result.exitCode === 0 ? branchNameFromHeadRef(result.stdout) : null;
+  });
 
   const resolveRepositoryPathsUncached = Effect.fn("resolveRepositoryPathsUncached")(function* (
     cwd: string,
@@ -8164,6 +8173,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     getReviewBranchCommits,
     getReviewDiffPreview,
     getReviewDiffFileContents,
+    readBranchWithoutGit,
     readConfigValue,
     readBranchBase,
     resolveBranchName,
