@@ -29,6 +29,7 @@ import {
 } from "./build-desktop-artifact.ts";
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
+import { installConptyAddon } from "./lib/conpty-addon.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
@@ -669,6 +670,13 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     arch: input.arch,
     version: input.version,
   });
+  if (input.platform === "win") {
+    yield* installConptyAddon({
+      repoRoot,
+      nodeModulesDir: path.join(contentDir, "node_modules"),
+      arch: input.arch,
+    });
+  }
 
   const executablePath = path.join(contentDir, executableName);
   if (input.platform === "linux") {

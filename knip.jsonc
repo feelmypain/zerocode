@@ -14,6 +14,8 @@
         ".github/scripts/thread-transfer-report.cjs",
         ".github/scripts/pr-limits.cjs",
       ],
+      // native/conpty/build.rs reads its headers from node_modules.
+      "ignoreDependencies": ["node-api-headers"],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
     },

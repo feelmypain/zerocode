@@ -1,7 +1,7 @@
 diff --git a/lib/windowsConoutConnection.js b/lib/windowsConoutConnection.js
 --- a/lib/windowsConoutConnection.js
 +++ b/lib/windowsConoutConnection.js
-@@ -63,7 +63,11 @@
+@@ -63,7 +63,11 @@ var ConoutConnection = /** @class */ (function () {
              conoutPipeName: _conoutPipeName
          };
          var scriptPath = __dirname.replace('node_modules.asar', 'node_modules.asar.unpacked');
@@ -28,11 +28,21 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
  var CONNECTION_TIMEOUT = 5000;
  var defaultWindowsPtyAgentOptions = {
      connectionTimeout: CONNECTION_TIMEOUT,
-@@ -218,13 +220,41 @@
+@@ -90,6 +92,8 @@ var WindowsPtyAgent = /** @class */ (function () {
+             writable: true
+         });
+         this._inSocket.setEncoding('utf8');
++        // The console closes with the shell, so input typed at that moment fails to write; the exit event reports the end.
++        this._inSocket.on('error', function () { });
+     }
+     Object.defineProperty(WindowsPtyAgent.prototype, "onError", {
+         get: function () { return this._onError.event; },
+@@ -218,15 +222,43 @@ var WindowsPtyAgent = /** @class */ (function () {
              return Promise.resolve([]);
          }
          return new Promise(function (resolve) {
 -            var agent = (0, child_process_1.fork)(path.join(__dirname, 'conpty_console_list_agent'), [_this._innerPid.toString()]);
+-            agent.on('message', function (message) {
 +            // Node's watch mode sends its own messages over the helper's IPC channel.
 +            var agentEnv = Object.assign({}, process.env);
 +            delete agentEnv.WATCH_REPORT_DEPENDENCIES;
@@ -40,7 +50,8 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
 +            var finish = function (list) {
 +                if (settled) return;
 +                settled = true;
-+                clearTimeout(timeout);
+                 clearTimeout(timeout);
+-                resolve(message.consoleProcessList);
 +                resolve(list);
 +            };
 +            var isNodeSea = false;
@@ -54,9 +65,7 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
 +            var agent = isNodeSea
 +                ? (0, child_process_1.spawn)(process.execPath, ['__conpty-console-list', _this._innerPid.toString()], { env: agentEnv, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true })
 +                : (0, child_process_1.fork)(path.join(__dirname, 'conpty_console_list_agent'), [_this._innerPid.toString()], { env: agentEnv, execArgv: [], silent: true, windowsHide: true });
-             agent.on('message', function (message) {
--                clearTimeout(timeout);
--                resolve(message.consoleProcessList);
++            agent.on('message', function (message) {
 +                if (!message || !Array.isArray(message.consoleProcessList)) {
 +                    return;
 +                }
@@ -74,7 +83,9 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
 -                resolve([_this._innerPid]);
 +                finish([_this._innerPid]);
              }, 5000);
-@@ -259,7 +289,18 @@ var WindowsPtyAgent = /** @class */ (function () {
+         });
+     };
+@@ -259,7 +291,18 @@ var WindowsPtyAgent = /** @class */ (function () {
          if (this._closeTimeout) {
              clearTimeout(this._closeTimeout);
          }
@@ -94,3 +105,105 @@ diff --git a/lib/windowsPtyAgent.js b/lib/windowsPtyAgent.js
      };
      WindowsPtyAgent.prototype._cleanUpProcess = function () {
          if (this._useConptyDll) {
+@@ -268,6 +311,9 @@ var WindowsPtyAgent = /** @class */ (function () {
+         this._inSocket.readable = false;
+         this._outSocket.readable = false;
+         this._outSocket.destroy();
++        // Only kill() released these, so every shell that exited on its own kept its input pipe and its worker thread.
++        this._inSocket.destroy();
++        this._conoutSocketWorker.dispose();
+     };
+     return WindowsPtyAgent;
+ }());
+diff --git a/src/win/conpty.cc b/src/win/conpty.cc
+--- a/src/win/conpty.cc
++++ b/src/win/conpty.cc
+@@ -71,7 +71,7 @@ struct ExitEvent {
+   int exit_code = 0;
+ };
+ 
+-void SetupExitCallback(Napi::Env env, Napi::Function cb, pty_baton* baton) {
++void SetupExitCallback(Napi::Env env, Napi::Function cb, pty_baton* baton, PFNCLOSEPSEUDOCONSOLE pfnClosePseudoConsole) {
+   std::thread *th = new std::thread;
+   // Don't use Napi::AsyncWorker which is limited by UV_THREADPOOL_SIZE.
+   auto tsfn = Napi::ThreadSafeFunction::New(
+@@ -84,7 +84,7 @@ void SetupExitCallback(Napi::Env env, Napi::Function cb, pty_baton* baton) {
+         th->join();
+         delete th;
+       });
+-  *th = std::thread([tsfn = std::move(tsfn), baton] {
++  *th = std::thread([tsfn = std::move(tsfn), baton, pfnClosePseudoConsole] {
+     auto callback = [](Napi::Env env, Napi::Function cb, ExitEvent *exit_event) {
+       cb.Call({Napi::Number::New(env, exit_event->exit_code)});
+       delete exit_event;
+@@ -93,10 +93,14 @@ void SetupExitCallback(Napi::Env env, Napi::Function cb, pty_baton* baton) {
+     ExitEvent *exit_event = new ExitEvent;
+     // Wait for process to complete.
+     WaitForSingleObject(baton->hShell, INFINITE);
++    HPCON hpc = nullptr;
+     {
+       std::lock_guard<std::mutex> lock(g_ptyHandlesMutex);
+       GetExitCodeProcess(baton->hShell, (LPDWORD)(&exit_event->exit_code));
+       CloseHandle(baton->hShell);
++      // kill() cannot reach the pseudoconsole once the baton is erased, so this
++      // thread closes it. hpc is null if kill() already closed it.
++      hpc = baton->hpc;
+       const int id = baton->id;
+       std::erase_if(ptyHandles, [id](const auto& ptyHandle) {
+         return ptyHandle->id == id;
+@@ -104,6 +108,16 @@ void SetupExitCallback(Napi::Env env, Napi::Function cb, pty_baton* baton) {
+     }
+ 
+     auto status = tsfn.BlockingCall(exit_event, callback); // In main thread
++
++    // Close after queueing the exit code, so JS gets it before the output pipe
++    // closes, and before Release(), whose finalizer joins this thread on the
++    // main thread. Before Windows 11 24H2 the close waits for the console host
++    // to exit while the conout worker drains output. Skip it when the env is
++    // closing, since the host goes away with this process.
++    if (status == napi_ok && hpc != nullptr && pfnClosePseudoConsole != nullptr) {
++      pfnClosePseudoConsole(hpc);
++    }
++
+     switch (status) {
+       case napi_closing:
+         break;
+@@ -459,6 +473,15 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+     }
+   }
+ 
++  // Resolved here because the exit watcher thread cannot call LoadConptyDll.
++  PFNCLOSEPSEUDOCONSOLE pfnClosePseudoConsole = nullptr;
++  if (fLoadedDll)
++  {
++    pfnClosePseudoConsole = (PFNCLOSEPSEUDOCONSOLE)GetProcAddress(
++      (HMODULE)hLibrary,
++      useConptyDll ? "ConptyClosePseudoConsole" : "ClosePseudoConsole");
++  }
++
+   // Update handle
+   handle->hShell = piClient.hProcess;
+ 
+@@ -467,7 +490,7 @@ static Napi::Value PtyConnect(const Napi::CallbackInfo& info) {
+   // Close the input read and output write handle of the pseudoconsole
+   closePipeHandles();
+ 
+-  SetupExitCallback(env, exitCallback, handle);
++  SetupExitCallback(env, exitCallback, handle, pfnClosePseudoConsole);
+ 
+   // Return
+   auto marshal = Napi::Object::New(env);
+@@ -577,9 +600,12 @@ static Napi::Value PtyKill(const Napi::CallbackInfo& info) {
+       PFNCLOSEPSEUDOCONSOLE const pfnClosePseudoConsole = (PFNCLOSEPSEUDOCONSOLE)GetProcAddress(
+         (HMODULE)hLibrary,
+         useConptyDll ? "ConptyClosePseudoConsole" : "ClosePseudoConsole");
+-      if (pfnClosePseudoConsole)
++      if (pfnClosePseudoConsole && handle->hpc != nullptr)
+       {
+         pfnClosePseudoConsole(handle->hpc);
++        // The handle stays in ptyHandles until the exit watcher erases it, so
++        // null hpc to keep a later call from using the closed pseudoconsole.
++        handle->hpc = nullptr;
+       }
+     }
+     // Defensive: if PtyConnect was never called (or failed before closing the

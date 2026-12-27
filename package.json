@@ -28,6 +28,7 @@
     "build:desktop:bundle": "vp run --filter @zerocode/desktop build:bundle",
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
     "build:transcript-scanner": "cargo build --locked --release --manifest-path native/transcript-scanner/Cargo.toml",
+    "build:conpty": "cargo build --locked --release --manifest-path native/conpty/Cargo.toml",
     "build:git-workspace": "cargo build --locked --release --manifest-path native/git-workspace/Cargo.toml",
     "typecheck": "vp run -r --cache --concurrency-limit 4 typecheck",
     "tc": "vp run -r --cache --concurrency-limit 4 typecheck",
@@ -77,6 +78,7 @@
     "@shadcn/lint": "0.1.5",
     "@types/node": "catalog:",
     "knip": "6.34.0",
+    "node-api-headers": "1.9.0",
     "vite-plus": "catalog:"
   },
   "engines": {

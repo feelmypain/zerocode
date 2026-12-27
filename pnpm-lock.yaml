@@ -394,7 +394,7 @@ patchedDependencies:
   micromark-extension-gfm-table@2.1.1: 9ad23a530e45d9f83cba1da8654fe16d5af8b59d5c73d5c7a7c91fd25b9be1d8
   micromark-extension-llm-math@3.1.0: 6c191d17ea797a4ac6cc88b901041c5e6c5d4c4e508102a033e3f14e95bd2add
   micromark@4.0.2: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
-  node-pty@1.2.0-beta.15: a567be6e1a76a37a6e80ea63989df9af4b23bb42a7f2b55fc990a80546f249b5
+  node-pty@1.2.0-beta.15: 20bfbb03b00fefce8b28c1ad9a20a06340ecde4b447137ca5280089a8497a890
   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
   react-native-image-viewing@0.2.2: 4aa038d541c7ddcc8f1437eb3e7b4f769f61de78e7f91b53f9805dfca608474d
   react-native-keyboard-controller@1.23.0: 6a108ad099cdea5ef76589b308e9c7eed2d0a46a7a0b2fb7b6a85d9ed4eacd94
@@ -422,6 +422,9 @@ importers:
       knip:
         specifier: 6.34.0
         version: 6.34.0
+      node-api-headers:
+        specifier: 1.9.0
+        version: 1.9.0
       vite-plus:
         specifier: 1.8.0
         version: 1.8.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
@@ -946,7 +949,7 @@ importers:
         version: 1.3.2
       node-pty:
         specifier: 1.2.0-beta.15
-        version: 1.2.0-beta.15(patch_hash=a567be6e1a76a37a6e80ea63989df9af4b23bb42a7f2b55fc990a80546f249b5)
+        version: 1.2.0-beta.15(patch_hash=20bfbb03b00fefce8b28c1ad9a20a06340ecde4b447137ca5280089a8497a890)
       playwright-core:
         specifier: 1.64.1
         version: 1.64.1
@@ -2192,7 +2195,7 @@ importers:
         version: 2.0.2
       node-pty:
         specifier: 1.2.0-beta.15
-        version: 1.2.0-beta.15(patch_hash=a567be6e1a76a37a6e80ea63989df9af4b23bb42a7f2b55fc990a80546f249b5)
+        version: 1.2.0-beta.15(patch_hash=20bfbb03b00fefce8b28c1ad9a20a06340ecde4b447137ca5280089a8497a890)
       vite-plus:
         specifier: 1.8.0
         version: 1.8.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
@@ -11014,6 +11017,9 @@ packages:
   node-addon-api@8.9.2:
     resolution: {integrity: sha512-VijLXbi3UACN69I0JVXJsX4tjACjNoQDgv2gTF6sx2wWEi8tkSg2eX8p5gSIFi8z2+DL3oHmY6OyKce38SDolg==}
     engines: {node: ^18 || ^20 || >= 21}
+
+  node-api-headers@1.9.0:
+    resolution: {integrity: sha512-2oNILP4jXwRB4ywnYKjVk1YyJ96n2D4EOVJO6S3oYZ5PtbJrw3Yt9TpAuX3nBLMuzn74rnfGQrv13pS9vC+YiA==}
 
   node-api-version@0.2.1:
     resolution: {integrity: sha512-2xP/IGGMmmSQpI1+O/k72jF/ykvZ89JeuKX3TLJAYPDVLUalrshrLHkeVcCCZqG/eEa635cr8IBYzgnDvM2O8Q==}
@@ -21721,6 +21727,8 @@ snapshots:
   node-addon-api@8.9.2:
     optional: true
 
+  node-api-headers@1.9.0: {}
+
   node-api-version@0.2.1:
     dependencies:
       semver: 7.7.4
@@ -21759,7 +21767,7 @@ snapshots:
 
   node-mock-http@1.0.5: {}
 
-  node-pty@1.2.0-beta.15(patch_hash=a567be6e1a76a37a6e80ea63989df9af4b23bb42a7f2b55fc990a80546f249b5):
+  node-pty@1.2.0-beta.15(patch_hash=20bfbb03b00fefce8b28c1ad9a20a06340ecde4b447137ca5280089a8497a890):
     dependencies:
       node-addon-api: 7.1.1
 

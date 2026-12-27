@@ -31,7 +31,7 @@ const EXTRA_OWNERS = [
   [/^docs\/user\/zerocode-connect-troubleshooting\.md$/, ["zerocode"]],
 ];
 const RUST =
-  /^native\/(resource-monitor|transcript-scanner|git-workspace|kde-snap-shot|hyprland-snap-shot)\//;
+  /^native\/(resource-monitor|transcript-scanner|git-workspace|conpty|kde-snap-shot|hyprland-snap-shot)\//;
 
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {

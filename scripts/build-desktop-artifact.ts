@@ -40,6 +40,7 @@ import {
   findInlinedExternalPackages,
   selectCliRuntimeExternalDependencies,
 } from "./lib/cli-external-packages.ts";
+import { installConptyAddon } from "./lib/conpty-addon.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
@@ -618,6 +619,31 @@ const result = FileFinder.create({
 });
 if (!result.ok) throw new Error(result.error);
 result.value.destroy();
+`;
+
+// The addon is cross-linked, and its host is not called node.exe. A program still attached to the
+// console must end with the shell: node-pty's own prebuild leaves it and its console host running.
+const WINDOWS_PRIMARY_CONPTY_PROBE_SOURCE = `
+const { existsSync, writeFileSync } = await import("node:fs");
+const { createRequire } = await import("node:module");
+const { join } = await import("node:path");
+const { setTimeout: sleep } = await import("node:timers/promises");
+const { spawn } = createRequire(process.argv[1])("node-pty");
+const cwd = process.argv[2];
+writeFileSync(join(cwd, "attached.cmd"), "@ping -n 4 127.0.0.1 >nul\\r\\n@echo.>survivor\\r\\n");
+const terminal = spawn(
+  "cmd.exe",
+  ["/d", "/c", "echo probe-output& start /b attached.cmd& exit 7"],
+  { cols: 80, rows: 24, cwd },
+);
+let output = "";
+terminal.onData((data) => (output += data));
+const { exitCode } = await new Promise((resolve) => terminal.onExit(resolve));
+if (exitCode !== 7) throw new Error("the shell reported exit code " + exitCode);
+if (!output.includes("probe-output")) throw new Error("the shell's output is missing");
+await sleep(6_000);
+if (existsSync(join(cwd, "survivor"))) throw new Error("the console outlived its shell");
+process.exit(0);
 `;
 
 export class ExternalizedBundleError extends Schema.TaggedError<ExternalizedBundleError>()(
@@ -2666,6 +2692,37 @@ const stageGitWorkspace = Effect.fn("stageGitWorkspace")(function* (input: {
   }
 });
 
+const buildConptyAddon = Effect.fn("buildConptyAddon")(function* (input: {
+  readonly repoRoot: string;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const reuse = yield* Config.Boolean("ZEROCODE_DESKTOP_REUSE_CONPTY").pipe(
+    Config.withDefault(false),
+  );
+  if (reuse) return;
+  const path = yield* Path.Path;
+  const hostPlatform = yield* HostProcess.Platform;
+  for (const rustTarget of resolveResourceMonitorRustTargets("win", input.arch)) {
+    const spawnCommand = yield* resolveSpawnCommand("cargo", [
+      ...(hostPlatform === "win32" ? ["build"] : ["xwin", "build"]),
+      "--locked",
+      "--release",
+      "--manifest-path",
+      path.join(input.repoRoot, "native/conpty/Cargo.toml"),
+      "--target",
+      rustTarget,
+    ]);
+    yield* runCommand(
+      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        cwd: input.repoRoot,
+        shell: spawnCommand.shell,
+      }),
+      { label: `cargo build Windows terminal addon (${rustTarget})`, verbose: input.verbose },
+    );
+  }
+});
+
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -3465,6 +3522,11 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
     { label: "vp install --prod (server sidecar)", verbose: input.verbose },
   );
   yield* fs.remove(path.join(serverStageDir, "patches"), { recursive: true, force: true });
+  yield* installConptyAddon({
+    repoRoot: input.repoRoot,
+    nodeModulesDir: path.join(serverStageDir, "node_modules"),
+    arch: input.arch === "arm64" ? "arm64" : "x64",
+  });
 
   yield* Effect.log("[desktop-artifact] Packing server.asar...");
   yield* fs.makeDirectory(path.dirname(input.asarPath), { recursive: true });
@@ -3519,8 +3581,8 @@ const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(functio
   return count;
 });
 
-export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
-  "desktopArtifact.verifyWindowsPrimaryFffNativeLoad",
+export const verifyWindowsPrimaryNativeLoads = Effect.fn(
+  "desktopArtifact.verifyWindowsPrimaryNativeLoads",
 )(function* (input: {
   readonly packagedAppDir: string;
   readonly asarPath: string;
@@ -3546,62 +3608,81 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
   const probeRoot = yield* fs.makeTempDirectoryScoped({
     prefix: "zerocode-windows-primary-native-probe-",
   });
-  const fffEntryPath = path.join(input.asarPath, "node_modules/@ff-labs/fff-node/dist/index.js");
-  const probeEnv = { ...process.env };
-  delete probeEnv.ELECTRON_NO_ASAR;
-  delete probeEnv.NODE_OPTIONS;
-
-  yield* runCommand(
-    ChildProcess.make(
-      executablePath,
-      [
-        "--no-global-search-paths",
-        "--input-type=module",
-        "--eval",
-        WINDOWS_PRIMARY_FFF_PROBE_SOURCE,
-        fffEntryPath,
-        probeRoot,
-      ],
-      {
-        cwd: input.packagedAppDir,
-        stdout: "pipe",
-        stderr: "pipe",
-        env: {
-          ...probeEnv,
-          ELECTRON_RUN_AS_NODE: "1",
-          NODE_PATH: "",
-        },
-      },
-    ),
-    {
-      label: "Windows primary fff native-load probe",
-      verbose: input.verbose,
-    },
-  ).pipe(
-    Effect.timeout(WINDOWS_PRIMARY_NATIVE_PROBE_TIMEOUT),
-    Effect.catchTags({
-      TimeoutError: () =>
-        Effect.fail(
-          new WindowsPrimaryNativeProbeError({
-            executablePath,
-            exitCode: -1,
-            output: `The native-load probe did not finish within ${Duration.toSeconds(WINDOWS_PRIMARY_NATIVE_PROBE_TIMEOUT)}s.`,
-          }),
-        ),
-      BuildCommandFailedError: (error) =>
-        Effect.fail(
-          new WindowsPrimaryNativeProbeError({
-            executablePath,
-            exitCode: error.exitCode,
-            output: `${error.stderrTail ?? ""}${error.stdoutTail ?? ""}`.trim(),
-          }),
-        ),
-    }),
-  );
+  yield* runWindowsPrimaryNativeProbe({
+    ...input,
+    executablePath,
+    label: "Windows primary fff native-load probe",
+    source: WINDOWS_PRIMARY_FFF_PROBE_SOURCE,
+    args: [path.join(input.asarPath, "node_modules/@ff-labs/fff-node/dist/index.js"), probeRoot],
+  });
+  yield* runWindowsPrimaryNativeProbe({
+    ...input,
+    executablePath,
+    label: "Windows terminal native-load probe",
+    source: WINDOWS_PRIMARY_CONPTY_PROBE_SOURCE,
+    args: [path.join(input.asarPath, "package.json"), probeRoot],
+  });
 });
 
+const runWindowsPrimaryNativeProbe = Effect.fn("desktopArtifact.runWindowsPrimaryNativeProbe")(
+  function* (input: {
+    readonly executablePath: string;
+    readonly packagedAppDir: string;
+    readonly label: string;
+    readonly source: string;
+    readonly args: ReadonlyArray<string>;
+    readonly verbose: boolean;
+  }) {
+    const { executablePath } = input;
+    const probeEnv = { ...process.env };
+    delete probeEnv.ELECTRON_NO_ASAR;
+    delete probeEnv.NODE_OPTIONS;
+
+    yield* runCommand(
+      ChildProcess.make(
+        executablePath,
+        ["--no-global-search-paths", "--input-type=module", "--eval", input.source, ...input.args],
+        {
+          cwd: input.packagedAppDir,
+          stdout: "pipe",
+          stderr: "pipe",
+          env: {
+            ...probeEnv,
+            ELECTRON_RUN_AS_NODE: "1",
+            NODE_PATH: "",
+          },
+        },
+      ),
+      {
+        label: input.label,
+        verbose: input.verbose,
+      },
+    ).pipe(
+      Effect.timeout(WINDOWS_PRIMARY_NATIVE_PROBE_TIMEOUT),
+      Effect.catchTags({
+        TimeoutError: () =>
+          Effect.fail(
+            new WindowsPrimaryNativeProbeError({
+              executablePath,
+              exitCode: -1,
+              output: `The native-load probe did not finish within ${Duration.toSeconds(WINDOWS_PRIMARY_NATIVE_PROBE_TIMEOUT)}s.`,
+            }),
+          ),
+        BuildCommandFailedError: (error) =>
+          Effect.fail(
+            new WindowsPrimaryNativeProbeError({
+              executablePath,
+              exitCode: error.exitCode,
+              output: `${error.stderrTail ?? ""}${error.stdoutTail ?? ""}`.trim(),
+            }),
+          ),
+      }),
+    );
+  },
+);
+
 /**
- * The fff probe needs a host of the target's platform and architecture; the
+ * The native probes need a host of the target's platform and architecture; the
  * bundle self-check needs a Windows host. A cross build defers both to
  * scripts/verify-windows-desktop-artifact.ts.
  */
@@ -3615,7 +3696,7 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
 }) {
   const path = yield* Path.Path;
   const asarPath = path.join(input.packagedAppDir, "resources", WINDOWS_SERVER_ASAR_RESOURCE);
-  yield* verifyWindowsPrimaryFffNativeLoad({ ...input, asarPath });
+  yield* verifyWindowsPrimaryNativeLoads({ ...input, asarPath });
   const hostPlatform = yield* HostProcess.Platform;
   if (hostPlatform !== "win32") {
     yield* Effect.log(
@@ -4132,6 +4213,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
+  if (options.platform === "win") {
+    yield* buildConptyAddon({ repoRoot, arch: options.arch, verbose: options.verbose });
+  }
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({

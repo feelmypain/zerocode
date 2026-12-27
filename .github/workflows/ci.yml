@@ -590,7 +590,7 @@ jobs:
 
       - name: Check Rust formatting
         run: |
-          for crate in resource-monitor transcript-scanner git-workspace kde-snap-shot hyprland-snap-shot; do
+          for crate in resource-monitor transcript-scanner git-workspace conpty kde-snap-shot hyprland-snap-shot; do
             cargo fmt --manifest-path "native/$crate/Cargo.toml" -- --check
           done
 
