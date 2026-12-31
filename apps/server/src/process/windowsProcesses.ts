@@ -69,7 +69,7 @@ export function parseWindowsProcessTable(table: Buffer): ReadonlyArray<WindowsPr
 
 let tableBytes = INITIAL_TABLE_BYTES;
 
-/** Every running process, read off the main thread; empty if Windows would not list them. */
+/** Every running process; empty if Windows would not list them. */
 export const readWindowsProcessTable: Effect.Effect<ReadonlyArray<WindowsProcess>> = Effect.gen(
   function* () {
     const native = yield* NativeBinding;
@@ -77,16 +77,15 @@ export const readWindowsProcessTable: Effect.Effect<ReadonlyArray<WindowsProcess
     const { DataType, load } = native;
     while (tableBytes <= MAX_TABLE_BYTES) {
       const table = Buffer.allocUnsafeSlow(tableBytes);
-      const status = yield* Effect.promise(() =>
-        load({
-          library: NTDLL,
-          funcName: "NtQuerySystemInformation",
-          retType: DataType.I32,
-          paramsType: [DataType.I32, DataType.U8Array, DataType.U32, DataType.U8Array],
-          paramsValue: [SYSTEM_PROCESS_INFORMATION, table, table.length, Buffer.alloc(4)],
-          runInNewThread: true,
-        }),
-      );
+      const status = load({
+        library: NTDLL,
+        funcName: "NtQuerySystemInformation",
+        retType: DataType.I32,
+        paramsType: [DataType.I32, DataType.U8Array, DataType.U32, DataType.U8Array],
+        paramsValue: [SYSTEM_PROCESS_INFORMATION, table, table.length, Buffer.alloc(4)],
+        // The threaded ffi-rs call can crash under GC. Keep both output buffers live until it returns.
+        runInNewThread: false,
+      });
       if (status === 0) return parseWindowsProcessTable(table);
       if (status >>> 0 !== STATUS_INFO_LENGTH_MISMATCH) return [];
       tableBytes *= 2;

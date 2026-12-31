@@ -1,6 +1,8 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@zerocode/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   parseWindowsProcessTable,
@@ -69,5 +71,34 @@ describe("windowsProcesses", () => {
         const rows = yield* readWindowsProcessTable;
         assert.strictEqual(rows.find((row) => row.pid === process.pid)?.ppid, process.ppid);
       }),
+  );
+
+  // A native access violation would take down the test worker. Isolate the repeated reads.
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+    "survives repeated Windows process reads under garbage collection",
+    () =>
+      Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const command = ChildProcess.make(
+          process.execPath,
+          [
+            "--expose-gc",
+            "--input-type=module",
+            "--eval",
+            `
+            import * as Effect from "effect/Effect";
+            import { readWindowsProcessTable } from "./windowsProcesses.ts";
+            for (let read = 0; read < 100; read++) {
+              const reading = Effect.runPromise(readWindowsProcessTable);
+              gc();
+              const self = (await reading).find(row => row.pid === process.pid);
+              if (self?.ppid !== process.ppid) throw new Error("wrong process tree");
+            }
+          `,
+          ],
+          { cwd: import.meta.dirname, stderr: "inherit", windowsHide: true },
+        );
+        assert.strictEqual(Number(yield* spawner.exitCode(command)), 0);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
